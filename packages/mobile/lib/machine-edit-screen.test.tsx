@@ -56,6 +56,7 @@ vi.mock("expo-router/react-navigation", () => ({
 	},
 }));
 vi.mock("react-native", () => ({
+	Text: "Text",
 	AccessibilityInfo: { announceForAccessibilityWithOptions: fixtures.announce },
 	Alert: { alert: fixtures.alert },
 	Platform: fixtures.platform,

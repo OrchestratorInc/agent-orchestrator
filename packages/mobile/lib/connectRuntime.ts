@@ -210,6 +210,7 @@ export type ConnectOptions = {
 	 * costs one attempt.
 	 */
 	refreshEndpoints?: boolean;
+	recordRecency?: boolean;
 };
 
 /**
@@ -288,7 +289,7 @@ export function runtimeConnectDeps(options: ConnectOptions = {}): ConnectDeps {
 		saveEndpoints: updateHostEndpoints,
 		endpointRevision: endpointRevisionOf,
 		adoptIdentity: adoptHostIdentity,
-		touch: touchHost,
+		touch: options.recordRecency === false ? () => Promise.resolve() : touchHost,
 		...deviceTokenConnectDeps(),
 	};
 }

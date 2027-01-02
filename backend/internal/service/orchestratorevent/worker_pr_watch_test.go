@@ -256,29 +256,6 @@ func TestAWatchOnAWorkersPRIsRefusedWhilePRWatchingIsOff(t *testing.T) {
 	}
 }
 
-func TestARefusedReplacementKeepsTheWatch(t *testing.T) {
-	r := newPRRig(t)
-	r.look(time.Minute, 0, "checks running")
-	watch := r.openPRWatches()[0]
-	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
-	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 1 })
-	other := watch
-	other.ID, other.RelatedRef, other.MatchEvent, other.CreatedAt = domain.NewFollowUpID(), "acme/web#8", domain.PRWatchClosed, r.now
-	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 2 })
-	if _, err := r.store.CreateOrchestratorFollowUp(r.ctx, other); err != nil {
-		t.Fatal(err)
-	}
-	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 1 })
-	users := watch
-	users.ID, users.RequestedBy, users.CreatedAt = domain.NewFollowUpID(), domain.FollowUpRequestedByUser, r.now
-	if _, err := r.store.AttachNeedsUserWatch(r.ctx, users); err == nil {
-		t.Fatal("replacement was accepted past the limit")
-	}
-	if got := r.followUp(watch.ID).Status; got != domain.FollowUpOpen {
-		t.Fatalf("watch is %s after its replacement was refused, want open", got)
-	}
-}
-
 func TestAnEndedWorkersPRWaitsForItsOpenComments(t *testing.T) {
 	r := newPRRig(t)
 	r.look(time.Minute, 0, "checks running")
@@ -341,27 +318,39 @@ func TestAUsersCIWatchOnAWorkersPRKeepsItsEvent(t *testing.T) {
 	}
 }
 
-func TestAUsersCIWatchSetAgainOnAWorkersPRWaitsForANewResult(t *testing.T) {
+func TestAUsersCIWatchOnAWorkersPRTellsEachResultOnce(t *testing.T) {
 	r := newPRRig(t)
 	r.editWorker(func(s *domain.SessionRecord) { s.Activity.State = domain.ActivityActive })
-	set := func() { r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByUser, "tell the user about CI") }
 	see := func(stored domain.CIState, ci, run string) {
 		r.observe(stored, domain.ReviewNone, domain.MergeBlocked)
 		r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ci, CIRun: run}
 	}
 	see(domain.CIFailing, ports.WatchedCIFailed, "1")
-	set()
+	r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByUser, "tell the user about CI")
 	r.look(5*time.Minute, 1, "first failure")
-	set()
 	r.look(5*time.Minute, 1, "same failure again")
 	see(domain.CIPending, ports.WatchedCIPending, "")
 	r.look(5*time.Minute, 1, "a rerun that started")
 	see(domain.CIFailing, ports.WatchedCIFailed, "2")
 	r.look(5*time.Minute, 2, "a rerun that failed on the same commit")
-	set()
 	r.look(5*time.Minute, 2, "same failed rerun again")
 	see(domain.CIPassing, ports.WatchedCIPassed, "")
 	r.look(5*time.Minute, 3, "a rerun that passed")
+}
+
+func TestACIResultACanceledWatchNeverToldIsNotTakenAsTold(t *testing.T) {
+	r := newPRRig(t)
+	const seen = `{"looked":true,"reportedCI":"one:1:failed"}`
+	old := r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByUser, "tell the user about CI")
+	if ok, err := r.store.MatchPRWatch(r.ctx, old.ID, "CI finished and failed.", seen, r.now); err != nil || !ok {
+		t.Fatalf("match = %v, %v", ok, err)
+	}
+	if ok, err := r.store.CloseOrchestratorFollowUp(r.ctx, old.ID, domain.FollowUpCanceled, r.now); err != nil || !ok {
+		t.Fatalf("cancel = %v, %v", ok, err)
+	}
+	if again := r.watch(domain.PRWatchCIFinished, domain.FollowUpRequestedByUser, "tell the user about CI"); strings.Contains(again.PRSeen, "reportedCI") {
+		t.Fatalf("the new watch starts from %s, so the failure is never told", again.PRSeen)
+	}
 }
 
 func TestWatchesSetBeforeAWorkerTookThePRAreFolded(t *testing.T) {
@@ -470,7 +459,6 @@ func TestChecksWithoutAResultAreNotMissingChecks(t *testing.T) {
 
 func TestAnEndedWorkersPRIsFollowedUntilItIsMerged(t *testing.T) {
 	r := newPRRig(t)
-	r.editConfig(func(c *domain.ProjectConfig) { c.Identity.PRWatchLimit = 1 })
 	r.look(time.Minute, 0, "checks running")
 	r.editWorker(func(s *domain.SessionRecord) { s.IsTerminated = true })
 	r.github.pr = ports.WatchedPR{Read: ports.WatchedPRFound, HeadSHA: "one", CI: ports.WatchedCIPassed,

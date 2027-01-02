@@ -27,7 +27,7 @@ function Harness() {
 		shared, holding: false, locked: shared, holder: shared ? holder : undefined, canTakeOver: false,
 		position: waiting ? 1 : undefined,
 		remoteDraft: shared ? {holder, text: "Keep this live draft fully visible.", cursor: 34} : undefined,
-		noteDraft: () => {}, requestTurn: () => setWaiting(true), leaveLine: () => setWaiting(false), takeOver: () => {}, sent: () => {},
+		noteDraft: () => {}, clearDraft: () => {}, requestTurn: () => setWaiting(true), leaveLine: () => setWaiting(false), takeOver: () => {}, sent: () => {},
 	};
 	return <main className="cursor-chat-surface mx-auto flex min-h-screen w-full max-w-3xl flex-col justify-end gap-6 p-6">
 		<ChatComposer onSend={() => {}} disabled={shared} disabledPlaceholder={shared ? "" : undefined}

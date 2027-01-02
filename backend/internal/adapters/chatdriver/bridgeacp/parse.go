@@ -18,10 +18,14 @@ type Sink interface {
 	Thought(text string)
 	// ToolStarted opens a tool call.
 	ToolStarted(id, title string, input any)
+	// ToolRetitled renames a tool call opened by ToolStarted.
+	ToolRetitled(id, title string)
 	// ToolFinished settles a tool call opened by ToolStarted.
 	ToolFinished(id string, output string, failed bool)
 	// NativeSession reports the provider's own session or thread id, which the next turn continues.
 	NativeSession(id string)
+	// DeviceReached reports that the provider ran a command on, or switched to, a working device.
+	DeviceReached()
 	// Failed reports a provider-declared turn failure.
 	Failed(message string)
 }
@@ -498,12 +502,14 @@ type perplexityEvent struct {
 	Code     string          `json:"code"`
 	Error    json.RawMessage `json:"error"`
 	Item     struct {
-		ID       string `json:"id"`
-		Kind     string `json:"kind"`
-		Title    string `json:"title"`
-		Status   string `json:"status"`
-		Markdown string `json:"markdown"`
-		Text     string `json:"text"`
+		ID       string          `json:"id"`
+		Kind     string          `json:"kind"`
+		Title    string          `json:"title"`
+		Status   string          `json:"status"`
+		ToolName string          `json:"tool_name"`
+		Detail   json.RawMessage `json:"detail"`
+		Markdown string          `json:"markdown"`
+		Text     string          `json:"text"`
 	} `json:"item"`
 	Kind      string `json:"kind"`
 	Title     string `json:"title"`
@@ -517,9 +523,10 @@ type perplexityEvent struct {
 }
 
 type perplexityParser struct {
-	sink  Sink
-	wrote bool
-	asked bool
+	sink   Sink
+	wrote  bool
+	asked  bool
+	titles map[string]string
 }
 
 func (p *perplexityParser) event(event perplexityEvent) {
@@ -546,9 +553,21 @@ func (p *perplexityParser) item(event perplexityEvent) {
 	case "step":
 		switch event.Type {
 		case "item.started":
-			p.sink.ToolStarted(item.ID, firstNonEmpty(item.Title, "Step"), nil)
+			title := firstNonEmpty(item.Title, "Step")
+			if p.titles == nil {
+				p.titles = map[string]string{}
+			}
+			p.titles[item.ID] = title
+			p.sink.ToolStarted(item.ID, title, perplexityStepInput(item.ToolName, item.Detail))
+		case "item.updated":
+			p.retitle(item.ID, item.Title)
 		case "item.completed":
-			p.sink.ToolFinished(item.ID, "", item.Status == "failed")
+			p.retitle(item.ID, item.Title)
+			p.sink.ToolFinished(item.ID, perplexityStepText(item.Detail, "output"), item.Status == "failed")
+			// A command sent to a retired device id ends as failed.
+			if item.Status == "completed" && (item.ToolName == "device_switch" || item.ToolName == "bash") {
+				p.sink.DeviceReached()
+			}
 		}
 	case "answer_markdown":
 		// Text sent to Chat cannot be taken back, and only item.completed holds the final form.
@@ -560,6 +579,14 @@ func (p *perplexityParser) item(event perplexityEvent) {
 			p.sink.Thought(firstNonEmpty(item.Markdown, item.Text))
 		}
 	}
+}
+
+func (p *perplexityParser) retitle(id, title string) {
+	if known, ok := p.titles[id]; !ok || title == "" || title == known {
+		return
+	}
+	p.titles[id] = title
+	p.sink.ToolRetitled(id, title)
 }
 
 func (p *perplexityParser) text(text string) {
@@ -601,4 +628,35 @@ func perplexityError(raw json.RawMessage) (code, message string) {
 	}
 	_ = json.Unmarshal(raw, &detail)
 	return detail.Code, firstNonEmpty(detail.Message, "Perplexity reported a failed turn")
+}
+
+func perplexityStepInput(toolName string, detail json.RawMessage) any {
+	command := perplexityStepText(detail, "command")
+	if toolName != "bash" || command == "" {
+		return nil
+	}
+	return map[string]any{"command": command}
+}
+
+// perplexityStepText reads one kind of a step's detail, which can be a single part or a list.
+func perplexityStepText(detail json.RawMessage, kind string) string {
+	type part struct {
+		Kind string `json:"kind"`
+		Text string `json:"text"`
+	}
+	var parts []part
+	if json.Unmarshal(detail, &parts) != nil {
+		var one part
+		if json.Unmarshal(detail, &one) != nil {
+			return ""
+		}
+		parts = []part{one}
+	}
+	var texts []string
+	for _, p := range parts {
+		if p.Kind == kind && p.Text != "" {
+			texts = append(texts, p.Text)
+		}
+	}
+	return strings.Join(texts, "\n")
 }

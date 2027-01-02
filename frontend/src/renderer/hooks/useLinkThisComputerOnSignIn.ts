@@ -68,7 +68,10 @@ export function isRetryableLinkError(cause: unknown): boolean {
  * it: signing in to another account and back otherwise leaves this account's
  * devices with a token the computer refuses. Signing in takes it back under
  * that listing, as it saves one whose token AO Cloud refuses because no
- * listing holds it.
+ * listing holds it. Signing out unlinks this computer but leaves the account's
+ * listing, so signing back in links it again under that listing. Behind
+ * Tailscale only, just a listed computer is linked; a first link stays with
+ * Allow access.
  *
  * Retries with exponential backoff (30s→300s, 5 retries) while waiting for the
  * daemon, remote access, or the public tunnel to become ready, stopping early
@@ -158,7 +161,7 @@ export function useLinkThisComputerOnSignIn(): void {
 				return;
 			}
 			// Behind Tailscale only, it is listed at its tailnet address, as Allow access does.
-			const tailnet = reclaim && status.useTailscale ? tailnetUrl(status) : null;
+			const tailnet = status.useTailscale ? tailnetUrl(status) : null;
 			// Remote access may not have been turned on yet, or its tunnel may be
 			// starting. Check again so the computer becomes discoverable without
 			// the user reopening Connect Mobile.
@@ -167,27 +170,28 @@ export function useLinkThisComputerOnSignIn(): void {
 				return;
 			}
 			const link = (url?: string) =>
-				linkThisComputer(cloudBaseUrl, accountId, status.hostId ?? "", status.password, reclaim ? { ifListed: true, url, signal: controller.signal } : { ifUnlisted: true, url, signal: controller.signal });
+				linkThisComputer(cloudBaseUrl, accountId, status.hostId ?? "", status.password, { ifListed: reclaim || Boolean(status.useTailscale), url, signal: controller.signal });
 			// An AO Cloud without fixed addresses lists it at the tunnel's address instead, as Allow access does.
 			const url = tunnelUrl(status);
 			try {
 				linkBegun = true;
 				if (reclaim) reclaimBegun = true;
 				// An account that uses all of its fixed addresses lists it at the tunnel's address too.
-				let { hostId, added } = await link(tailnet ?? undefined).catch((cause: unknown) => {
+				let { hostId } = await link(tailnet ?? undefined).catch((cause: unknown) => {
 					if (cause instanceof AccountHostSyncError && cause.status === 409) return { hostId: "", added: false };
 					throw cause;
 				});
-				if (!hostId && url && !tailnet) ({ hostId, added } = await link(url));
+				if (!hostId && url && !tailnet) ({ hostId } = await link(url));
 				if (cancelled) return;
 				if (!hostId) {
-					retry();
+					if (tailnet) finish();
+					else retry();
 					return;
 				}
 				// The connector asked AO Cloud when the link began, before the listing
 				// landed; asked again now, it moves at once instead of at its next try.
 				// A reclaimed computer moves to this account's tunnel the same way.
-				if (added || reclaim) await apiClient.POST("/api/v1/mobile/remote-access");
+				await apiClient.POST("/api/v1/mobile/remote-access");
 				await Promise.all([
 					queryClient.invalidateQueries({ queryKey: mobileStatusQueryKey }),
 					queryClient.invalidateQueries({ queryKey: ["account-remote-hosts", cloudBaseUrl] }),

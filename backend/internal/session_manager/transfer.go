@@ -190,7 +190,11 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 	if !ok {
 		return domain.SessionTransfer{}, errors.Errorf("%w: workspace adapter cannot transfer", ErrTransferUnsupported)
 	}
-	branch, err := git.CheckTransfer(ctx, workspaceInfo(rec))
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
+	}
+	branch, err := git.CheckTransfer(ctx, ws)
 	if err != nil {
 		return domain.SessionTransfer{}, errors.Errorf("transfer %s: %w", id, err)
 	}
@@ -265,7 +269,10 @@ func (m *Manager) PrepareTransfer(ctx context.Context, id domain.SessionID, tran
 			head, err = git.RevParse(ctx, project.Path, "refs/heads/"+rec.Metadata.Branch)
 			return err
 		}
-		ws := workspaceInfo(rec)
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return errors.Errorf("transfer %s: %w", id, err)
+		}
 		if branch, err = git.CheckTransfer(ctx, ws); err != nil {
 			return errors.Errorf("transfer %s: %w", id, err)
 		}
@@ -734,7 +741,10 @@ func (m *Manager) archiveMovedWorktree(ctx context.Context, rec domain.SessionRe
 	if release != nil {
 		defer release()
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return err
+	}
 	if _, err := os.Stat(ws.Path); err == nil {
 		if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 			return err
@@ -1077,7 +1087,11 @@ func (m *Manager) receivedSession(ctx context.Context, t domain.SessionTransfer)
 // holds and records the commit it left at.
 func (m *Manager) releaseTransferBranch(ctx context.Context, rec domain.SessionRecord, departure string) error {
 	if git, ok := m.workspace.(ports.WorkspaceTransfer); ok {
-		return git.ReleaseTransferBranch(ctx, workspaceInfo(rec), departure)
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			return err
+		}
+		return git.ReleaseTransferBranch(ctx, ws, departure)
 	}
 	return nil
 }
@@ -1196,7 +1210,7 @@ func (m *Manager) CommitTransfer(ctx context.Context, id domain.SessionID, trans
 			// The destination creates its own orchestrator folder. Even a clean source can contain ignored files.
 			cleanup = keepWorkspace
 		}
-		if _, err := m.kill(ctx, id, cleanup, nil); err != nil && !errors.Is(err, ErrTerminated) {
+		if _, err := m.kill(ctx, id, cleanup, nil, nil); err != nil && !errors.Is(err, ErrTerminated) {
 			return moved, errors.Errorf("commit transfer %s: end session: %w", id, err)
 		}
 		if orchestrator, ok, err := m.activeOrchestratorSessionID(ctx, rec.ProjectID); err == nil && ok && orchestrator != id {

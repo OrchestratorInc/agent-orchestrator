@@ -782,10 +782,11 @@ func TestWiring_StartLifecycleThreadsMessengerIntoLCM(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, err := store.CreateSession(ctx, domain.SessionRecord{
-		ProjectID:    "p",
-		Kind:         domain.KindWorker,
-		Activity:     domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
-		AutoInjectCI: true,
+		ProjectID:           "p",
+		Kind:                domain.KindWorker,
+		Activity:            domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
+		AutoInjectCI:        true,
+		AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -838,7 +839,7 @@ func TestWiring_FreebuffLifecycleNudgeUsesOneNativePaste(t *testing.T) {
 	}
 	rec, err := store.CreateSession(ctx, domain.SessionRecord{
 		ProjectID: "p", Kind: domain.KindWorker, Harness: domain.HarnessFreebuff, Mode: domain.SessionModeTUI,
-		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}, AutoInjectCI: true,
+		Activity: domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()}, AutoInjectCI: true, AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -913,9 +914,8 @@ func TestWiring_MergeConflictNudgeReArmsAfterConflictClears(t *testing.T) {
 		ProjectID: "p",
 		Kind:      domain.KindWorker,
 		Activity:  domain.Activity{State: domain.ActivityIdle, LastActivityAt: time.Now()},
-		// Spawned sessions start with automatic CI fixing on; that switch also
-		// gates the merge-conflict nudge.
-		AutoInjectCI: true,
+		// Spawned sessions start with automatic merge-conflict fixing on.
+		AutoInjectConflicts: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -1153,11 +1153,16 @@ func (*fakeSessionLifecycle) SetAOMCP(func(string, string) (ports.ChatMCPServerC
 }
 func (*fakeSessionLifecycle) SetDevicesOffered(func() bool)                          {}
 func (*fakeSessionLifecycle) SetCommitAttributionEnabled(func(context.Context) bool) {}
+func (*fakeSessionLifecycle) SetMoreArtifactsEnabled(func(context.Context) bool)     {}
 func (*fakeSessionLifecycle) SetSkillSharingEnabled(func(context.Context) bool)      {}
 func (*fakeSessionLifecycle) SetBackgroundCIEnabled(func(context.Context) bool)      {}
+func (*fakeSessionLifecycle) SetSlackOffered(func() bool)                            {}
 func (*fakeSessionLifecycle) SetClaudeInChrome(func(context.Context) domain.ClaudeInChromeMode, func(domain.ClaudeInChromeMode, map[string]string, string) bool) {
 }
 func (*fakeSessionLifecycle) RefreshClaudeInChrome(context.Context) {}
+
+func (*fakeSessionLifecycle) SetBrowserScripts(func(context.Context) bool, func() bool) {}
+
 func (*fakeSessionLifecycle) ClaudeInChromeProgress() domain.ClaudeInChromeProgress {
 	return domain.ClaudeInChromeProgress{}
 }
@@ -1177,9 +1182,16 @@ func (f *fakeSessionLifecycle) RestoreAll(_ context.Context) error {
 	return f.restoreErr
 }
 
-func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error { return nil }
-func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error  { return nil }
-func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error      { return nil }
+func (*fakeSessionLifecycle) WaitAgentSwitchWorkers(context.Context) error   { return nil }
+func (*fakeSessionLifecycle) WaitBackgroundWorkers(context.Context) error    { return nil }
+func (*fakeSessionLifecycle) StopAgentsForQuit(context.Context) error        { return nil }
+func (*fakeSessionLifecycle) StopOrchestratorsForQuit(context.Context) error { return nil }
+func (*fakeSessionLifecycle) ActiveWorkerIDs(context.Context) ([]domain.SessionID, error) {
+	return nil, nil
+}
+func (*fakeSessionLifecycle) ForceStopWorkersForShutdown(context.Context, string, func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error) {
+	return nil, nil
+}
 
 func (f *fakeSessionLifecycle) SetShellTerminalCloser(sessionmanager.ShellTerminalCloser) {}
 func (f *fakeSessionLifecycle) SetTerminalInputGate(sessionmanager.TerminalInputGate)     {}
@@ -1298,8 +1310,7 @@ func (r *selectableRuntime) SendMessage(context.Context, ports.RuntimeHandle, st
 // interface wrapping a nil pointer), which would bypass the session service's
 // `tracker == nil` guard and panic on first call.
 func TestWiring_NewMultiTracker_NeverTypedNilWhenNoGitHubToken(t *testing.T) {
-	t.Setenv("AO_GITHUB_TOKEN", "")
-	t.Setenv("GITHUB_TOKEN", "")
+	isolateForgeCLIs(t)
 
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	tracker := newMultiTracker(config.GitLabConfig{}, log)
@@ -1410,5 +1421,51 @@ func TestNewAOMCPServiceDistinguishesBtwPrefixedSessionFromSideHost(t *testing.T
 	svc.ServeSide(fakeW, fakeReq, "btw-1")
 	if fakeW.Code != http.StatusUnauthorized {
 		t.Fatalf("non-side btw-1 on side endpoint = %d, want 401", fakeW.Code)
+	}
+}
+
+func TestAOMCPServiceOffersQuickRepliesOnlyToV2Orchestrators(t *testing.T) {
+	v2 := true
+	svc := newAOMCPService(config.Config{Port: 3011, DataDir: t.TempDir()}, "test", aoMCPDeps{
+		getSession: func(_ context.Context, id domain.SessionID) (domain.SessionRecord, bool, error) {
+			kind := domain.KindWorker
+			if id == "orch-1" {
+				kind = domain.KindOrchestrator
+			}
+			return domain.SessionRecord{ID: id, Kind: kind}, true, nil
+		},
+		sideByHostID: func(hostID string) (domain.SideConversation, bool) {
+			return domain.SideConversation{ID: "side-1", SessionID: "orch-1", ProviderHostID: hostID}, true
+		},
+		v2: func(context.Context) bool { return v2 },
+	})
+	defer svc.Wait()
+	offers := func(url string, headers map[string]string, serve func(http.ResponseWriter, *http.Request)) bool {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, url, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		req.Header.Set("Authorization", headers["Authorization"])
+		w := httptest.NewRecorder()
+		serve(w, req)
+		if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"name":"html_render"`) {
+			t.Fatalf("%s = %d %s", url, w.Code, w.Body.String())
+		}
+		return strings.Contains(w.Body.String(), `"name":"suggest_replies"`)
+	}
+	session := func(id string) bool {
+		url, headers, _ := svc.ForSession(id)
+		return offers(url, headers, func(w http.ResponseWriter, r *http.Request) { svc.ServeSession(w, r, id) })
+	}
+	if !session("orch-1") || session("worker-1") {
+		t.Fatal("want quick replies for the orchestrator and not for its worker")
+	}
+	sideURL, sideHeaders, _ := svc.ForSide("btw-run1-side-1")
+	if offers(sideURL, sideHeaders, func(w http.ResponseWriter, r *http.Request) { svc.ServeSide(w, r, "btw-run1-side-1") }) {
+		t.Fatal("a side chat was offered quick replies")
+	}
+	v2 = false
+	if session("orch-1") {
+		t.Fatal("a V1 orchestrator was offered quick replies")
 	}
 }

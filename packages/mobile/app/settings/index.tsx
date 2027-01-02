@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import * as Application from "expo-application";
 import * as Clipboard from "expo-clipboard";
 import * as Device from "expo-device";
@@ -32,6 +33,8 @@ import { MachineRow, machineStatusTone } from "../../lib/MachineRow";
 import { canRepairWithQr } from "../../lib/machineRecovery";
 import { machineRouteParams } from "../../lib/machineRoute";
 import { openGitHub } from "../../lib/openGitHub";
+import { markOrchestratorIntroSeen } from "../../lib/orchestrator/intro";
+import { setOrchestratorV2, useOrchestratorV2 } from "../../lib/orchestrator/v2Setting";
 import { expoPushToken, getPushStatus, openNotificationSettings, registerForPush, unregisterFromPush } from "../../lib/push";
 import { describePushToggle, describeRegisterFailure, hasServer, notificationsRowKind, type PushStatus } from "../../lib/pushStatus";
 import {
@@ -46,7 +49,6 @@ import {
 	type SettingsOption,
 	type SettingsTone,
 } from "../../lib/SettingsForm";
-import { Spinner } from "../../lib/Spinner";
 import { StackRootBack } from "../../lib/StackRootBack";
 import { tunnelMayHaveRotated } from "../../lib/staleTunnel";
 import { useApp } from "../../lib/store";
@@ -200,7 +202,7 @@ export default function SettingsScreen() {
 		return (
 			<View style={[styles.center, { backgroundColor: t.bgBase }]}>
 				<StackRootBack />
-				<Spinner size="large" accessibilityLabel="Loading settings" />
+				<LoadingState label="Loading settings" />
 			</View>
 		);
 	}
@@ -329,6 +331,7 @@ export default function SettingsScreen() {
 				<SettingsSection title="Preferences">
 					<AppearanceRow />
 					<ColorThemeRow />
+					<OrchestratorV2Row toast={toast.show} />
 					<DictationRow />
 					{notificationsRow}
 					<ExperimentalRow />
@@ -413,6 +416,29 @@ function ColorThemeRow() {
 			value={getThemeDefinition(style).label}
 			onPress={() => router.push("/settings/theme")}
 			testID="settings-theme"
+		/>
+	);
+}
+
+/** Turning it on asks first, in the same sheet as the one-time offer; the switch stays off until then. */
+function OrchestratorV2Row({ toast }: { toast: ToastController["show"] }) {
+	const router = useRouter();
+	const on = useOrchestratorV2();
+	return (
+		<SettingsToggleRow
+			icon="chat"
+			label="Orchestrator V2"
+			value={on}
+			onValueChange={(next) => {
+				haptics.select();
+				if (next) {
+					markOrchestratorIntroSeen();
+					router.push("/sheets/orchestrator-intro?from=settings");
+				} else {
+					setOrchestratorV2(false).catch(() => toast("Couldn’t turn off Orchestrator V2. Try again."));
+				}
+			}}
+			testID="settings-orchestrator-v2"
 		/>
 	);
 }

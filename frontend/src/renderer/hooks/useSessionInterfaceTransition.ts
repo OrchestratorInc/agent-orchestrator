@@ -555,6 +555,7 @@ export function useSessionInterfaceTransition(
 	// but rendering it as a controller failure is a lie: the transition worker is
 	// still starting the target. Keep that state distinct through the final refetch.
 	const settling = Boolean(transitionKey && !transitionActive && settledKey !== transitionKey);
+	const movesAccount = Boolean(transition?.targetAccountId);
 	useEffect(() => {
 		if (!sessionId || !transitionKey || transitionActive || refreshAttempt.current?.key === transitionKey) return;
 		const attempt = { key: transitionKey };
@@ -564,13 +565,17 @@ export function useSessionInterfaceTransition(
 			queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey }),
 			queryClient.invalidateQueries({ queryKey: ["cloud-session"] }),
 		] : [
-			queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) }),
 			queryClient.invalidateQueries({ queryKey: conversationQueryKey(sessionId, hostId) }),
 		];
+		if (!isCloud) {
+			const sessionList = queryClient.invalidateQueries({ queryKey: workspaceQueryKeyForHost(hostId) });
+			// An account move keeps the mode, so only the chat has to catch up.
+			if (!movesAccount) refreshes.push(sessionList);
+		}
 		void Promise.allSettled(refreshes).then(() => {
 			if (refreshAttempt.current === attempt) setSettledKey(transitionKey);
 		});
-	}, [isCloud, queryClient, sessionId, hostId, transitionActive, transitionKey]);
+	}, [isCloud, movesAccount, queryClient, sessionId, hostId, transitionActive, transitionKey]);
 	// A local start refusal records a durable-free error. If any client then opens
 	// a real transition, that newer durable row supersedes the stale refusal: the
 	// switch is running or done, so the "could not switch" notice must not linger.

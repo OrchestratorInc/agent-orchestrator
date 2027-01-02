@@ -62,7 +62,7 @@ it("edits a Cloud project's Setup and Cleanup and saves only the two lists", asy
 			preRemove: ["docker compose -p \"ao-$AO_SESSION_ID\" down"],
 		},
 	});
-	await waitFor(() => expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled());
+	expect(screen.queryByRole("button", { name: "Save changes" })).toBeNull();
 });
 
 it("clears a list by saving it empty", async () => {
@@ -105,17 +105,15 @@ it("reports unsaved edits as dirty without the autosave Saving state, and lists 
 	await waitFor(() => expect(states.at(-1)).toMatchObject({ phase: "idle", dirty: true }));
 	expect(states.some((state) => state.phase === "pending")).toBe(false);
 	expect(screen.queryByText("Unsaved changes")).toBeNull();
-	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_SESSION_ID")).toBeInTheDocument();
 	expect(screen.getByText(/a unique ID for the worker/)).toBeInTheDocument();
 	expect(screen.queryByText(/AO_SOURCE_TREE_PATH/)).toBeNull();
 	// The app is unselectable by default; the names are meant to be copied.
-	expect(screen.getByText("$AO_SESSION_ID").closest("dl")).toHaveClass("select-text");
+	expect(screen.getByText("$AO_SESSION_ID").closest("ul")).toHaveClass("select-text");
+	expect(screen.getByRole("list", { name: "Variables you can use" })).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: "Copy $AO_SESSION_ID" })).toBeInTheDocument();
 	// A single-repository project has no folder of repositories to name.
 	expect(screen.queryByText("$AO_REPOS_ROOT")).toBeNull();
-	// Save stays pinned in view however many steps the page lists.
-	expect(screen.getByRole("button", { name: "Save changes" }).closest("[data-settings-save-footer]")).toHaveClass("sticky");
 });
 
 it("copies a variable and names the folder of every repository for a multi-repository project", async () => {
@@ -123,7 +121,6 @@ it("copies a variable and names the folder of every repository for a multi-repos
 	mocks.get.mockResolvedValue({ project: project({ ...stored, repos: [{ url: "https://github.com/acme/11x" }] }) });
 	renderScripts();
 	await screen.findByLabelText("Step 1");
-	await userEvent.click(screen.getByText("Variables you can use"));
 	expect(screen.getByText("$AO_REPOS_ROOT")).toBeInTheDocument();
 	expect(screen.getByText(/the folder that holds every repository's folder/)).toBeInTheDocument();
 	await userEvent.click(screen.getByRole("button", { name: "Copy $AO_REPOS_ROOT" }));
@@ -139,7 +136,6 @@ it("shows a member the scripts read-only", async () => {
 	expect(await screen.findByLabelText("Step 1")).toHaveValue("npm ci");
 	expect(screen.getByLabelText("Step 1")).toBeDisabled();
 	expect(screen.getByRole("button", { name: "Add step" })).toBeDisabled();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
 	expect(screen.getByText("Only organization owners and admins can change these scripts.")).toBeInTheDocument();
 });
 
@@ -240,11 +236,10 @@ it("does not mark the time limit of an empty step, which saving drops", async ()
 	// Saving keeps no empty step, so its limit cannot block it, and is not marked either.
 	expect(field).not.toHaveAttribute("aria-invalid");
 	expect(screen.queryByRole("alert")).toBeNull();
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeEnabled();
 	// Once it has a command, the same limit is marked and keeps the form from saving.
 	fireEvent.change(screen.getByLabelText("Step 1"), { target: { value: "npm ci" } });
 	expect(field).toHaveAttribute("aria-invalid", "true");
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
+	expect(screen.getByRole("alert")).toHaveTextContent("Setup step 1: the time limit must be a whole number of minutes from 1 to 120.");
 });
 
 it("marks an out-of-range time limit at once and keeps the form from saving", async () => {
@@ -253,10 +248,6 @@ it("marks an out-of-range time limit at once and keeps the form from saving", as
 	fireEvent.change(field, { target: { value: "121" } });
 	expect(field).toHaveAttribute("aria-invalid", "true");
 	expect(screen.getByRole("alert")).toHaveTextContent("Setup step 1: the time limit must be a whole number of minutes from 1 to 120.");
-	expect(screen.getByRole("button", { name: "Save changes" })).toBeDisabled();
-	// The message sits beside Save, clamped to its height, so the footer does not grow.
-	expect(screen.getByRole("alert").parentElement).toContainElement(screen.getByRole("button", { name: "Save changes" }));
-	expect(screen.getByRole("alert")).toHaveClass("line-clamp-2", "leading-4");
 	fireEvent.submit(document.getElementById("project-settings-form")!);
 	expect(mocks.patch).not.toHaveBeenCalled();
 	// Clearing it goes back to the default, which saves the plain command.

@@ -8,7 +8,7 @@ import { keptArtifactsQueryKey } from "../hooks/useKeptArtifacts";
 import { workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { aoBridge } from "../lib/bridge";
 import { artifactCommentsKey, useArtifactCommentsStore, type LocalArtifactThread } from "../stores/artifact-comments-store";
-import { ShareArtifactButton, ShareArtifactMenuPopover, publishTitle, resetShareCachesForTests, useArtifactShareFile, useReconciledShareLinks } from "./ShareArtifactPopover";
+import { ShareArtifactButton, ShareArtifactMenuPopover, resetShareCachesForTests, useArtifactShareFile, useReconciledShareLinks } from "./ShareArtifactPopover";
 import { TooltipProvider } from "./ui/tooltip";
 
 const mocks = vi.hoisted(() => ({
@@ -432,11 +432,8 @@ describe("ShareArtifactButton on a cloud session's file", () => {
 		stub(inspection, links, { status: "published", replaced: false, share });
 		const popover = await openPopover(cloudFile);
 		await within(popover).findByText("Published");
-		expect(popover.textContent).toContain("report");
+		expect(popover.textContent).toContain("Report");
 		expect(popover.textContent).not.toContain("report.html");
-		expect(publishTitle("notes.v2.md")).toBe("notes.v2");
-		expect(publishTitle("README")).toBe("README");
-		expect(publishTitle(".env")).toBe(".env");
 	});
 
 	it("copies the viewer URL and never publishes from Copy", async () => {

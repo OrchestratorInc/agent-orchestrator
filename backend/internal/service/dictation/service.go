@@ -34,6 +34,11 @@ var ggufCatalog []byte
 
 const runtimeVersion = "0.2.15"
 
+const (
+	cancelTimeout = 2500 * time.Millisecond
+	loadTimeout   = 2 * time.Minute
+)
+
 // Model describes a built-in or downloaded local recognizer.
 type Model struct {
 	ID                string   `json:"id"`
@@ -506,7 +511,7 @@ func (s *Service) stopWorker() {
 	}
 }
 func (s *Service) env(offline bool) []string {
-	env := append(os.Environ(), "FERMION_CACHE_DIR="+filepath.Join(s.root, "models"), "HF_HOME="+filepath.Join(s.root, "cache", "hf"), "XDG_CACHE_HOME="+filepath.Join(s.root, "cache"), "UV_CACHE_DIR="+filepath.Join(s.root, "cache", "uv"), "UV_PYTHON_INSTALL_DIR="+filepath.Join(s.root, "python"), "PYTHONNOUSERSITE=1", "UV_PYTHON_PREFERENCE=only-managed")
+	env := append(os.Environ(), "FERMION_CACHE_DIR="+filepath.Join(s.root, "models"), "HF_HOME="+filepath.Join(s.root, "cache", "hf"), "HF_HUB_DISABLE_IMPLICIT_TOKEN=1", "XDG_CACHE_HOME="+filepath.Join(s.root, "cache"), "UV_CACHE_DIR="+filepath.Join(s.root, "cache", "uv"), "UV_PYTHON_INSTALL_DIR="+filepath.Join(s.root, "python"), "PYTHONNOUSERSITE=1", "UV_PYTHON_PREFERENCE=only-managed")
 	if offline {
 		env = append(env, "HF_HUB_OFFLINE=1", "HF_DATASETS_OFFLINE=1", "TRANSFORMERS_OFFLINE=1")
 	}
@@ -752,12 +757,16 @@ func (s *Session) Close(completed bool) {
 	}
 	done := make(chan struct{})
 	s.worker.resetting = done
-	go s.reset(done)
+	go s.reset(done, s.worker.ready)
 }
 
-func (s *Session) reset(done chan struct{}) {
+func (s *Session) reset(done chan struct{}, ready bool) {
+	limit := cancelTimeout
+	if !ready {
+		limit = loadTimeout
+	}
 	// Killing a stuck worker also interrupts a blocked pipe write.
-	timeout := time.AfterFunc(2500*time.Millisecond, s.worker.cancel)
+	timeout := time.AfterFunc(limit, s.worker.cancel)
 	s.mu.Lock()
 	s.ended = true
 	_, err := io.WriteString(s.worker.input, "{\"type\":\"cancel\"}\n")
@@ -765,6 +774,9 @@ func (s *Session) reset(done chan struct{}) {
 	reset := false
 	if err == nil {
 		for event := range s.worker.events {
+			if event.Type == "ready" && timeout.Stop() {
+				timeout = time.AfterFunc(cancelTimeout, s.worker.cancel)
+			}
 			if event.Type == "cancelled" {
 				reset = true
 				break

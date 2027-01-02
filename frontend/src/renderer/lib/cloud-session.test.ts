@@ -77,6 +77,35 @@ describe("useCloudSession", () => {
     vi.doUnmock("./bridge");
   });
 
+  it("deletes the saved sidebar before main signs out, and saves none meanwhile", async () => {
+    vi.resetModules();
+    const account = { authProvider: "workos", user: { id: "user-1" } };
+    let push: (session: unknown) => void = () => undefined;
+    let savedDuringSignOut: string | null = "not read";
+    const signOut = vi.fn();
+    vi.doMock("./bridge", () => ({
+      aoBridge: { cloud: { getSession: () => Promise.resolve({ ...account }), onSessionChanged: (listener: (session: unknown) => void) => { push = listener; return () => undefined; }, signIn: () => undefined, signOut } },
+    }));
+    const { useCloudSession } = await import("./cloud-session");
+    const { writeSidebarSnapshot } = await import("./sidebar-snapshot");
+    const card = renderHook(() => useCloudSession());
+    await waitFor(() => expect(card.result.current.status).toBe("authenticated"));
+    localStorage.setItem("ao.sidebar.saved:account", "{}");
+    signOut.mockImplementationOnce(async () => {
+      // A token refresh sends the same account again meanwhile.
+      push({ ...account });
+      writeSidebarSnapshot("account", { workspaces: [], remoteWorkspaces: [], hosts: [] });
+      savedDuringSignOut = localStorage.getItem("ao.sidebar.saved:account");
+      push(null);
+    });
+    await act(() => card.result.current.signOut());
+    expect(card.result.current.status).toBe("unauthenticated");
+    // Gone before main signs out, so a close right after leaves nothing on disk.
+    expect(savedDuringSignOut).toBeNull();
+    card.unmount();
+    vi.doUnmock("./bridge");
+  });
+
   it("keeps a newer sign-in when signOut finishes late", async () => {
     vi.resetModules();
     const account = { authProvider: "workos", user: { id: "first" } };

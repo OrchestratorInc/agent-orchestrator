@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,11 +27,11 @@ import (
 // A turn is written to one of the two stores only, so merging never repeats it.
 // A session that has never been in Chat simply has no conversation.
 func (s *Service) SessionTurns(ctx context.Context, id domain.SessionID) ([]domain.HandoffTurn, error) {
-	turns, _, err := s.sessionTurns(ctx, id, false, time.Time{})
+	turns, _, err := s.sessionTurns(ctx, id, false, time.Time{}, nil)
 	return turns, err
 }
 
-func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, currentContext bool, upTo time.Time) ([]domain.HandoffTurn, bool, error) {
+func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, currentContext bool, upTo time.Time, forkTurn *domain.ConversationTurn) ([]domain.HandoffTurn, bool, error) {
 	var turns []domain.HandoffTurn
 	var resetAt time.Time
 	var resetSequence int64
@@ -44,10 +45,24 @@ func (s *Service) sessionTurns(ctx context.Context, id domain.SessionID, current
 		if readErr != nil {
 			return nil, false, errors.Errorf("load conversation %s turns: %w", conversation.ID, readErr)
 		}
+		var lastSequence int64
+		if forkTurn != nil {
+			lastSequence = forkTurn.ReleasedAfterSequence
+			index := slices.IndexFunc(rows.Turns, func(turn domain.ConversationTurn) bool { return turn.ID == forkTurn.ID })
+			if index < 0 {
+				return nil, false, domain.ErrNoConversationTurn
+			}
+			rows.Turns = rows.Turns[:index+1]
+			for _, message := range rows.Messages {
+				if message.TurnID == forkTurn.ID {
+					lastSequence = max(lastSequence, message.Sequence)
+				}
+			}
+		}
 		if currentContext {
 			for _, activity := range rows.Activities {
 				var detail providerSwitchActivityDetail
-				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence && (upTo.IsZero() || !activity.CreatedAt.After(upTo)) {
+				if activity.Kind == domain.ActivityKindSystem && json.Unmarshal(activity.Detail, &detail) == nil && detail.Event == "context_reset" && activity.Sequence > resetSequence && ((forkTurn != nil && activity.Sequence <= lastSequence) || (forkTurn == nil && (upTo.IsZero() || !activity.CreatedAt.After(upTo)))) {
 					resetSequence, resetAt = activity.Sequence, activity.CreatedAt
 				}
 			}
@@ -182,7 +197,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 		}
 		unfinished := pair.state == domain.TurnStateInterrupted || pair.state == domain.TurnStateFailed ||
 			(pair.state == domain.TurnStateRecovered && pair.assistant == nil)
-		out = append(out, domain.HandoffTurn{UserRequest: pair.user.Text, AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence), Unfinished: unfinished})
+		out = append(out, domain.HandoffTurn{UserRequest: domain.WithoutSlackReply(pair.user.Text), AgentResponse: response, At: pair.user.CreatedAt, Harness: answeredBy(pair.user.Sequence), Unfinished: unfinished})
 	}
 	return out
 }
@@ -191,7 +206,7 @@ func chatHandoffTurns(turns []domain.ConversationTurn, messages []domain.Convers
 // session. It reads AO's own stores and the workspace only: no provider is
 // asked to summarise, and nothing is written.
 func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, target, switchID, time.Time{})
+	input, err := s.handoffNoteInput(ctx, record, target, switchID)
 	if err != nil {
 		return "", err
 	}
@@ -205,7 +220,11 @@ func (s *Service) HandoffNote(ctx context.Context, record domain.SessionRecord, 
 // terminal screen, for a terminal session. A non-zero upTo leaves out turns
 // asked after it, so the note stops at the turn the fork copies.
 func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionRecord, target ports.ForkTarget, terminalOutput string, upTo time.Time) (string, error) {
-	input, err := s.handoffNoteInput(ctx, source, source.Harness, "", upTo)
+	return s.forkHandoffNote(ctx, source, target, terminalOutput, upTo, nil)
+}
+
+func (s *Service) forkHandoffNote(ctx context.Context, source domain.SessionRecord, target ports.ForkTarget, terminalOutput string, upTo time.Time, forkTurn *domain.ConversationTurn) (string, error) {
+	input, err := s.handoffNoteInputAtTurn(ctx, source, source.Harness, "", upTo, forkTurn)
 	if err != nil {
 		return "", err
 	}
@@ -236,14 +255,21 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 	case err != nil:
 		return "", errors.Errorf("read conversation of %s: %w", source.ID, err)
 	default:
-		branch, err := s.store.ConversationBranch(ctx, conversation.ID, conversation.ActiveBranchID)
+		branchID := conversation.ActiveBranchID
+		if forkTurn != nil {
+			branchID = forkTurn.BranchID
+		}
+		branch, err := s.store.ConversationBranch(ctx, conversation.ID, branchID)
 		if err != nil {
 			return "", errors.Errorf("read conversation branch of %s: %w", source.ID, err)
 		}
 		input.Inherited = branch.HandoffNote
 	}
-	// The fork starts with the same uncommitted changes.
-	input.ChangedFiles = handoffChangedFiles(ctx, source.Metadata.WorkspacePath, source.Metadata.DiffBaseSHA)
+	if forkTurn == nil {
+		input.ChangedFiles = handoffChangedFiles(ctx, source.Metadata.WorkspacePath, source.Metadata.DiffBaseSHA)
+	} else {
+		input.Artifacts, input.HistoryFiles = nil, nil
+	}
 	return domain.BuildHandoffNote(input), nil
 }
 
@@ -255,7 +281,7 @@ func (s *Service) ForkHandoffNote(ctx context.Context, source domain.SessionReco
 // wipCommit is the commit the move made of the uncommitted work, or "" when
 // there was none; the note names it, so the agent does not take it for its own.
 func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, movedFrom, wipCommit string, artifactsCopied bool, maxBytes int) (string, error) {
-	input, err := s.handoffNoteInput(ctx, record, record.Harness, "", time.Time{})
+	input, err := s.handoffNoteInput(ctx, record, record.Harness, "")
 	if err != nil {
 		return "", err
 	}
@@ -276,8 +302,12 @@ func (s *Service) MoveNote(ctx context.Context, record domain.SessionRecord, mov
 
 // handoffNoteInput is the note's input without the changed files, which need
 // git and can run while the outgoing provider stops.
-func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string, upTo time.Time) (domain.HandoffNoteInput, error) {
-	turns, reset, err := s.sessionTurns(ctx, record.ID, true, upTo)
+func (s *Service) handoffNoteInput(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string) (domain.HandoffNoteInput, error) {
+	return s.handoffNoteInputAtTurn(ctx, record, target, switchID, time.Time{}, nil)
+}
+
+func (s *Service) handoffNoteInputAtTurn(ctx context.Context, record domain.SessionRecord, target domain.AgentHarness, switchID string, upTo time.Time, forkTurn *domain.ConversationTurn) (domain.HandoffNoteInput, error) {
+	turns, reset, err := s.sessionTurns(ctx, record.ID, true, upTo, forkTurn)
 	if err != nil {
 		return domain.HandoffNoteInput{}, err
 	}

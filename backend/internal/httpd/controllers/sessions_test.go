@@ -390,6 +390,14 @@ func (f *fakeSessionService) SetAutoInjectCI(_ context.Context, id domain.Sessio
 	return s, nil
 }
 
+func (f *fakeSessionService) SetAutoFix(_ context.Context, id domain.SessionID, _ domain.AutoFixSwitches) (domain.Session, error) {
+	s, ok := f.sessions[id]
+	if !ok {
+		return domain.Session{}, apierr.NotFound("SESSION_NOT_FOUND", "Unknown session")
+	}
+	return s, nil
+}
+
 func (f *fakeSessionService) Pin(_ context.Context, id domain.SessionID) (domain.Session, error) {
 	s, ok := f.sessions[id]
 	if !ok {
@@ -475,6 +483,10 @@ func (f *fakeSessionService) RegisterArtifacts(_ context.Context, id domain.Sess
 	f.artifactsSession = id
 	f.artifactsWorkingDir = workingDir
 	return sessionsvc.ArtifactRegistration{Registered: references, OtherFiles: 2, OtherRootFiles: []string{"draft.md"}}, nil
+}
+
+func (f *fakeSessionService) KeepSavedArtifact(context.Context, domain.SessionID, string) error {
+	return nil
 }
 
 func (f *fakeSessionService) UnregisterArtifact(_ context.Context, _ domain.SessionID, path string) error {

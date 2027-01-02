@@ -7,6 +7,7 @@ import { haptics } from "../haptics";
 import { Feather } from "../icons";
 import { ImageViewer } from "../ImageViewer";
 import { usePressFeedback } from "../pressFeedback";
+import { Spinner } from "../Spinner";
 import { useAppSelector } from "../store";
 import type { Theme } from "../theme";
 import { useTheme, useThemedStyles } from "../ThemeProvider";
@@ -32,13 +33,14 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 	const feedback = usePressFeedback("button", { foreground: true });
 	const [attempt, setAttempt] = useState(0);
 	const { uri, headers, available } = useRenderSource(media.path, attempt);
+	const [retrying, setRetrying] = useState(false);
 	const [failedUri, setFailedUri] = useState<string>();
 	const [viewerOpen, setViewerOpen] = useState(false);
 	const sized = Boolean(media.width && media.height);
 	const [measured, setMeasured] = useState(() => sized ? undefined : rememberedMediaSize(media.id));
 	if (!available || !uri) return <MediaFallback media={media} />;
 	// A failure belongs to the address that failed, so a reconnect to another one loads afresh.
-	if (failedUri === uri) return <MediaFallback media={media} onRetry={() => { setFailedUri(undefined); setAttempt((value) => value + 1); }} />;
+	if (failedUri === uri) return <MediaFallback media={media} onRetry={() => { setRetrying(true); setFailedUri(undefined); setAttempt((value) => value + 1); }} />;
 	const source = { uri, headers };
 	const box = photoBox(sized ? media : measured ?? media, rowWidth);
 	const picture = <Image
@@ -48,25 +50,29 @@ function PhotoMedia({ media, rowWidth }: { media: MediaRef; rowWidth: number }) 
 		// A media id names its bytes for good, so the copy on disk never goes stale.
 		cachePolicy="memory-disk"
 		recyclingKey={uri}
-		onError={() => setFailedUri(uri)}
-		onLoad={sized ? undefined : (event) => {
-			if (rememberMediaSize(media.id, event.source)) setMeasured(rememberedMediaSize(media.id));
+		onError={() => { setRetrying(false); setFailedUri(uri); }}
+		onLoad={sized && !retrying ? undefined : (event) => {
+			if (retrying) setRetrying(false);
+			if (!sized && rememberMediaSize(media.id, event.source)) setMeasured(rememberedMediaSize(media.id));
 		}}
 		style={StyleSheet.absoluteFill}
 	/>;
+	const progress = retrying ? <Spinner style={StyleSheet.absoluteFill} /> : null;
 	// The viewer can't draw SVG, so an SVG is a picture, not a button.
 	if (media.mimeType === "image/svg+xml") {
-		return <View accessible accessibilityRole="image" accessibilityLabel={media.title} style={[styles.photo, box]}>{picture}</View>;
+		return <View accessible accessibilityRole="image" accessibilityState={{ busy: retrying }} accessibilityLabel={media.title} style={[styles.photo, box]}>{picture}{progress}</View>;
 	}
 	return <>
 		<Pressable
 			accessibilityRole="imagebutton"
+			disabled={retrying}
+			accessibilityState={{ busy: retrying, disabled: retrying }}
 			accessibilityLabel={`Open ${media.title}`}
 			onPress={() => setViewerOpen(true)}
 			android_ripple={feedback.android_ripple}
 			style={({ pressed }) => [styles.photo, box, pressed && feedback.pressed]}
 		>
-			{picture}
+			{picture}{progress}
 		</Pressable>
 		<ImageViewer visible={viewerOpen} name={media.title} source={source} onClose={() => setViewerOpen(false)} />
 	</>;

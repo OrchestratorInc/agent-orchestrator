@@ -23,12 +23,14 @@ import { sessionInterfaceTransitionQueryKey } from "../hooks/useSessionInterface
 import { sessionInterfaceTransitionStatus } from "../test/interface-transition-fixtures";
 import { OrchestratorSpawnError } from "../lib/spawn-orchestrator";
 
-const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
+const { locationMock, modeMock, navigateMock, onKilledMock, paramsMock, guestMock, parentMock, postMock, spawnMock, useWorkspaceQueryMock } = vi.hoisted(() => ({
 	locationMock: { pathname: "/" },
 	modeMock: { current: "v1" as "v1" | "v2" },
 	navigateMock: vi.fn(),
 	onKilledMock: vi.fn(),
 	paramsMock: { hostId: undefined as string | undefined, projectId: undefined as string | undefined, sessionId: undefined as string | undefined },
+	guestMock: { current: undefined as unknown },
+	parentMock: { current: undefined as unknown },
 	postMock: vi.fn(),
 	spawnMock: vi.fn(),
 	useWorkspaceQueryMock: vi.fn(),
@@ -59,6 +61,8 @@ vi.mock("../hooks/useWorkspaceQuery", () => ({
 				hasWorkerSessions: project?.sessions.some((candidate: WorkspaceSession) => candidate.kind !== "orchestrator") ?? false,
 				session,
 				orchestrator: project?.sessions.find((candidate: WorkspaceSession) => candidate.kind === "orchestrator"),
+				parent: parentMock.current,
+				guestProject: guestMock.current,
 			},
 		};
 	},
@@ -259,6 +263,8 @@ async function clickKillDialogConfirm() {
 beforeEach(() => {
 	locationMock.pathname = "/";
 	modeMock.current = "v1";
+	guestMock.current = undefined;
+	parentMock.current = undefined;
 	navigateMock.mockReset();
 	onKilledMock.mockReset();
 	paramsMock.projectId = undefined;
@@ -422,7 +428,7 @@ describe("SessionTopbarActions embedded actions", () => {
 		paramsMock.hostId = "box-a";
 		const view = renderTopbarSessions([{ ...worker, hostId: "box-a" }, { ...orchestrator, hostId: "box-a" }], worker.id);
 		expect(screen.queryByRole("button", { name: /open in.*editor/i })).not.toBeInTheDocument();
-		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/host/$hostId/project/$projectId/session/$sessionId", params: { hostId: "box-a", projectId: "proj-1", sessionId: "orch-1" } });
 		view.unmount();
 		renderTopbarSessions([{ ...orchestrator, hostId: "box-a" }], orchestrator.id);
@@ -529,6 +535,48 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		expect(postMock).not.toHaveBeenCalled();
 	});
 
+	const nova = { name: "Nova", color: "blue", nameSet: true, setUp: true };
+	const buttonOf = () => screen.queryByRole("button", { name: "Open orchestrator" });
+
+	it("opens the parent from the shortcut and leaves the button out, in V1 only while the parent runs", () => {
+		const home = { id: "home", name: "home", kind: "single_repo", identity: nova };
+		parentMock.current = { project: home, orchestrator: { ...orchestrator, id: "orch-home", workspaceId: "home" } };
+		const { rerenderTopbar } = renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(buttonOf()).toBeNull();
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "home", sessionId: "orch-home" } });
+
+		parentMock.current = { project: home };
+		rerenderTopbar();
+		expect(buttonOf()).toBeNull();
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/projects/$projectId/sessions/$sessionId", params: { projectId: "proj-1", sessionId: "orch-1" } });
+
+		modeMock.current = "v2";
+		rerenderTopbar();
+		expect(buttonOf()).toBeNull();
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(navigateMock).toHaveBeenLastCalledWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "home" }, search: {} });
+	});
+
+	it.each(["v1", "v2"] as const)("keeps the Orchestrator button in %s only for a worker whose project has no orchestrator", (mode) => {
+		modeMock.current = mode;
+		const { unmount } = renderTopbarSessions([worker, orchestrator], worker.id);
+		expect(buttonOf()).toBeNull();
+		unmount();
+		renderTopbarSessions([worker], worker.id);
+		expect(buttonOf()).toBeInTheDocument();
+	});
+
+	it("opens the shared project's orchestrator for a guest whose worker names no parent", () => {
+		guestMock.current = { id: "shared-1", name: "Shared", kind: "cloud", identity: nova, cloudOrchestratorMode: "v2", shared: { wholeProject: true } };
+		renderTopbarSessions([worker], "shared-worker");
+		expect(buttonOf()).toBeNull();
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
+		expect(navigateMock).toHaveBeenCalledExactlyOnceWith({ to: "/orchestrators/$orchestratorId", params: { orchestratorId: "shared-1" }, search: {} });
+		expect(spawnMock).not.toHaveBeenCalled();
+	});
+
 	it("opens the board from a labeled Board button on orchestrator sessions", async () => {
 		renderTopbar(orchestrator);
 
@@ -556,7 +604,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 	});
 
 	it("keeps the worker's Orchestrator link quiet and drops the Archive button", () => {
-		renderTopbarSessions([worker, orchestrator], worker.id);
+		renderTopbarSessions([worker], worker.id);
 
 		expect(screen.getByRole("button", { name: "Open orchestrator" })).toHaveClass("before:bg-interactive-hover");
 		expect(screen.getByRole("button", { name: "Open orchestrator" })).not.toHaveClass("[--button-color:var(--primary)]");
@@ -631,7 +679,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		});
 	});
 
-	it("opens an exited orchestrator without resuming during an interface transition", async () => {
+	it("opens an exited orchestrator without resuming during an interface transition", () => {
 		const exitedOrchestrator = {
 			...orchestrator,
 			activity: { state: "exited", lastActivityAt: "2026-06-10T00:00:00Z" },
@@ -646,7 +694,7 @@ describe("SessionTopbarActions orchestrator actions", () => {
 		});
 		view.rerenderTopbar();
 
-		await userEvent.click(screen.getByRole("button", { name: "Open orchestrator" }));
+		act(() => appShortcutBus.emit({ id: "open-orchestrator" }));
 
 		expect(postMock).not.toHaveBeenCalled();
 		expect(navigateMock).toHaveBeenCalledWith({

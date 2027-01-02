@@ -5,7 +5,7 @@ import type { DashboardSession } from "./api";
 
 const fixtures = vi.hoisted(() => ({ theme: new Proxy({}, { get: () => "#000000" }), archiveActive: [] as boolean[] }));
 
-vi.mock("expo-router", () => ({ useFocusEffect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
+vi.mock("expo-router", () => ({ useIsFocused: () => true, useFocusEffect: vi.fn(), useRouter: () => ({ push: vi.fn() }) }));
 
 // A host stub: the list's props are what these tests read, not its rows.
 vi.mock("react-native", () => ({

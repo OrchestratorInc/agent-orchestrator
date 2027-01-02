@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
+import { createElement, type ReactNode } from "react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useUiStore } from "../stores/ui-store";
 import type { WorkspaceSession } from "../types/workspace";
@@ -9,18 +11,21 @@ const session: WorkspaceSession = {
 	provider: "kimi", mode: "chat", status: "working", updatedAt: "", prs: [],
 };
 
+const client = new QueryClient();
+const wrapper = ({ children }: { children: ReactNode }) => createElement(QueryClientProvider, { client }, children);
+
 beforeEach(() => useUiStore.setState({ developerMode: false }));
 
 it.each(["codex", "claude-code", "opencode", "opencode-v2", "droid", "kimi", "kimchi", "pi", "cursor", "omp", "qwen", "unreal-agent", "deepseek-harness", "command-code"] as const)(
 	"allows admitted local Chat sessions for %s without a provider allowlist",
 	(provider) => {
-		const { result } = renderHook(() => useSideChatsAvailable({ ...session, provider }));
+		const { result } = renderHook(() => useSideChatsAvailable({ ...session, provider }), { wrapper });
 		expect(result.current).toBe(true);
 	},
 );
 
 it("keeps side conversations accessible while their parent is idle", () => {
-	const { result } = renderHook(() => useSideChatsAvailable({ ...session, status: "idle" }));
+	const { result } = renderHook(() => useSideChatsAvailable({ ...session, status: "idle" }), { wrapper });
 	expect(result.current).toBe(true);
 });
 
@@ -31,18 +36,18 @@ const restrictions: Array<Partial<WorkspaceSession> & { host?: string }> = [
 	{ cloud: { orgId: "org", sideChats: { available: true } }, isTerminated: true },
 ];
 it.each(restrictions)("keeps local live Chat restrictions: %j", (restriction) => {
-	const { result } = renderHook(() => useSideChatsAvailable({ ...session, ...restriction }, restriction.host));
+	const { result } = renderHook(() => useSideChatsAvailable({ ...session, ...restriction }, restriction.host), { wrapper });
 	expect(result.current).toBe(false);
 });
 
 it("allows a Cloud Chat session whose control plane offers side chats to this person", () => {
-	const { result } = renderHook(() => useSideChatsAvailable({ ...session, cloud: { orgId: "org", sideChats: { available: true } } }));
+	const { result } = renderHook(() => useSideChatsAvailable({ ...session, cloud: { orgId: "org", sideChats: { available: true } } }), { wrapper });
 	expect(result.current).toBe(true);
 });
 
 it.each([false, true])("is available whether Developer mode is on or not (on: %s)", (developerMode) => {
 	useUiStore.setState({ developerMode });
-	const { result } = renderHook(() => useSideChatsAvailable(session));
+	const { result } = renderHook(() => useSideChatsAvailable(session), { wrapper });
 	expect(result.current).toBe(true);
 });
 
@@ -73,36 +78,23 @@ describe("Side chat tab", () => {
 		expect(result.current.showTab).toBe(true);
 	});
 
-	it("returns to Summary when a creation fails and no side chat exists", () => {
+	it("drops the tab, not the choice, when a creation fails and no side chat exists", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
 		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
 		act(() => result.current.onSideChatsChange({ present: false, creating: true }));
 		expect(view()).toBe("sideChat");
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		expect(result.current.showTab).toBe(false);
 	});
 
-	it("closes the inspector when its only remaining tab is a deleted side chat", () => {
-		const { result } = renderHook(() => useSideChatTab(key, true));
-		act(() => {
-			result.current.onSideChatsChange({ present: true, creating: false });
-			const ui = useUiStore.getState();
-			ui.setInspectorView(key, "sideChat");
-			ui.closeInspectorTab(key, "summary");
-			ui.setInspectorOpen(key, true);
-		});
-		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(useUiStore.getState().inspectorSessions[key]?.isOpen).toBe(false);
-	});
-
-	it("returns to Summary when the last side chat closes", () => {
+	it("drops the tab, not the choice, when the last side chat closes", () => {
 		const { result } = renderHook(() => useSideChatTab(key, true));
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
 		act(() => useUiStore.getState().setInspectorView(key, "sideChat"));
 		act(() => result.current.onSideChatsChange({ present: false, creating: false }));
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		expect(result.current.showTab).toBe(false);
 	});
 
@@ -113,7 +105,7 @@ describe("Side chat tab", () => {
 		// A shared session's role turns to viewer.
 		act(() => result.current.onSideChatsChange({ present: false, creating: false, unavailable: true }));
 		expect(result.current.showTab).toBe(false);
-		expect(view()).toBe("summary");
+		expect(view()).toBe("sideChat");
 		act(() => result.current.onSideChatsChange({ present: true, creating: false }));
 		expect(result.current.showTab).toBe(true);
 	});

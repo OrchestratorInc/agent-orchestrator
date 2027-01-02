@@ -1,5 +1,6 @@
 import { useLocalSearchParams } from "expo-router";
 import { useMemo } from "react";
+import { useRefreshActions } from "../useRefreshActions";
 import { useCloud } from "../cloud/CloudProvider";
 import { useCloudSessionOrg } from "../cloud/sessionOrg";
 import { isCloudHost } from "../cloud/mapping";
@@ -16,11 +17,12 @@ import { cloudFilesBackend } from "./cloudBackend";
  * `unreachable` when Cloud failed to load, so the screen can say so and retry
  * rather than wait on a backend that is not coming.
  */
-export function useFilesBackend(): { backend: FilesBackend | null; cloud: boolean; signedOut: boolean; unreachable?: { message: string; retry(): void } } {
+export function useFilesBackend(): { backend: FilesBackend | null; cloud: boolean; signedOut: boolean; unreachable?: { message: string; retrying: boolean; retry(): void } } {
 	const config = useAppSelector((state) => state.config);
 	const currentHostId = useAppSelector((state) => state.currentHostId);
 	const machine = useAppSelector((state) => state.machine);
 	const { client, status, error, refresh } = useCloud();
+	const { retry, retrying } = useRefreshActions(refresh, { scope: currentHostId ?? "" });
 	const cloud = isCloudHost(currentHostId);
 	// The session's own organization: one shared from another lives there.
 	const { sessionId } = useLocalSearchParams<{ sessionId?: string }>();
@@ -32,7 +34,7 @@ export function useFilesBackend(): { backend: FilesBackend | null; cloud: boolea
 	const daemon = useHeldBackend(live, cloud ? "" : machine, holdFilesBackend);
 	const remote = useMemo(() => cloud && orgId ? cloudFilesBackend(client, orgId) : null, [client, cloud, orgId]);
 	const unreachable = cloud && status === "error" && !remote
-		? { message: error ?? "Couldn't reach Orchestrator Cloud. Try again in a moment.", retry: () => { void refresh(); } }
+		? { message: error ?? "Couldn't reach Orchestrator Cloud. Try again in a moment.", retry, retrying }
 		: undefined;
 	return { backend: cloud ? remote : daemon, cloud, signedOut: cloud && status === "signed-out", ...(unreachable ? { unreachable } : {}) };
 }

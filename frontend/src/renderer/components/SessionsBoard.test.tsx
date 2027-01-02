@@ -2244,10 +2244,10 @@ describe("SessionsBoard artifacts", () => {
 
 		const list = await screen.findByTestId("board-session-artifacts");
 		const links = within(list).getAllByRole("button", { name: /^Open artifact / });
-		expect(links.map((link) => link.textContent)).toEqual(["newest.html", "middle.md"]);
+		expect(links.map((link) => link.textContent)).toEqual(["Newest", "Middle"]);
 		expect(list).toHaveTextContent("+2 more");
 
-		await userEvent.click(screen.getByRole("button", { name: "Open artifact middle.md" }));
+		await userEvent.click(screen.getByRole("button", { name: "Open artifact Middle" }));
 
 		expect(useUiStore.getState().workspaceFileOpenRequest).toMatchObject({
 			sessionId: "s-art",
@@ -2332,23 +2332,23 @@ describe("SessionsBoard artifacts", () => {
 		});
 		renderBoard("p1");
 		await userEvent.click(await screen.findByRole("button", { name: "+1 more" }));
-		const row = screen.getByRole("button", { name: "Open artifact c.md" });
+		const row = screen.getByRole("button", { name: "Open artifact C" });
 		fireEvent.pointerOver(row, { pointerType: "mouse", clientX: 0, clientY: 0 });
 		fireEvent.pointerMove(row, { pointerType: "mouse", clientX: 0, clientY: 0 });
 		await act(() => new Promise((resolve) => setTimeout(resolve, 350)));
-		expect(screen.queryByRole("status", { name: "c.md" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("status", { name: "C" })).not.toBeInTheDocument();
 
 		if (interaction === "pointer") {
 			fireEvent.pointerMove(row, { pointerType: "mouse", clientX: 10, clientY: 10 });
-			expect(screen.queryByRole("status", { name: "c.md" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("status", { name: "C" })).not.toBeInTheDocument();
 			await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
 			fireEvent.pointerMove(row, { pointerType: "mouse", clientX: 20, clientY: 20 });
 			await act(() => new Promise((resolve) => setTimeout(resolve, 200)));
-			expect(screen.queryByRole("status", { name: "c.md" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("status", { name: "C" })).not.toBeInTheDocument();
 		} else {
 			fireEvent.focus(row);
 		}
-		expect(await screen.findByRole("status", { name: "c.md" })).toBeInTheDocument();
+		expect(await screen.findByRole("status", { name: "C" })).toBeInTheDocument();
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 

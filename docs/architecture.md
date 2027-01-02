@@ -547,6 +547,12 @@ that cutoff. Opening-turn IDs and timestamps travel with the side's recovery
 state; the shared chat timeline shows that opening question and its lattice
 loader while later questions remain in the queue dock.
 
+A session on another machine keeps its side chats in that machine's daemon and
+runs them there, in the session's own worktree. The desktop reaches them through
+the signed-in listener and never sees their launch state. A draft typed while
+that machine is away stays on this computer until the machine has it; a question
+is sent only after its receipt is saved there.
+
 The renderer loads each saved side draft before freezing a Send or copying a
 replacement. Typing alone does not mark that draft as loaded, and autosaves wait
 for the read so they cannot erase saved files or delivery receipts. Edits made
@@ -1114,7 +1120,9 @@ The daemon runs two independent HTTP listeners sharing the same chi router:
    Host is a loopback address, `localhost` or a `*.localhost` name.
 2. **LAN Listener (Connect Mobile):** An opt-in second listener that binds
    `0.0.0.0:3011` (or an ephemeral fallback) **only when explicitly enabled**
-   through desktop settings. Bearer-password middleware protects the app API.
+   through desktop settings. It binds `127.0.0.1` instead while **Use Tailscale**
+   is on or the host is tunnel-only. A computer that had **Use Tailscale** on
+   before this rule keeps `0.0.0.0` until it is turned off and on. Bearer-password middleware protects the app API.
    Loopback-gated shutdown, telemetry, mobile-control, and browser-control routes
    remain unavailable. Exactly two routes skip the password: `GET /api/v1/identity`
    for host and contract verification, and `POST /hooks/{key}`, which starts an

@@ -37,6 +37,16 @@ func (s *subscriptionFakeStore) ListActivePRSubscriptionsByPR(_ context.Context,
 	return out, nil
 }
 
+func (s *subscriptionFakeStore) ListPRSubscriptionsBySession(_ context.Context, id domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error) {
+	var out []domain.PRSubscription
+	for _, sub := range s.subs {
+		if sub.SessionID == id && (includeClosed || sub.ClosedAt.IsZero()) {
+			out = append(out, sub)
+		}
+	}
+	return out, nil
+}
+
 func (s *subscriptionFakeStore) UpdatePRSubscriptionBaseline(_ context.Context, id string, baseline domain.PRSubscriptionBaseline) error {
 	sub, ok := s.subs[id]
 	if ok && sub.Status == domain.PRSubscriptionActive {
@@ -111,6 +121,7 @@ func (s *subscriptionFakeStore) observe(t *testing.T, m *Manager, owner domain.S
 	s.prs[owner] = []domain.PullRequest{{
 		URL: o.PR.URL, Number: o.PR.Number, SessionID: owner, HeadSHA: o.PR.HeadSHA, SourceBranch: "feat/x",
 		CI: domain.CIState(o.CI.Summary), Draft: o.PR.Draft, Merged: o.PR.Merged, Closed: o.PR.Closed,
+		Review: domain.ReviewDecision(o.Review.Decision), Mergeability: domain.Mergeability(o.Mergeability.State),
 	}}
 	if err := m.ApplySCMObservation(ctx, owner, o); err != nil {
 		t.Fatal(err)
@@ -416,6 +427,106 @@ func watchingChat(state domain.ActivityState) (*Manager, *subscriptionFakeStore,
 	rec.Mode, rec.Activity.State, rec.Metadata.WorkspacePath = domain.SessionModeChat, state, "/tmp/wt"
 	st.sessions["mer-1"] = rec
 	return m, st, msg
+}
+
+func changesRequestedBy(id string, autoInject bool) domain.PullRequestReview {
+	return domain.PullRequestReview{ID: id, Author: "alice", State: domain.ReviewChangesRequest, Body: "Body of " + id, AutoInjectReview: autoInject}
+}
+
+func TestReviewWatchJoinsTheReviewAndFiresAgainOnlyForTheNextOne(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityIdle)
+	m.SetChatQueue(&fakeChatQueue{})
+	requested := watchedObservation(domain.CIPassing, "c1")
+	requested.Review.Decision = string(domain.ReviewChangesRequest)
+
+	first := watch("sub_a", domain.PREventChangesRequested)
+	first.Note = "Address the review"
+	st.subs["sub_a"] = first
+	st.reviews[watchedPR] = []domain.PullRequestReview{changesRequestedBy("R1", true)}
+	st.observe(t, m, "mer-1", requested)
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "Body of R1") || !strings.Contains(got[0], "sub_a (changes_requested) — Address the review") {
+		t.Fatalf("want one review message with the note, got %q", got)
+	}
+	m.ChatTurnsDispatched("mer-1", msg.clientIDs[:1])
+	if got := st.subs["sub_a"].Status; got != domain.PRSubscriptionFired {
+		t.Fatalf("joined watch status = %s", got)
+	}
+
+	st.subs["sub_b"] = watch("sub_b", domain.PREventChangesRequested)
+	for range 2 {
+		st.observe(t, m, "mer-1", requested)
+	}
+	if got := msg.sent(); len(got) != 1 || st.subs["sub_b"].Status != domain.PRSubscriptionActive {
+		t.Fatalf("a new watch reported a known review: sent=%q status=%s", got, st.subs["sub_b"].Status)
+	}
+
+	st.reviews[watchedPR] = append(st.reviews[watchedPR], changesRequestedBy("R2", true))
+	st.observe(t, m, "mer-1", requested)
+	if got := msg.sent(); len(got) != 2 || !strings.Contains(got[1], "Body of R2") || !strings.Contains(got[1], "sub_b") {
+		t.Fatalf("the next review must fire the watch once: %q", got)
+	}
+}
+
+func TestReviewWatchReportsWhatTheSessionWasNotSent(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityIdle)
+	m.SetChatQueue(&fakeChatQueue{})
+	now := time.Date(2026, 12, 30, 10, 0, 0, 0, time.UTC)
+	m.clock = func() time.Time { return now }
+	rec := st.sessions["mer-1"]
+	rec.AutoInjectReview = false
+	st.sessions["mer-1"] = rec
+	st.subs["sub_a"] = watch("sub_a", domain.PREventChangesRequested)
+	requested := watchedObservation(domain.CIPassing, "c1")
+	requested.Review.Decision = string(domain.ReviewChangesRequest)
+
+	st.observe(t, m, "mer-1", requested)
+	if got := msg.sent(); len(got) != 0 {
+		t.Fatalf("fired before the review could be read: %q", got)
+	}
+	st.reviews[watchedPR] = []domain.PullRequestReview{changesRequestedBy("R1", false)}
+	st.observe(t, m, "mer-1", requested)
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "PR watch fired (changes_requested)") || !strings.Contains(got[0], "alice") {
+		t.Fatalf("updates are off, so the watch must send its own message: %q", got)
+	}
+
+	m, st, msg = watchingChat(domain.ActivityIdle)
+	m.SetChatQueue(&fakeChatQueue{})
+	m.clock = func() time.Time { return now }
+	st.subs["sub_a"] = watch("sub_a", domain.PREventChangesRequested)
+	st.observe(t, m, "mer-1", requested)
+	now = now.Add(domain.PRSubscriptionReviewTextGrace)
+	st.observe(t, m, "mer-1", requested)
+	if got := msg.sent(); len(got) != 1 {
+		t.Fatalf("a verdict whose review never arrives must still wake: %q", got)
+	}
+}
+
+func TestConflictWatchJoinsTheConflictAndWaitsForTheNextOne(t *testing.T) {
+	m, st, msg := watchingChat(domain.ActivityIdle)
+	m.SetChatQueue(&fakeChatQueue{})
+	observe := func(state domain.Mergeability) {
+		t.Helper()
+		o := watchedObservation(domain.CIPassing, "c1")
+		o.Mergeability.State = string(state)
+		st.observe(t, m, "mer-1", o)
+	}
+	st.subs["sub_a"] = watch("sub_a", domain.PREventMergeConflict)
+	observe(domain.MergeConflicting)
+	if got := msg.sent(); len(got) != 1 || !strings.Contains(got[0], "There are merge conflicts") || !strings.Contains(got[0], "sub_a") {
+		t.Fatalf("want one conflict message naming the watch, got %q", got)
+	}
+	m.ChatTurnsDispatched("mer-1", msg.clientIDs[:1])
+
+	st.subs["sub_b"] = watch("sub_b", domain.PREventMergeConflict)
+	observe(domain.MergeConflicting)
+	observe(domain.MergeMergeable)
+	if got := msg.sent(); len(got) != 1 || st.subs["sub_b"].Status != domain.PRSubscriptionActive {
+		t.Fatalf("a known conflict fired again: sent=%q status=%s", got, st.subs["sub_b"].Status)
+	}
+	observe(domain.MergeConflicting)
+	if got := msg.sent(); len(got) != 2 || !strings.Contains(got[1], "sub_b") {
+		t.Fatalf("a conflict that came back must fire the watch: %q", got)
+	}
 }
 
 func TestOwnerWatchJoinsTheCIFailureAndCannotSwallowIt(t *testing.T) {

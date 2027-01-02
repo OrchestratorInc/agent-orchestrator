@@ -198,6 +198,43 @@ func TestProcessEnvForLaunchBinaryAddsNodeForNPMLauncher(t *testing.T) {
 	}
 }
 
+func TestNodeRuntimeDirHonorsNumericNVMDefaultAlias(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("nvm layout is Unix-specific")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	versions := filepath.Join(home, ".nvm", "versions", "node")
+	for _, version := range []string{"v22.23.1", "v20.9.0", "v20.11.1", "v2.0.0"} {
+		dir := filepath.Join(versions, version, "bin")
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "node"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	alias := filepath.Join(home, ".nvm", "alias", "default")
+	if err := os.MkdirAll(filepath.Dir(alias), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	notFound := func(string) (string, error) { return "", os.ErrNotExist }
+	for _, tc := range []struct{ alias, want string }{
+		{"v20.11.1", "v20.11.1"},
+		{"20", "v20.11.1"},
+		{"v20.9", "v20.9.0"},
+		{"2", "v2.0.0"},
+		{"18", "v22.23.1"},
+	} {
+		if err := os.WriteFile(alias, []byte(tc.alias+"\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if got, want := nodeRuntimeDir(context.Background(), notFound), filepath.Join(versions, tc.want, "bin"); got != want {
+			t.Fatalf("alias %q: runtime dir = %q, want %q", tc.alias, got, want)
+		}
+	}
+}
+
 func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 	for _, tc := range []struct {
 		argv []string

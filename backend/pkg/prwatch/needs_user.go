@@ -77,6 +77,62 @@ type Attention struct {
 	// Worked is set once a worker was seen fixing the PR; Left is when it stopped.
 	Worked bool      `json:"worked,omitempty"`
 	Left   time.Time `json:"left,omitzero"`
+	// Ready is what the PR is ready for now, if anything. ReadyFor is what it was last ready for, with its commit, and
+	// ReadyAt since when: a check that runs again on the same commit does not make it news.
+	Ready    Readiness `json:"ready,omitempty"`
+	ReadyFor string    `json:"readyFor,omitempty"`
+	ReadyAt  time.Time `json:"readyAt,omitzero"`
+}
+
+// Readiness is the step a PR waits for a person to take.
+type Readiness string
+
+// What a PR can be ready for.
+const (
+	ReadyReview Readiness = "review"
+	ReadyMerge  Readiness = "merge"
+)
+
+// StuckSince is when the PR's present problem was told as stuck, or zero when it is not stuck.
+func (a Attention) StuckSince() time.Time {
+	switch {
+	case a.Problem == "":
+	case a.Told == toldLeft:
+		return a.Left.Add(ReleaseGrace)
+	case a.Told == toldStuck+a.Problem && !a.Busy:
+		return a.ProblemSince.Add(StuckAfter)
+	}
+	return time.Time{}
+}
+
+func (a *Attention) setReady(pr WatchedPR, now time.Time) {
+	f, was := pr.Needs, a.Ready
+	a.Ready = ""
+	if kind, _ := problem(pr); kind != "" || f.Draft {
+		a.ReadyFor, a.ReadyAt = "", time.Time{}
+		return
+	}
+	if f.Queued || f.CommentsUnread || (pr.CI != WatchedCIPassed && pr.CI != WatchedCINone) {
+		return
+	}
+	switch {
+	case f.Review == ReviewRequired || f.Review == ReviewChangesRequested:
+		if !f.Worker.Busy {
+			a.Ready = ReadyReview
+		}
+	case f.Merge == MergeMergeable:
+		a.Ready = ReadyMerge
+	case f.Merge != MergeBehind && f.Merge != MergeBlocked && was == ReadyMerge && a.ReadyFor == readyKey(ReadyMerge, pr):
+		// GitHub is only working out again whether it can merge.
+		a.Ready = ReadyMerge
+	}
+	if key := readyKey(a.Ready, pr); a.Ready != "" && a.ReadyFor != key {
+		a.ReadyFor, a.ReadyAt = key, now
+	}
+}
+
+func readyKey(r Readiness, pr WatchedPR) string {
+	return string(r) + ":" + pr.HeadSHA
 }
 
 // Waiting reports whether time alone, without a change of the PR, can still make the watch say that it is stuck.
@@ -143,6 +199,7 @@ func attend(before Attention, pr WatchedPR, now time.Time) (string, Attention) {
 	case after.Worked && after.Left.IsZero():
 		after.Left = now
 	}
+	after.setReady(pr, now)
 	if f.Draft && !strings.HasPrefix(after.Told, toldStuck) {
 		after.Told = ""
 	}

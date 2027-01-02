@@ -15,6 +15,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/orchestratorv2"
 )
 
 const maxSubagentNameLength = 60
@@ -74,6 +75,10 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	}
 	if cfg.IsolateSubagent && (parent.ProjectID == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo) {
 		return fail(errors.Errorf("%w: only a session in a single-repository project can give it a worktree; start it in the shared folder", ErrSubagentInvalid))
+	}
+	parentView, err := m.sessionProjectView(ctx, project, parent)
+	if err != nil {
+		return fail(err)
 	}
 	cfg.ProjectID, cfg.RequestedMode = parent.ProjectID, domain.SessionModeChat
 	settings, err := m.parentSettings(ctx, parent)
@@ -146,7 +151,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 	seed.ProvisionState = domain.SessionProvisionProvisioning
 	seed.Metadata.Permissions = cfg.AgentConfig.Permissions
 	seed.Metadata.Model, seed.Metadata.Effort = cfg.AgentConfig.Model, cfg.AgentConfig.Effort
-	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.TerminateOnPRMerge = false, false, false, false
+	seed.AutoReviewEnabled, seed.AutoInjectReview, seed.AutoInjectCI, seed.AutoInjectConflicts, seed.TerminateOnPRMerge = false, false, false, false, false
 	rec, fresh, err := m.createSubagent(ctx, seed)
 	if err != nil {
 		return fail(err)
@@ -165,7 +170,7 @@ func (m *Manager) spawnSubagent(ctx context.Context, cfg ports.SpawnConfig) (dom
 			return rollback(ErrSpawnAgentAccount, err)
 		}
 	}
-	systemPrompt, err := m.subagentSystemPrompt(ctx, project, cfg.ProjectID, id, subagentRole(tabChat, cfg.IsolateSubagent))
+	systemPrompt, err := m.subagentSystemPrompt(ctx, parentView, cfg.ProjectID, id, subagentRole(tabChat, cfg.IsolateSubagent))
 	if err != nil {
 		return rollback(ErrSpawnPrompt, err)
 	}
@@ -269,7 +274,10 @@ func (m *Manager) sessionWorkspace(ctx context.Context, rec domain.SessionRecord
 		}
 		rec = parent
 	}
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return ports.WorkspaceInfo{}, err
+	}
 	missing, err := workspacePathMissing(ws.Path)
 	if err != nil {
 		return ports.WorkspaceInfo{}, errors.Errorf("read the folder of session %s: %w", rec.ID, err)
@@ -341,7 +349,7 @@ func (m *Manager) startSubagent(ctx context.Context, in subagentLaunch) error {
 		Permissions:             in.cfg.AgentConfig.Permissions,
 		SystemPrompt:            in.systemPrompt,
 		AdditionalDirectories:   directories,
-		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, in.record.ProjectID, ws.Path, env),
+		MCPServers:              m.sessionMCPServers(ctx, in.cfg.Harness, domain.KindSubagent, in.record.ProjectID, ws.Path, env),
 		ExpectedControllerOwner: in.record.ControllerOwner(),
 		PrepareControllerEnv: func(launchCtx context.Context, expected domain.SessionControllerOwner) (map[string]string, error) {
 			prepared, launchEnv, prepareErr := m.prepareChatControllerEnv(launchCtx, in.record, in.project.Config.Env, expected)
@@ -720,7 +728,11 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 	if projectID != "" && m.orchestratorMode(ctx) == domain.OrchestratorModeV2 {
 		words = v2Wording
 	}
-	sections := []string{role, "## Git\n\n" + worktreeRule}
+	linkRule := orchestratorv2.SessionLinkRule(string(domain.StandaloneLinkProject))
+	if projectID != "" {
+		linkRule = words(orchestratorv2.SessionLinkRule("{project-id}"))
+	}
+	sections := []string{role, linkRule, "## Git\n\n" + worktreeRule}
 	rules, err := buildProjectRules(projectRulesConfig{
 		ProjectPath: project.Path, Rules: project.Config.AgentRules,
 		RulesFile: project.Config.AgentRulesFile, RulesFileField: "agentRulesFile",
@@ -732,7 +744,7 @@ func (m *Manager) subagentSystemPrompt(ctx context.Context, project domain.Proje
 		sections = append(sections, words("## Project Rules")+"\n"+rules)
 	}
 	if projectID != "" {
-		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, projectID)
+		workspace, repoNames, err := m.workspaceProjectPrompt(ctx, domain.KindWorker, project)
 		if err != nil {
 			return "", err
 		}

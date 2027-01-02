@@ -53,19 +53,32 @@ it("does not connect to saved boxes until Remote hosts is enabled", async () => 
 	expect(remotes.connect).not.toHaveBeenCalled();
 });
 
-it("requires AO sign-in and disconnects remote hosts on sign-out", async () => {
+it("connects saved hosts signed out and drops the account's hosts on sign-out", async () => {
 	useUiStore.setState({ remoteHosts: true });
 	account.status = "unauthenticated";
 	const { result, rerender } = renderHook(() => useRemoteHosts());
-	expect(result.current.hosts).toEqual([]);
-	expect(remotes.list).not.toHaveBeenCalled();
+	await waitFor(() => expect(result.current.hosts.map((host) => host.status)).toEqual(["connected", "connected"]));
 	account.status = "authenticated";
 	rerender();
 	await waitFor(() => expect(result.current.hosts).toHaveLength(2));
+	remotes.list.mockResolvedValueOnce([]);
 	account.status = "unauthenticated";
 	rerender();
 	await waitFor(() => expect(result.current.hosts).toEqual([]));
 	expect(connectedHosts()).toEqual([]);
+});
+
+it("settles signed out when the saved hosts cannot be read, so links do not wait forever", async () => {
+	useUiStore.setState({ remoteHosts: true });
+	account.status = "unauthenticated";
+	remotes.list.mockRejectedValueOnce(new Error("unreadable"));
+	const { result } = renderHook(() => useRemoteHosts());
+	expect(result.current.settled).toBe(false);
+	await waitFor(() => expect(result.current.settled).toBe(true));
+	act(() => useUiStore.setState({ remoteHosts: false }));
+	remotes.list.mockImplementationOnce(() => new Promise(() => undefined));
+	act(() => useUiStore.setState({ remoteHosts: true }));
+	expect(result.current.settled).toBe(false);
 });
 
 it("connects both saved boxes and exposes their stable IDs", async () => {

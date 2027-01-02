@@ -1,6 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { FIGURES, figureFrame, type FigureFrame } from "../../../shared/orchestrator/bot-figure";
 import { parseBotLook, type BotCharacter } from "../../../shared/orchestrator/bot-look";
+import { LatticeActiveContext } from "../chat/latticeActivity";
 import { useReducedMotion } from "../useReducedMotion";
 import { createLiveFigure, stillSprings, type LiveFigure } from "./liveFigure";
 import { FigureDrawing, OrchestratorFace } from "./OrchestratorFace";
@@ -24,6 +25,7 @@ export function WorkingOrchestratorFace({ working, ...face }: Props) {
 }
 
 function ThinkingFace({ look, character, size, working }: Props) {
+	const visible = useContext(LatticeActiveContext);
 	const reduced = useReducedMotion();
 	const figure = FIGURES[character ?? parseBotLook(look).character];
 	const still = useMemo(() => figureFrame(figure, stillSprings(figure), 0, 0), [figure]);
@@ -31,16 +33,18 @@ function ThinkingFace({ look, character, size, working }: Props) {
 	const live = useRef<LiveFigure | undefined>(undefined);
 	// Before paint, so a face that comes already at work is never seen at rest first.
 	useLayoutEffect(() => {
-		if (reduced) return;
+		if (reduced || !visible) return;
+		setDrawn(undefined);
 		const next = createLiveFigure(figure, (frame) => setDrawn({ figure, frame }));
 		live.current = next;
 		return () => {
 			next.stop();
 			live.current = undefined;
-			setDrawn(undefined);
 		};
-	}, [figure, reduced]);
-	useLayoutEffect(() => { live.current?.setThinking(working); }, [figure, reduced, working]);
+	}, [figure, reduced, visible]);
+	useLayoutEffect(() => {
+		live.current?.setThinking(working);
+	}, [figure, reduced, visible, working]);
 	const frame = !reduced && drawn?.figure === figure ? drawn.frame : still;
 	return <FigureDrawing look={look} figure={figure} frame={frame} size={size} bleed />;
 }

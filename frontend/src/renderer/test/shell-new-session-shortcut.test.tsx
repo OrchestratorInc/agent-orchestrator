@@ -9,6 +9,7 @@ import { sessionUiKey } from "../lib/hosts";
 import { useSidebarViewStore } from "../stores/sidebar-view-store";
 import { useSidebarOrderStore } from "../stores/sidebar-order-store";
 import { CloudCpError } from "../lib/cloud-cp/errors";
+import { sidebarScope, writeSidebarSnapshot } from "../lib/sidebar-snapshot";
 import { useSessionLinkNavigation } from "../lib/use-session-link-navigation";
 import { useUiStore } from "../stores/ui-store";
 import { STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
@@ -22,7 +23,7 @@ const shellMocks = vi.hoisted(() => {
 		keyboardShortcutsListener: undefined as (() => void) | undefined,
 		quitConfirmListener: undefined as ((request: { keepsRunning: boolean }) => void) | undefined,
 		newShellTerminalListener: undefined as (() => void) | undefined,
-		openSettingsListener: undefined as (() => void) | undefined,
+		openSettingsListener: undefined as ((section?: string) => void) | undefined,
 		previousSessionListener: undefined as (() => void) | undefined,
 		nextSessionListener: undefined as (() => void) | undefined,
 		appShortcutListeners: new Set<(event: AppShortcutEvent) => void>(),
@@ -38,13 +39,14 @@ const shellMocks = vi.hoisted(() => {
 		cloudOrg: { org: undefined as { id: string } | undefined, isLoading: false },
 		sharedCloudLoading: false,
 		remoteHostsState: null as null | { hosts: Array<{ hostId: string; status: string }>; listed: boolean; settled: boolean; refresh: () => Promise<void> },
-		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string },
+		routeParams: {} as { hostId?: string; projectId?: string; sessionId?: string; orchestratorId?: string },
 		routeSearch: {} as Record<string, unknown>,
 		linkedSession: undefined as { sessionId: string; projectId: string; scope: "cloud" | "local" } | undefined,
 		matchRouteTarget: null as string | null,
 		workspaces: [] as WorkspaceSummary[],
 		remoteWorkspaces: [] as WorkspaceSummary[],
 		remoteFailedHostIds: [] as string[],
+		openRemoteOrchestrator: undefined as ((hostId: string, projectId: string) => void) | undefined,
 		removeRemoteProject: undefined as ((hostId: string, projectId: string) => void) | undefined,
 		configureRemoteProject: undefined as ((hostId: string, projectId: string) => void) | undefined,
 		workspaceQuery: {
@@ -105,7 +107,7 @@ const shellMocks = vi.hoisted(() => {
 			createdAt: new Date().toISOString(),
 			optimistic: true as const,
 		})),
-		onOpenSettingsShortcut: vi.fn((listener: () => void) => {
+		onOpenSettingsShortcut: vi.fn((listener: (section?: string) => void) => {
 			state.openSettingsListener = listener;
 			return vi.fn();
 		}),
@@ -233,6 +235,7 @@ vi.mock("../lib/bridge", () => ({
 	},
 }));
 
+vi.mock("../hooks/useSessionFolders", async (original) => ({ ...(await original<typeof import("../hooks/useSessionFolders")>()), useFoldersPending: () => false }));
 vi.mock("../hooks/useWorkspaceQuery", () => ({
 	useWorkspaceQuery: (options?: { includeCloud?: boolean }) => {
 		useShellMockState();
@@ -350,6 +353,8 @@ vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined 
 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
+vi.mock("../components/BrowserTurnRuntime", () => ({ BrowserTurnRuntime: () => null }));
+vi.mock("../components/chat/CloudBotMentionRuntime", () => ({ CloudBotMentionRuntime: () => null }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
@@ -410,6 +415,7 @@ vi.mock("../components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorReplacementDialog: () => null }));
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
 vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
+vi.mock("../components/SlackConnectHost", () => ({ SlackConnectHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
 		typeof import("../stores/ui-store")
@@ -456,6 +462,7 @@ vi.mock("../lib/shell-context", () => ({
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
 vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
+vi.mock("../components/projectbots/OrchestratorV2IntroHost", () => ({ OrchestratorV2IntroHost: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
@@ -490,11 +497,13 @@ vi.mock("../components/Sidebar", async () => {
 	const { useUiStore: useStore } = await vi.importActual<typeof import("../stores/ui-store")>("../stores/ui-store");
 	return {
 		SIDEBAR_DEFAULT_WIDTH: 240,
-		Sidebar: ({ topbarOffset, onRemoveRemoteProject, onConfigureRemoteProject }: {
+		Sidebar: ({ topbarOffset, onOpenRemoteOrchestrator, onRemoveRemoteProject, onConfigureRemoteProject }: {
 			topbarOffset?: string;
+			onOpenRemoteOrchestrator: (hostId: string, projectId: string) => void;
 			onRemoveRemoteProject: (hostId: string, projectId: string) => void;
 			onConfigureRemoteProject: (hostId: string, projectId: string) => void;
 		}) => {
+			shellMocks.state.openRemoteOrchestrator = onOpenRemoteOrchestrator;
 			shellMocks.state.removeRemoteProject = onRemoveRemoteProject;
 			shellMocks.state.configureRemoteProject = onConfigureRemoteProject;
 			const nonce = useStore((state) => state.createProjectNonce);
@@ -655,7 +664,7 @@ beforeEach(() => {
 	shellMocks.state.cloudEnabled = false;
 	shellMocks.state.cloudOrg = { org: undefined, isLoading: false };
 	shellMocks.state.sharedCloudLoading = false;
-	shellMocks.listRemoteHosts.mockClear();
+	shellMocks.listRemoteHosts.mockReset().mockResolvedValue([]);
 	shellMocks.state.removeRemoteProject = undefined;
 	shellMocks.state.configureRemoteProject = undefined;
 	shellMocks.remoteDelete.mockReset().mockResolvedValue({});
@@ -774,6 +783,46 @@ describe("shell workspace startup", () => {
 		act(() => shellMocks.state.removeRemoteProject?.("box-a", "project-a"));
 		await waitFor(() => expect(shellMocks.remoteDelete).toHaveBeenCalledTimes(2));
 		expect(shellMocks.navigate).toHaveBeenCalledWith({ to: "/", replace: true });
+	});
+
+	it("never removes a project that only the saved sidebar names, or another folder's under the same id", async () => {
+		useUiStore.setState({ developerMode: true, remoteHosts: true });
+		shellMocks.state.cloudSessionStatus = "authenticated";
+		shellMocks.listRemoteHosts.mockReturnValue(new Promise(() => undefined));
+		const row = (id: string, path: string) => ({ hostId: "box-a", id, name: id, path, sessions: [] }) as unknown as WorkspaceSummary;
+		writeSidebarSnapshot(sidebarScope("", "test-user"), { workspaces: [], remoteWorkspaces: [row("saved-only", "/a"), row("reused", "/old"), row("kept", "/kept")], hosts: [{ hostId: "box-a", label: "Box A", url: "https://box-a.test" }] });
+		shellMocks.state.remoteWorkspaces = [row("reused", "/new"), row("kept", "/kept")];
+		await renderShell();
+
+		for (const id of ["saved-only", "reused"]) {
+			act(() => shellMocks.state.removeRemoteProject?.("box-a", id));
+			expect(useUiStore.getState().globalToast?.title).toBe(`Could not remove ${id}`);
+		}
+		act(() => shellMocks.state.removeRemoteProject?.("box-a", "kept"));
+		await waitFor(() => expect(shellMocks.remoteDelete).toHaveBeenCalledTimes(1));
+		expect(shellMocks.remoteDelete).toHaveBeenCalledWith(expect.anything(), { params: { path: { id: "kept" } } });
+	});
+
+	it.each([
+		["its machine's sessions are still unread", []],
+		["the saved list still shows because another machine has not answered", ["box-a"]],
+	])("opens a saved row's own orchestrator, and starts none, while %s", async (_when, loadedSessionHostIds) => {
+		useUiStore.setState({ developerMode: true, remoteHosts: true });
+		shellMocks.state.cloudSessionStatus = "authenticated";
+		const project = (sessions: unknown[]) => ({ hostId: "box-a", id: "infra", name: "Infra", path: "/infra", sessions }) as unknown as WorkspaceSummary;
+		writeSidebarSnapshot(sidebarScope("", "test-user"), {
+			workspaces: [], remoteWorkspaces: [project([{ id: "infra-orch", kind: "orchestrator", status: "working", hostId: "box-a" }])],
+			hosts: [{ hostId: "box-a", label: "Box A", url: "https://box-a.test" }],
+		});
+		shellMocks.state.remoteHostsState = { hosts: [{ hostId: "box-a", status: "connected" }, { hostId: "box-b", status: "connecting" }], listed: true, settled: true, refresh: async () => undefined };
+		shellMocks.state.remoteLoadedProjectHostIds = ["box-a"];
+		shellMocks.state.remoteLoadedSessionHostIds = loadedSessionHostIds;
+		shellMocks.state.remoteWorkspaces = [project([])];
+		await renderShell();
+		act(() => shellMocks.state.openRemoteOrchestrator?.("box-a", "infra"));
+		expect(shellMocks.navigate).toHaveBeenCalledWith(expect.objectContaining({ params: { hostId: "box-a", projectId: "infra", sessionId: "infra-orch" } }));
+		localStorage.clear();
+		Object.assign(shellMocks.state, { remoteWorkspaces: [], remoteLoadedProjectHostIds: [], remoteLoadedSessionHostIds: [], remoteHostsState: { hosts: [], listed: false, settled: true, refresh: async () => undefined } });
 	});
 
 	it("resyncs Developer Mode when an attached daemon restarts on the same port", async () => {
@@ -1097,7 +1146,27 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("sidebar-provider")).toBeInTheDocument();
 	});
 
-	it("forces a confirmed fetch and preserves a collapsed sidebar preference", async () => {
+	it("keeps the saved sidebar on screen from before the daemon answers until the shell is ready", async () => {
+		localStorage.clear();
+		shellMocks.state.cloudSessionStatus = "authenticated";
+		localStorage.setItem(`ao.sidebar.saved:${JSON.stringify(["", "test-user"])}`, JSON.stringify({ version: 1, workspaces, remoteWorkspaces: [], hosts: [] }));
+		shellMocks.state.daemonStatus = { state: "starting" };
+		shellMocks.queryClient.fetchQuery.mockResolvedValue(workspaces);
+		const view = await renderShell();
+		const sidebar = screen.getByTestId("sidebar");
+		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
+		expect(shellMocks.queryClient.fetchQuery).not.toHaveBeenCalled();
+
+		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
+		view.rerender(<Suspense fallback={null}><ShellRoute /></Suspense>);
+		await waitFor(() => expect(screen.queryByTestId("daemon-startup-loader")).not.toBeInTheDocument());
+		expect(screen.getByTestId("sidebar")).toBe(sidebar);
+		view.unmount();
+		localStorage.clear();
+	});
+
+	it("waits for the first read and preserves a collapsed sidebar preference", async () => {
+		localStorage.clear();
 		let resolveFetch: ((value: WorkspaceSummary[]) => void) | undefined;
 		useUiStore.setState({ isSidebarOpen: false });
 		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
@@ -1117,7 +1186,6 @@ describe("shell workspace startup", () => {
 		const view = await renderShell();
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		expect(screen.queryByTestId("sidebar-provider")).not.toBeInTheDocument();
-		expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 }));
 
 		await act(async () => resolveFetch?.(workspaces));
 
@@ -1140,13 +1208,19 @@ describe("shell workspace startup", () => {
 
 		await renderShell();
 
-		await waitFor(() =>
-			expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 })),
-		);
+		await waitFor(() => expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalled());
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 	});
 
 	it("forces a workspace fetch when a daemon returns ready on the same port", async () => {
+		const show = (state: "starting" | "ready") => {
+			shellMocks.state.daemonStatus = { state, port: 4777 };
+			view.rerender(
+				<Suspense fallback={null}>
+					<ShellRoute />
+				</Suspense>,
+			);
+		};
 		shellMocks.state.daemonStatus = { state: "starting", port: 4777 };
 		shellMocks.queryClient.fetchQuery.mockResolvedValue(workspaces);
 
@@ -1154,12 +1228,10 @@ describe("shell workspace startup", () => {
 		expect(screen.getByTestId("daemon-startup-loader")).toBeInTheDocument();
 		expect(shellMocks.queryClient.fetchQuery).not.toHaveBeenCalled();
 
-		shellMocks.state.daemonStatus = { state: "ready", port: 4777 };
-		view.rerender(
-			<Suspense fallback={null}>
-				<ShellRoute />
-			</Suspense>,
-		);
+		show("ready");
+		await waitFor(() => expect(shellMocks.state.shellValue?.workspaceStartupState).toBe("ready"));
+		show("starting");
+		show("ready");
 
 		await waitFor(() =>
 			expect(shellMocks.queryClient.fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 })),
@@ -1208,14 +1280,19 @@ describe("shell route loader", () => {
 
 	it("treats a workspace fetch cancelled by a newer refetch as warmed, not a shell error", async () => {
 		const fetchQuery = vi.fn(() => Promise.reject(new CancelledError()));
-		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).resolves.toBeUndefined();
+		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData: () => workspaces } as unknown as QueryClient } })).resolves.toBeUndefined();
 		expect(fetchQuery).toHaveBeenCalledTimes(1);
 	});
 
 	it("still fails the shell on a real workspace fetch error", async () => {
 		const failure = new Error("daemon down");
 		const fetchQuery = vi.fn(() => Promise.reject(failure));
-		await expect(loader({ context: { queryClient: { fetchQuery } as unknown as QueryClient } })).rejects.toBe(failure);
+		await expect(loader({ context: { queryClient: { fetchQuery, getQueryData: () => workspaces } as unknown as QueryClient } })).rejects.toBe(failure);
+	});
+
+	it("does not hold the shell back for the first read of the workspaces", () => {
+		const fetchQuery = vi.fn(() => new Promise(() => undefined));
+		expect(loader({ context: { queryClient: { fetchQuery, getQueryData: () => undefined } as unknown as QueryClient } })).toBeUndefined();
 	});
 
 	it("skips daemon IPC and workspace fetch when daemon is ready, SSE is connected, and workspaces are cached", async () => {
@@ -1250,7 +1327,6 @@ describe("shell route loader", () => {
 			}),
 		).resolves.toBe(freshWorkspaces);
 		expect(refreshDaemonStatus).not.toHaveBeenCalled();
-		expect(getQueryData).not.toHaveBeenCalled();
 		expect(fetchQuery).toHaveBeenCalledTimes(1);
 		expect(fetchQuery).toHaveBeenCalledWith(expect.objectContaining({ staleTime: 0 }));
 	});
@@ -1520,6 +1596,19 @@ describe("shell new-session shortcut subscription", () => {
 		expect(screen.queryByTestId("create-project-flow")).not.toBeInTheDocument();
 	});
 
+	it("opens in the last project from a page with no project in scope", async () => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		await renderShell();
+
+		emitShortcut();
+
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-1", host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
 	it.each(["/new", "/NEW"])("stays with the project the new chat page shows at %s, not the last one opened", async (path) => {
 		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
 		shellMocks.state.matchRouteTarget = path;
@@ -1549,6 +1638,28 @@ describe("shell new-session shortcut subscription", () => {
 		expect(flow).toHaveAttribute("data-host", "host-a");
 	});
 
+	it.each([undefined, "host-a"])("keeps the V2 orchestrator on screen and its machine (%s), not the last project", async (host) => {
+		window.localStorage.setItem("ao.newTask.lastProject", "proj-1");
+		shellMocks.state.routeParams = { orchestratorId: "proj-2" };
+		shellMocks.state.matchRouteTarget = "/orchestrators/proj-2";
+		shellMocks.state.routeSearch = host ? { host } : {};
+		await renderShell();
+
+		emitShortcut();
+
+		if (host) {
+			const flow = screen.getByTestId("new-task-flow");
+			expect(flow).toHaveAttribute("data-project", "proj-2");
+			expect(flow).toHaveAttribute("data-host", host);
+			return;
+		}
+		expect(shellMocks.navigate).toHaveBeenCalledWith({
+			to: "/new",
+			search: { project: "proj-2", host: undefined, report: undefined },
+			replace: false,
+		});
+	});
+
 	it("routes cloud or provisioning projects through requestNewTask instead of bypassing NewTaskNavigator", async () => {
 		shellMocks.state.routeParams = { projectId: "cloud-1" };
 		await renderShell();
@@ -1568,6 +1679,17 @@ describe("shell application shortcut subscriptions", () => {
 
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global" });
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("leaves an open Remote hosts page mounted when a link asks for it", async () => {
+		await renderShell();
+		act(() => shellMocks.state.openSettingsListener?.("remoteHosts"));
+		const opened = useUiStore.getState().settingsModal;
+		expect(opened).toMatchObject({ scope: "global", section: "remoteHosts" });
+		act(() => useUiStore.getState().setRemoteHostsPageOpen(true));
+		act(() => shellMocks.state.openSettingsListener?.("remoteHosts"));
+		expect(useUiStore.getState().settingsModal).toBe(opened);
+		act(() => useUiStore.getState().setRemoteHostsPageOpen(false));
 	});
 
 	// Sidebar order for the fixture: sess-3, sess-1 (newest first; terminated

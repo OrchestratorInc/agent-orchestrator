@@ -1,3 +1,4 @@
+import { LoadingState } from "../../../../lib/LoadingState";
 import { Stack, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import { StyleSheet, View } from "react-native";
@@ -5,7 +6,6 @@ import { getSettings, setOrchestratorNotifications, type OrchestratorNotificatio
 import { haptics } from "../../../../lib/haptics";
 import { hostIdFromMachineRoute } from "../../../../lib/machineRoute";
 import { SettingsForm, SettingsSection, SettingsToggleRow } from "../../../../lib/SettingsForm";
-import { Spinner } from "../../../../lib/Spinner";
 import { useApp } from "../../../../lib/store";
 import { useTheme } from "../../../../lib/ThemeProvider";
 import { ToastHost } from "../../../../lib/Toast";
@@ -69,7 +69,7 @@ export default function OrchestratorNotificationsScreen() {
 
 	const title = <Stack.Screen options={{ title: "Orchestrator notifications" }} />;
 	if (value === undefined && connected) {
-		return <View style={[styles.screen, styles.center, { backgroundColor: t.bgBase }]}>{title}<Spinner size="large" accessibilityLabel="Loading" /></View>;
+		return <View style={[styles.screen, styles.center, { backgroundColor: t.bgBase }]}>{title}<LoadingState label="Opening orchestrators" /></View>;
 	}
 	if (!value) {
 		return (

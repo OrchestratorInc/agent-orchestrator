@@ -30,6 +30,8 @@ export type BrowserIdentity = {
 	chromeVersion: string;
 	platform: NodeJS.Platform;
 	languages: string;
+	/** Web origins the daemon lets use its API, besides the app's own. */
+	daemonOrigins?: () => readonly string[];
 };
 
 type Brand = { brand: string; version: string };
@@ -112,12 +114,18 @@ export function applyBrowserIdentity(session: BrowserIdentitySession, identity: 
 	session.setUserAgent(browserUserAgent(session.getUserAgent()), identity.languages);
 	const hints = clientHintHeaders(Number.parseInt(identity.chromeVersion, 10), identity.platform);
 	session.webRequest.onBeforeSendHeaders((details, callback) => {
+		// An origin the daemon trusts opens its API, and a browser_run script can
+		// claim one by setting headers. A Browser tab never needs it.
+		const trusted = (origin: string) =>
+			/^app:/i.test(origin) || identity.daemonOrigins?.().some((allowed) => allowed.trim().toLowerCase() === origin.toLowerCase());
+		const requestHeaders = Object.fromEntries(
+			Object.entries(details.requestHeaders).filter(([name, value]) => name.toLowerCase() !== "origin" || !trusted(value.trim())),
+		);
 		if (!sendsClientHints(details.url)) {
-			callback({ requestHeaders: details.requestHeaders });
+			callback({ requestHeaders });
 			return;
 		}
-		const present = new Set(Object.keys(details.requestHeaders).map((name) => name.toLowerCase()));
-		const requestHeaders = { ...details.requestHeaders };
+		const present = new Set(Object.keys(requestHeaders).map((name) => name.toLowerCase()));
 		for (const [name, value] of Object.entries(hints)) {
 			if (!present.has(name)) requestHeaders[name] = value;
 		}

@@ -75,7 +75,7 @@ export function onDedicatedShortcut(
 	};
 }
 
-const TERMINAL_SELECTOR = ".xterm, .terminal-surface, [data-testid='session-terminal']";
+export const TERMINAL_SELECTOR = ".xterm, .terminal-surface, [data-testid='session-terminal']";
 
 /**
  * Runs `handler` when shortcut `id` is pressed.

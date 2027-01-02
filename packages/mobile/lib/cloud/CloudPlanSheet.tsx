@@ -2,7 +2,7 @@ import { useRouter } from "expo-router";
 import { StyleSheet, Text, View } from "react-native";
 import { UsageRow } from "../chat/ConversationUsageSheet";
 import { rowDividerWidth } from "../divider";
-import { Spinner } from "../Spinner";
+import { LoadingState } from "../LoadingState";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
 import { space, type } from "../tokens";
@@ -43,7 +43,7 @@ export function CloudPlanSheet({ code, message, resetsAt }: PlanSheetParams) {
 		<SheetScreen title={planRefusalTitle(code)} subtitle={code ? undefined : org?.displayName}>
 			{reason ? <Text style={styles.reason}>{reason}</Text> : null}
 			{plan?.status === "loading" ? (
-				<View style={styles.loading}><Spinner accessibilityLabel="Loading your plan" /></View>
+				<View style={styles.loading}><LoadingState label="Loading your plan" /></View>
 			) : null}
 			{plan?.status === "failed" ? <Text style={styles.note}>Couldn't load your plan's usage.</Text> : null}
 			{view?.kind === "free" ? (

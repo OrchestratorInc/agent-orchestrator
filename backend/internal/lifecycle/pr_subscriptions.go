@@ -21,6 +21,7 @@ const (
 )
 
 type prSubscriptionStore interface {
+	ListPRSubscriptionsBySession(ctx context.Context, sessionID domain.SessionID, includeClosed bool) ([]domain.PRSubscription, error)
 	ReservePRSubscription(ctx context.Context, sub domain.PRSubscription) (bool, error)
 	ListPRSubscriptionDelivery(ctx context.Context, deliveryID string) ([]domain.PRSubscription, error)
 	SettlePRSubscriptionDelivery(ctx context.Context, id domain.SessionID, deliveryID string, acceptedAt time.Time) error
@@ -74,8 +75,8 @@ func (m *Manager) collectPRSubscriptionNudges(
 		prRow, prFound = pr, true
 	}
 	if needReview {
-		if list, err := m.store.ListPRReviews(ctx, o.URL); err == nil {
-			reviews = list
+		if reviews, err = m.store.ListPRReviews(ctx, o.URL); err != nil {
+			return nil, nil, errors.Errorf("list reviews of %s for its watches: %w", o.URL, err)
 		}
 		if list, err := m.store.ListPRComments(ctx, o.URL); err == nil {
 			comments = list
@@ -158,6 +159,9 @@ func (m *Manager) collectPRSubscriptionNudges(
 				continue
 			}
 		}
+		if err := m.refreshKnown(ctx, store, &sub, o, headSHA, reviews); err != nil {
+			return ownerNudges, otherNudges, err
+		}
 		firedEvent, summary, updatedBaseline, cancelSilently := evaluatePRSubscription(
 			sub, ownerID, o, scm, headSHA, reviews, comments, details, ready, self, now,
 		)
@@ -176,6 +180,12 @@ func (m *Manager) collectPRSubscriptionNudges(
 			continue
 		}
 
+		if reported := reportedBy(firedEvent, reviews); len(reported) > 0 {
+			sub.Baseline.Reported = reported
+			if err := store.UpdatePRSubscriptionBaseline(ctx, sub.ID, sub.Baseline); err != nil {
+				slog.Default().Warn("lifecycle: update PR subscription baseline", "subscription", sub.ID, "err", err)
+			}
+		}
 		sub.DeliveryHead, sub.DeliveryCI = headSHA, o.CI
 		sub.FiredEvent, sub.FiredSummary = firedEvent, summary
 		nudge := pendingNudge{
@@ -312,6 +322,11 @@ func evaluatePRSubscription(
 		}
 	}
 
+	if o.Review != domain.ReviewChangesRequest && !baseline.ReviewTextWaitAt.IsZero() {
+		baseline.ReviewTextWaitAt = time.Time{}
+		baselineChanged = true
+	}
+
 	noChecksTimedOut := false
 	if !waitingForExpectedHead && sub.WantsEvent(domain.PREventCIFinished) {
 		if o.CI == domain.CIUnknown && headSHA != "" && scm != nil && scm.CI.NoChecks && !scm.CI.Partial && len(scm.CI.Checks) == 0 {
@@ -357,18 +372,27 @@ func evaluatePRSubscription(
 			}
 		case domain.PREventApproved:
 			if o.Review == domain.ReviewApproved {
-				return domain.PREventApproved, formatSubApprovedSummary(prLabel, reviews), nil, false
+				if news, ok := untoldReviews(baseline.Known, o.URL, event, reviews); ok {
+					return domain.PREventApproved, formatSubApprovedSummary(prLabel, news), nil, false
+				}
 			}
 		case domain.PREventChangesRequested:
 			if o.Review == domain.ReviewChangesRequest {
-				return domain.PREventChangesRequested, formatSubChangesRequestedSummary(prLabel, reviews), nil, false
+				news, ok := untoldReviews(baseline.Known, o.URL, event, reviews)
+				if ok && len(news) == 0 && baseline.ReviewTextWaitAt.IsZero() {
+					baseline.ReviewTextWaitAt = now
+					baselineChanged = true
+				}
+				if ok && (len(news) > 0 || now.Sub(baseline.ReviewTextWaitAt) >= domain.PRSubscriptionReviewTextGrace) {
+					return domain.PREventChangesRequested, formatSubChangesRequestedSummary(prLabel, news), nil, false
+				}
 			}
 		case domain.PREventReviewComment:
 			if summary, ok := detectNewPRCommentSummary(prLabel, baseline, reviews, comments, details, self); ok {
 				return domain.PREventReviewComment, summary, nil, false
 			}
 		case domain.PREventMergeConflict:
-			if o.Mergeability == domain.MergeConflicting {
+			if o.Mergeability == domain.MergeConflicting && !slices.Contains(baseline.Known, string(event)) && !slices.Contains(baseline.Known, mergeConflictKey(o.URL)) {
 				return domain.PREventMergeConflict, prLabel + " has merge conflicts.", nil, false
 			}
 		case domain.PREventNewCommits:

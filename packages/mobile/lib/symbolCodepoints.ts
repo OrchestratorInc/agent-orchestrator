@@ -84,6 +84,8 @@ const codepoints: Record<RegistryAndroidSymbol, number> = {
 	attach_file: 0xe226,
 	photo: 0xe410,
 	arrow_upward: 0xe5d8,
+	arrow_downward: 0xe5db,
+	vertical_align_top: 0xe25a,
 	arrow_forward: 0xe5c8,
 	keyboard_hide: 0xe31a,
 	account_circle: 0xe853,

@@ -10,6 +10,7 @@ const DRAFT_PREFIX = `ao.chat.draft.${CLOUD_HOST_ID}.`;
 
 export async function forgetCloudDrafts(): Promise<void> {
 	forgetMachineComposerAttachments(CLOUD_HOST_ID);
+	forgetMachineComposerAttachments("reviewer.cloud");
 	const keys = (await AsyncStorage.getAllKeys()).filter((key) => key.startsWith(DRAFT_PREFIX));
 	if (keys.length) await AsyncStorage.multiRemove(keys);
 }

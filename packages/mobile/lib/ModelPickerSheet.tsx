@@ -9,7 +9,7 @@ import type { AgentModelCatalog } from "./api";
 import { haptics } from "./haptics";
 import { ComposerSearchField } from "./chat/ComposerSearchField";
 import { NativePickerList, type PickerOption } from "./NativePickerList";
-import { Spinner } from "./Spinner";
+import { LoadingState } from "./LoadingState";
 import type { Theme } from "./theme";
 import { useTheme, useThemedStyles, useThemeState } from "./ThemeProvider";
 import { SheetHeader } from "./ui";
@@ -65,7 +65,7 @@ export function ModelPickerSheet({ catalog, selected, loading, refreshing, error
 				{/* iOS titles the sheet in its native bar. */}
 				<SheetHeader title={Platform.OS === "ios" ? undefined : "Model"} subtitle="Choose how this agent runs the task." />
 				{notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
-				{loading ? <Spinner size="large" accessibilityLabel="Loading models" style={styles.loading} /> : null}
+				{loading ? <LoadingState label="Loading models" style={styles.loading} /> : null}
 				{models.length > SEARCH_FROM ? <ComposerSearchField initialQuery="" placeholder={`Search ${models.length.toLocaleString()} models`} onQuery={setQuery} /> : null}
 				{hidden > 0 ? <Text style={styles.more}>{`${hidden.toLocaleString()} more. Search to narrow them.`}</Text> : null}
 			</>}

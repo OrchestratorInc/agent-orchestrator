@@ -10,6 +10,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/needsyou"
 )
 
 // The Chat controller contract.
@@ -471,9 +472,10 @@ type ChatResumeConfig struct {
 	// Model is optional; empty keeps the provider conversation's current model.
 	Model string
 	// Effort is optional; empty keeps the provider conversation's current effort.
-	Effort      string
-	Permissions PermissionMode
-	ReadOnly    bool
+	Effort         string
+	Permissions    PermissionMode
+	ReadOnly       bool
+	DisableNetwork bool
 	// See ChatStartConfig.NoFileEdits.
 	NoFileEdits bool
 	// SystemPrompt is recomputed by the session manager on restore and reapplied
@@ -860,7 +862,8 @@ type ChatRateLimits struct {
 
 // ChatTurnDiff is the running diff of what a turn changed on disk.
 type ChatTurnDiff struct {
-	Files []ChatDiffFile
+	Files       []ChatDiffFile
+	UnifiedDiff string `json:"-"`
 }
 
 // ChatDiffFile is one changed path in a turn diff.
@@ -1257,7 +1260,7 @@ func (m *ChatInputAnswerMessage) Error() string {
 
 // ChatInputAnswerPrefix starts the client message ID of an answer sent as the
 // user's next message.
-const ChatInputAnswerPrefix = "input-answer:"
+const ChatInputAnswerPrefix = needsyou.AnswerPrefix
 
 // UserMessage is the answer as the user's next message, once per submission.
 func (m *ChatInputAnswerMessage) UserMessage(requestID string) ChatUserMessage {
@@ -1428,7 +1431,8 @@ func (f *chatProviderFailure) StackTrace() []uintptr { return append([]uintptr(n
 // Assistant message text is portable Markdown. Adapters convert native citation
 // annotations to links before emitting events or returning history.
 type ChatEvent struct {
-	Kind ChatEventKind
+	Kind            ChatEventKind
+	CompletionError error
 	// NativeUserMessageID is an adapter-proven native user record identity.
 	// Unlike ProviderItemID, it is never synthesized or namespaced by AO.
 	NativeUserMessageID string

@@ -1,4 +1,4 @@
-import { ipcRenderer } from "electron";
+import { ipcRenderer, webFrame } from "electron";
 import { animate } from "motion";
 import geistLatinWoff2 from "@fontsource-variable/geist/files/geist-latin-wght-normal.woff2?inline";
 import geistMonoLatinWoff2 from "@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2?inline";
@@ -6,6 +6,9 @@ import {
 	annotationElementKind,
 	createBrowserAnnotationContext,
 	createBrowserAnnotationSession,
+	frameOf,
+	SHADOW_COMBINATOR,
+	type BrowserAnnotationContext,
 	type BrowserAnnotationDraft,
 	type BrowserAdjustmentProperty,
 	type BrowserAnnotationCancelReason,
@@ -21,11 +24,19 @@ import { createDictationController } from "./shared/dictation-controller";
 import { dictationIpc } from "./shared/dictation-ipc";
 import { DICTATION_METER_BARS, dictationMeterSteps, drawDictationBars, runDictationMeter } from "./shared/dictation-meter";
 import { isTrustedUserEvent } from "./shared/trusted-event";
-import { cssEase, EASE_IN_OUT, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
+import { cssEase, EASE_OUT, MOTION_MS, MOTION_S } from "./renderer/lib/motion";
+
+// The overlay is drawn from HTML and CSS text, which a page's own policy (Trusted
+// Types, style-src) may refuse. 999 is the world Electron runs this preload in.
+webFrame.setIsolatedWorldInfo(999, {
+	name: "Electron Isolated Context",
+	securityOrigin: window.location.origin,
+	csp: "default-src 'none'; style-src 'unsafe-inline'; img-src data:",
+});
 
 let enabled = false;
 let session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
-let hoveredElement: Element | null = null;
+let pickEvent = "";
 let selectedElement: Element | null = null;
 let host: HTMLDivElement | null = null;
 let shadow: ShadowRoot | null = null;
@@ -34,6 +45,18 @@ let showingOriginal = false;
 let adjustmentBaseline = new WeakMap<Element, Map<BrowserAdjustmentProperty, string>>();
 let editableTextTargets = new WeakMap<Element, Text>();
 let composerAnchorRect: AnnotationRectLike | null = null;
+const targetElements = new WeakMap<BrowserAnnotationTarget, Element>();
+const nextTargetLookup = new WeakMap<BrowserAnnotationTarget, number>();
+const LOOKUP_MS = 500;
+let pageFrames: HTMLIFrameElement[] = [];
+let nextFrameLookup = 0;
+let followFrame = 0;
+let followTimer: ReturnType<typeof setTimeout> | undefined;
+let followedLayout = "";
+/** Where the mouse is in the tab, before zoom, while the picker is on. */
+let pointer: { x: number; y: number } | null = null;
+/** The page's dialogs, the last one opened at the end. */
+let modals: HTMLDialogElement[] = [];
 type AdjustmentLockName = "ratio" | "paddingHorizontal" | "paddingVertical" | "marginHorizontal" | "marginVertical";
 const emptyAdjustmentLocks = () => ({ ratio: false, paddingHorizontal: false, paddingVertical: false, marginHorizontal: false, marginVertical: false, ratioValue: 0 });
 let adjustmentLocks = emptyAdjustmentLocks();
@@ -92,7 +115,6 @@ const COMPOSER_CLOSE_MS = MOTION_S.moderate;
 const SPACING_SECTION_MS = MOTION_S.moderate;
 /** The overlay CSS below runs inside web pages, where AO's CSS variables do not exist. */
 const OVERLAY_EASE = cssEase(EASE_OUT);
-const OVERLAY_MOVE_EASE = cssEase(EASE_IN_OUT);
 let adjustmentPanelAnimation: { stop: () => void } | null = null;
 /** While true the panel animation owns the card's edge, so a scroll, resize or
  *  input event mid-flight must not re-anchor the composer underneath it. */
@@ -112,8 +134,13 @@ const COMPOSER_OUTER_RADIUS = COMPOSER_CONTROL_RADIUS + COMPOSER_PAD;
 const COMMENT_CHROME_VERTICAL = COMPOSER_PAD * 2;
 /** Icon for the adjust/options control: palette | sliders | sliders-horizontal | sparkles | settings */
 const ADJUST_ICON = "palette" as const;
-const MARKDOWN_TARGETS =
-	"h1, h2, h3, h4, h5, h6, p, ul, ol, li, blockquote, pre, table, th, td, figure, figcaption, img, hr, details, summary";
+const CONTROLS = [
+	"button", "a", "input", "textarea", "select", "summary", "label",
+	...["button", "link", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "option", "checkbox", "radio", "switch", "slider", "combobox", "textbox", "searchbox"]
+		.map((role) => `[role="${role}"]`),
+].join(", ");
+/** A taller control, such as a card that is one link, gives way to the part pointed at. */
+const MAX_CONTROL_HEIGHT = 120;
 
 type AdjustmentDefinition = {
 	property: BrowserAdjustmentProperty;
@@ -181,7 +208,32 @@ ipcRenderer.on("browser:annotation:setMode", (_event, input: BrowserAnnotationPa
 	}
 	sanitizeSessionAdjustments();
 	applyAllAdjustments();
-	setEnabled(nextEnabled, "disabled");
+	try {
+		setEnabled(nextEnabled, "disabled");
+	} catch (error) {
+		setEnabled(false, "failed");
+		throw error;
+	}
+});
+
+ipcRenderer.on("browser:annotation:pickEvent", (_event, name: string) => {
+	pickEvent = name;
+	window.addEventListener(name, handlePick, true);
+	shadow?.addEventListener(name, handleOverlayPick, true);
+});
+
+ipcRenderer.on("browser:annotation:pointer", (_event, next: typeof pointer) => {
+	pointer = next;
+	if (!followFrame) follow();
+});
+
+ipcRenderer.on("browser:annotation:cursor", (_event, cursor: string) => {
+	if (!enabled) return;
+	const corner = ensureOverlay().querySelector<HTMLElement>(".cursor-corner")!;
+	corner.hidden = !cursor;
+	corner.style.cursor = cursor;
+	// Read here, the image loads under this world's policy and not the page's.
+	void getComputedStyle(corner).cursor;
 });
 
 ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
@@ -198,6 +250,16 @@ ipcRenderer.on("browser:annotation:action", (_event, action: string) => {
 ipcRenderer.on("browser:annotation:stopDictation", () => dictation.stop());
 
 window.addEventListener("beforeunload", cleanupOverlay);
+
+// Added before the page's scripts run, so these come first and the page does
+// not react (close its menu, open a link) while the comment box is open.
+const PRESS_EVENTS = ["pointerdown", "mousedown", "pointerup", "mouseup", "click", "dblclick", "auxclick", "contextmenu"];
+const FOCUS_EVENTS = ["focus", "blur", "focusin", "focusout"];
+for (const type of PRESS_EVENTS) window.addEventListener(type, handlePress, true);
+for (const type of FOCUS_EVENTS) window.addEventListener(type, handleFocus, true);
+window.addEventListener("keydown", handleKeyDown, true);
+for (const type of ["toggle", "fullscreenchange"]) window.addEventListener(type, raiseOverlay, true);
+let pressStartedOnPage = false;
 
 function sanitizeSessionAdjustments(): void {
 	for (const annotation of session.annotations)
@@ -216,14 +278,15 @@ function setEnabled(next: boolean, reason: BrowserAnnotationCancelReason): void 
 	// not restore a selection; reload-while-enabled can still rehydrate draft.
 	if (!next) clearOpenDraft();
 	enabled = next;
-	hoveredElement = null;
 	selectedElement = null;
 	composerAnchorRect = null;
 	if (next) {
 		if (session.draft) {
 			selectedElement = resolveTarget(session.draft.target);
-			composerAnchorRect = selectedElement ? copyRect(selectedElement.getBoundingClientRect()) : null;
+			composerAnchorRect = selectedElement ? copyRect(tabRect(selectedElement)) : null;
 		}
+		// Escape is heard only here, not while the keyboard is in a frame.
+		if (document.activeElement?.matches("iframe, frame")) (document.activeElement as HTMLElement).blur();
 		ensureOverlay();
 		installListeners();
 		renderAll();
@@ -245,80 +308,90 @@ function clearOpenDraft(): void {
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
 	selectedElement = null;
-	hoveredElement = null;
 	emitState();
 }
 
 function installListeners(): void {
-	document.addEventListener("pointermove", handlePointerMove, true);
-	document.addEventListener("click", handleClick, true);
-	document.addEventListener("keydown", handleKeyDown, true);
-	window.addEventListener("scroll", refreshPositions, true);
-	window.addEventListener("resize", refreshPositions, true);
+	window.addEventListener("scroll", handleScroll, true);
 }
 
 function removeListeners(): void {
-	document.removeEventListener("pointermove", handlePointerMove, true);
-	document.removeEventListener("click", handleClick, true);
-	document.removeEventListener("keydown", handleKeyDown, true);
-	window.removeEventListener("scroll", refreshPositions, true);
-	window.removeEventListener("resize", refreshPositions, true);
+	window.removeEventListener("scroll", handleScroll, true);
 }
 
-function handlePointerMove(event: PointerEvent): void {
-	if (!enabled || isOverlayEvent(event) || session.draft) return;
-	shadow?.querySelector(".hover")?.classList.remove("hover--tracking");
-	const target = annotationTarget(event.target);
-	if (target === hoveredElement) return;
-	hoveredElement = target;
-	renderHover();
-}
-
-function handleClick(event: MouseEvent): void {
-	if (!enabled || isOverlayEvent(event)) return;
-	if (session.draft) {
-		event.preventDefault();
-		event.stopImmediatePropagation();
-		closeComposer();
-		return;
-	}
-	const target = annotationTarget(event.target);
+/** Chrome's element picker, which the app runs, reports what was clicked. */
+function handlePick(event: Event): void {
+	const picked = ((event as MouseEvent).relatedTarget ?? event.composedPath()[0]) as Element;
+	if (!enabled || session.draft || picked === host) return;
+	const target = annotationTarget(picked);
 	if (!target) return;
 	event.preventDefault();
-	event.stopImmediatePropagation();
 	openComposer(target);
+}
+
+function handleOverlayPick(event: Event): void {
+	(event.target as Element).closest<HTMLElement>(".marker, .frame-cover")?.click();
+	if (session.draft) event.preventDefault();
+}
+
+function handleScroll(): void {
+	if (!session.draft) ipcRenderer.send("browser:annotation:scrolled");
+}
+
+function handlePress(event: Event): void {
+	if (!enabled || !session.draft || !isTrustedUserEvent(event)) return;
+	const onPage = !isOverlayEvent(event);
+	if (event.type === "pointerdown") pressStartedOnPage = onPage;
+	if (!onPage) return;
+	event.stopImmediatePropagation();
+	// The app's own right-click menu still opens.
+	if (event.type !== "contextmenu") event.preventDefault();
+	// Not the rest of a double-click that picked, or a drag that began in the box.
+	if (event.type === "click" && pressStartedOnPage && (event as MouseEvent).detail < 2) closeComposer();
+}
+
+function handleFocus(event: Event): void {
+	if (enabled && session.draft && event.target !== window) event.stopImmediatePropagation();
 }
 
 function handleKeyDown(event: KeyboardEvent): void {
 	if (!enabled || isOverlayEvent(event)) return;
 	if (event.key === "Escape") {
 		event.preventDefault();
+		event.stopImmediatePropagation();
 		// Escape belongs to dictation while it runs, as in the chat composer.
 		if (dictation.phase !== "idle") finishDictation();
 		else if (session.draft) closeComposer();
 		else setEnabled(false, "escape");
 	} else if ((event.metaKey || event.ctrlKey) && event.key === "Enter") {
 		event.preventDefault();
+		event.stopImmediatePropagation();
 		void submitBatch();
 	}
 }
 
-function annotationTarget(target: EventTarget | null): Element | null {
-	if (!(target instanceof Element)) return null;
-	const element =
-		target.closest("button, a, input, textarea, select, [role]") ??
-		(target.closest(".markdown-body") ? target.closest(MARKDOWN_TARGETS) : null) ??
-		target.closest("[data-testid], [id], [class]") ??
-		target;
-	return element === document.documentElement || element === document.body ? null : element;
+/** Exactly what was picked, or the control around it. */
+function annotationTarget(picked: Element): Element | null {
+	let control: Element | null = picked;
+	while (control && !control.matches(CONTROLS)) control = parentAcrossShadow(control);
+	const controlRect = control?.getBoundingClientRect();
+	let element = controlRect?.width && controlRect.height && controlRect.height <= MAX_CONTROL_HEIGHT
+		? control
+		: (picked.closest("svg") ?? picked);
+	while (element && !(element.getBoundingClientRect().width && element.getBoundingClientRect().height)) element = parentAcrossShadow(element);
+	return element?.matches("html, body") ? frameOf(element) : element;
+}
+
+function parentAcrossShadow(element: Element): Element | null {
+	return element.assignedSlot ?? element.parentElement ?? (element.getRootNode() as Partial<ShadowRoot>).host ?? null;
 }
 
 function openComposer(element: Element, annotation?: BrowserSavedAnnotation): void {
 	selectedElement = element;
-	hoveredElement = null;
-	composerAnchorRect = copyRect(element.getBoundingClientRect());
+	composerAnchorRect = copyRect(tabRect(element));
 	adjustmentLocks = emptyAdjustmentLocks();
 	const target: BrowserAnnotationTarget = annotation?.target ?? { context: createBrowserAnnotationContext(element) };
+	targetElements.set(target, element);
 	session.draft = annotation
 		? { id: annotation.id, kind: annotation.kind, body: annotation.body, target, adjustments: annotation.adjustments.map((item) => ({ ...item })) }
 		: { kind: "comment", body: "", target, adjustments: [] };
@@ -364,7 +437,6 @@ function saveDraft(): boolean {
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
 	selectedElement = null;
-	hoveredElement = null;
 	emitState();
 	renderAll();
 	return true;
@@ -397,7 +469,6 @@ function discardSelected(): void {
 	adjustmentLocks = emptyAdjustmentLocks();
 	composerAnchorRect = null;
 	selectedElement = null;
-	hoveredElement = null;
 	emitState();
 	renderAll();
 }
@@ -410,7 +481,6 @@ function discardAll(): void {
 	if (selectedElement && session.draft) restoreAdjustments(selectedElement, session.draft.adjustments);
 	session = createBrowserAnnotationSession(window.location.href, document.title || undefined);
 	selectedElement = null;
-	hoveredElement = null;
 	adjustmentBaseline = new WeakMap();
 	editableTextTargets = new WeakMap();
 	adjustmentLocks = emptyAdjustmentLocks();
@@ -551,51 +621,142 @@ function syncComposerAddButton(): void {
 function renderAll(): void {
 	if (!enabled) return;
 	ensureOverlay();
-	renderHover();
+	coverFrames(framesToCover());
+	renderSelected();
 	renderMarkers();
 	renderComposer();
+	followedLayout = "";
+	if (!followFrame) follow();
 }
 
-function renderHover(): void {
-	const highlight = ensureOverlay().querySelector<HTMLElement>(".hover");
-	if (!highlight) return;
-	const target = session.draft
-		? (selectedElement ?? resolveTarget(session.draft.target))
-		: hoveredElement;
-	if (!target) {
-		highlight.hidden = true;
-		return;
+/** A page can move an element without any event, so look every frame while something is shown on one. */
+function follow(): void {
+	followFrame = 0;
+	clearTimeout(followTimer);
+	if (!enabled) return;
+	const targets = [...session.annotations, ...(session.draft ? [session.draft] : [])].map(({ target }) => targetRect(target));
+	const frames = framesToCover();
+	if (targets.length || frames.length || pointer) followFrame = requestAnimationFrame(follow);
+	else followTimer = setTimeout(follow, LOOKUP_MS);
+	if (!host?.isConnected) {
+		// The page replaced its whole document, and the overlay with it.
+		renderAll();
+		shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
 	}
-	highlight.hidden = false;
-	positionBox(highlight, target.getBoundingClientRect());
+	const hovered = hoveredRect();
+	const layout = JSON.stringify([targets, hovered, frames.map(tabRect), hostOrigin(), viewportSize()]);
+	if (layout === followedLayout) return;
+	followedLayout = layout;
+	coverFrames(frames);
+	showBox(".hovered", hovered);
+	refreshPositions();
+}
+
+/** What a click would pick right now. */
+function hoveredRect(): DOMRect | null {
+	if (!pointer || session.draft) return null;
+	const zoom = webFrame.getZoomFactor();
+	let x = pointer.x / zoom;
+	let y = pointer.y / zoom;
+	let root: Document | ShadowRoot | null = document;
+	let element: Element | null = null;
+	while (root) {
+		const inner: Element | null = root.elementFromPoint(x, y);
+		if (!inner || inner === element) break;
+		if (inner === host) return shadow?.elementFromPoint(x, y)?.closest(".frame-cover")?.getBoundingClientRect() ?? null;
+		element = inner;
+		const frame = element as HTMLIFrameElement;
+		if (frame.contentDocument) {
+			const { left, top } = frame.getBoundingClientRect();
+			x -= left + frame.clientLeft;
+			y -= top + frame.clientTop;
+		}
+		root = element.shadowRoot ?? frame.contentDocument ?? null;
+	}
+	const target = element && annotationTarget(element);
+	return target && tabRect(target);
+}
+
+/**
+ * A frame from another site is out of the picker's reach, so a cover over it
+ * picks it whole. With the comment box open every frame is covered: its page
+ * must not get the press that closes the box.
+ */
+function framesToCover(): HTMLIFrameElement[] {
+	const view = viewportSize();
+	if (performance.now() >= nextFrameLookup) {
+		pageFrames = framesIn(document);
+		nextFrameLookup = performance.now() + LOOKUP_MS;
+	}
+	return pageFrames.filter((frame) => {
+		if (!session.draft && frame.contentDocument) return false;
+		const rect = frame.getBoundingClientRect();
+		const x = (Math.max(0, rect.left) + Math.min(view.width, rect.right)) / 2;
+		const y = (Math.max(0, rect.top) + Math.min(view.height, rect.bottom)) / 2;
+		return (frame.getRootNode() as Document).elementsFromPoint(x, y).find((element) => element !== host) === frame;
+	});
+}
+
+function framesIn(root: ParentNode): HTMLIFrameElement[] {
+	const inComponents = Array.from(root.querySelectorAll("*")).flatMap(({ shadowRoot }) => (shadowRoot ? framesIn(shadowRoot) : []));
+	return [...root.querySelectorAll<HTMLIFrameElement>("iframe, frame, embed, object"), ...inComponents];
+}
+
+function coverFrames(frames: HTMLIFrameElement[]): void {
+	const covers = ensureOverlay().querySelector<HTMLElement>(".frame-covers")!;
+	while (covers.childElementCount > frames.length) covers.lastElementChild!.remove();
+	frames.forEach((frame, index) => {
+		const cover = (covers.children[index] ?? covers.appendChild(document.createElement("div"))) as HTMLElement;
+		cover.className = "frame-cover";
+		cover.onclick = () => (session.draft ? closeComposer() : openComposer(frame));
+		positionBox(cover, frame.getBoundingClientRect());
+	});
+}
+
+function renderSelected(): void {
+	showBox(".selected", session.draft ? targetRect(session.draft.target) : null);
+}
+
+function showBox(selector: ".hovered" | ".selected", rect: DOMRect | null): void {
+	const box = ensureOverlay().querySelector<HTMLElement>(selector)!;
+	box.hidden = !rect;
+	if (rect) positionBox(box, rect);
 }
 
 function renderMarkers(): void {
-	const root = ensureOverlay();
-	const markers = root.querySelector<HTMLElement>(".markers")!;
+	const markers = ensureOverlay().querySelector<HTMLElement>(".markers")!;
 	markers.innerHTML = "";
-	const stacks = new Map<string, number>();
 	for (const annotation of session.annotations) {
-		const element = resolveTarget(annotation.target);
-		if (!element) continue;
-		const rect = element.getBoundingClientRect();
-		const origin = hostOrigin();
-		const key = `${Math.round(rect.left)}:${Math.round(rect.top)}`;
-		const offset = stacks.get(key) ?? 0;
-		stacks.set(key, offset + 1);
 		const marker = document.createElement("button");
 		marker.className = "marker chrome";
 		marker.type = "button";
 		marker.textContent = String(annotation.number);
 		marker.title = `Edit ${annotation.kind} ${annotation.number}`;
-		marker.style.left = `${rect.right - 9 + offset * 15 - origin.left}px`;
-		marker.style.top = `${rect.top - 9 - origin.top}px`;
 		marker.addEventListener("click", (event) => {
 			event.stopPropagation();
-			if (!session.draft) openComposer(element, annotation);
+			const element = resolveTarget(annotation.target);
+			if (element && !session.draft) openComposer(element, annotation);
 		});
 		markers.appendChild(marker);
 	}
+	positionMarkers(markers);
+}
+
+function positionMarkers(markers: HTMLElement): void {
+	const origin = hostOrigin();
+	const stacks = new Map<string, number>();
+	session.annotations.forEach((annotation, index) => {
+		const marker = markers.children[index] as HTMLElement | undefined;
+		const rect = targetRect(annotation.target);
+		if (!marker) return;
+		marker.style.visibility = rect ? "" : "hidden";
+		if (!rect) return;
+		const key = `${Math.round(rect.left)}:${Math.round(rect.top)}`;
+		const offset = stacks.get(key) ?? 0;
+		stacks.set(key, offset + 1);
+		marker.style.left = `${rect.right - 9 + offset * 15 - origin.left}px`;
+		marker.style.top = `${rect.top - 9 - origin.top}px`;
+	});
 }
 
 function renderComposer(): void {
@@ -620,7 +781,7 @@ function renderComposer(): void {
 	const textarea = form.querySelector<HTMLTextAreaElement>(".composer-note")!;
 	const addButton = form.querySelector<HTMLButtonElement>('[data-action="add"]');
 	textarea.value = draft.body;
-	if (!composerAnchorRect && target) composerAnchorRect = copyRect(target.getBoundingClientRect());
+	if (!composerAnchorRect && target) composerAnchorRect = copyRect(tabRect(target));
 	const resize = () => composerAnchorRect && resizeAndPositionComposer(form, textarea, composerAnchorRect);
 	textarea.addEventListener("input", () => {
 		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
@@ -1479,11 +1640,36 @@ function setOriginalPreview(next: boolean): void {
 }
 
 function resolveTarget(target: BrowserAnnotationTarget): Element | null {
-	const context = target.context;
+	const known = targetElements.get(target);
+	if (known?.isConnected && known.ownerDocument.defaultView) return known;
+	if (performance.now() < (nextTargetLookup.get(target) ?? 0)) return null;
+	const element = findTarget(target.context);
+	if (element) targetElements.set(target, element);
+	else nextTargetLookup.set(target, performance.now() + LOOKUP_MS);
+	return element;
+}
+
+/** Null while the element is hidden or gone. */
+function targetRect(target: BrowserAnnotationTarget): DOMRect | null {
+	const element = resolveTarget(target);
+	const rect = element && tabRect(element);
+	return rect && (rect.width || rect.height) ? rect : null;
+}
+
+/** Where the element is in the tab, also when it is inside a frame. */
+function tabRect(element: Element): DOMRect {
+	const { x, y, width, height } = element.getBoundingClientRect();
+	const frame = frameOf(element);
+	if (!frame) return new DOMRect(x, y, width, height);
+	const outer = tabRect(frame);
+	return new DOMRect(outer.x + frame.clientLeft + x, outer.y + frame.clientTop + y, width, height);
+}
+
+function findTarget(context: BrowserAnnotationContext): Element | null {
 	const exact = uniqueQuery(context.selector);
 	if (exact) return exact;
 	if (context.id) {
-		const byId = document.getElementById(context.id);
+		const byId = uniqueQuery(`#${cssEscape(context.id)}`);
 		if (byId?.tagName.toLowerCase() === context.tag) return byId;
 	}
 	if (context.testId) {
@@ -1500,19 +1686,27 @@ function resolveTarget(target: BrowserAnnotationTarget): Element | null {
 }
 
 function uniqueQuery(selector: string): Element | null {
-	try { const matches = document.querySelectorAll(selector); return matches.length === 1 ? matches[0] : null; } catch { return null; }
+	let root: ParentNode | null = document;
+	let match: Element | null = null;
+	for (const part of selector.split(SHADOW_COMBINATOR)) {
+		try {
+			const matches: NodeListOf<Element> | undefined = root?.querySelectorAll(part);
+			match = matches?.length === 1 ? matches[0] : null;
+		} catch { return null; }
+		root = match?.shadowRoot ?? (match as HTMLIFrameElement | null)?.contentDocument ?? null;
+	}
+	return match;
 }
 
 function refreshPositions(): void {
-	if (!enabled) return;
-	shadow?.querySelector(".hover")?.classList.add("hover--tracking");
-	renderHover();
-	renderMarkers();
+	renderSelected();
+	positionMarkers(ensureOverlay().querySelector<HTMLElement>(".markers")!);
 	if (!session.draft) return;
 	const form = shadow?.querySelector<HTMLFormElement>(".composer");
 	const textarea = form?.querySelector<HTMLTextAreaElement>(".composer-note");
-	const target = selectedElement ?? resolveTarget(session.draft.target);
-	if (target) composerAnchorRect = copyRect(target.getBoundingClientRect());
+	const rect = targetRect(session.draft.target);
+	// Resizing the element from the panel leaves the panel where it is.
+	if (rect && (!session.draft.adjustments.length || rect.left !== composerAnchorRect?.left || rect.top !== composerAnchorRect.top)) composerAnchorRect = copyRect(rect);
 	if (form && textarea && composerAnchorRect) resizeAndPositionComposer(form, textarea, composerAnchorRect, true);
 }
 
@@ -1599,14 +1793,30 @@ function ensureOverlay(): ShadowRoot {
 	if (shadow && host?.isConnected) return shadow;
 	host = document.createElement("div");
 	host.setAttribute("data-ao-annotation-root", "");
-	host.style.cssText = "position:fixed;inset:0;z-index:2147483647;pointer-events:none";
-	(document.documentElement ?? document.body).appendChild(host);
+	host.popover = "manual";
+	host.style.cssText = "all:initial;position:fixed;inset:0;z-index:2147483647;pointer-events:none";
+	raiseOverlay();
+	// A press on the overlay is not a click outside the page's open menu.
+	for (const type of PRESS_EVENTS) host.addEventListener(type, (event) => event.stopPropagation());
 	// Closed, so the page's scripts cannot reach the composer and read what the
 	// user types or dictates into it.
 	shadow = host.attachShadow({ mode: "closed" });
+	shadow.addEventListener(pickEvent, handleOverlayPick, true);
 	registerFonts(shadow);
-	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="hover" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div>`;
+	shadow.innerHTML = `<style>${overlayStyles()}</style><div class="frame-covers"></div><div class="hovered" hidden></div><div class="selected" hidden></div><div class="markers"></div><div class="composer-mount"></div><div class="notice chrome" role="status" hidden></div><div class="cursor-corner" hidden></div>`;
 	return shadow;
+}
+
+/** Above the page's dialogs and popovers. While a modal dialog is open, only what is inside it can be used. */
+function raiseOverlay(event?: Event): void {
+	const toggled = event?.target;
+	if (toggled instanceof HTMLDialogElement) modals = [...modals.filter((dialog) => dialog !== toggled && dialog.isConnected), toggled];
+	if (!host || toggled === host) return;
+	const parent = modals.filter((dialog) => dialog.matches(":modal")).at(-1) ?? document.documentElement;
+	if (host.parentElement !== parent) parent.appendChild(host);
+	else host.hidePopover?.();
+	host.showPopover?.();
+	if (session.draft) shadow?.querySelector<HTMLTextAreaElement>(".composer-note")?.focus();
 }
 
 function overlayStyles(): string {
@@ -1643,12 +1853,12 @@ function overlayStyles(): string {
 		font-family:"Geist Variable",system-ui,sans-serif;
 		color:var(--fg);
 	}
-		.hover{
+		.frame-cover,.cursor-corner{position:fixed;pointer-events:auto}
+		.cursor-corner{top:0;left:0;width:1px;height:1px}
+		.hovered,.selected{
 			position:fixed;box-sizing:border-box;border:2px solid #4d8dff;border-radius:var(--radius);
 			background:rgba(77,141,255,.10);pointer-events:none;
-			transition:left ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},top ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},width ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE},height ${MOTION_MS.moderate}ms ${OVERLAY_MOVE_EASE};
 		}
-		.hover--tracking{transition:none}
 		.marker{
 			position:fixed;width:20px;height:20px;border:2px solid var(--bg);border-radius:50%;
 			background:#74b98a;color:#101512;padding:0;
@@ -1900,7 +2110,7 @@ function overlayStyles(): string {
 			padding:var(--pad) 12px;box-shadow:0 8px 22px rgba(0,0,0,.28);
 			font:400 12px/1 "Geist Variable",system-ui,sans-serif;pointer-events:none;
 		}
-		:host([data-original]) .hover,:host([data-original]) .marker,:host([data-original]) .composer{visibility:hidden}
+		:host([data-original]) .hovered,:host([data-original]) .selected,:host([data-original]) .marker,:host([data-original]) .composer{visibility:hidden}
 		@media(prefers-reduced-motion:reduce){*{transition:none!important}}
 	`;
 }

@@ -27,11 +27,11 @@ import { clampTerminalFontSize, initialTerminalFontSize, terminalFontSizeStorage
 import { createTerminalMux, muxUrlFromApiBase } from "../lib/terminal-mux";
 import { getAgentActivityView } from "../lib/session-presentation";
 import { agentLabel } from "../lib/agent-options";
-import { isLinuxPlatform, isMacPlatform } from "../lib/platform";
+import { isMacPlatform } from "../lib/platform";
 import { aoBridge } from "../lib/bridge";
 import { handleTerminalTabListKeyDown } from "../lib/terminal-tabs";
 import { cn } from "../lib/utils";
-import { sidebarOccupiesLayout, useUiStore, type Theme } from "../stores/ui-store";
+import type { Theme } from "../stores/ui-store";
 import type { TerminalTarget } from "../types/terminal";
 import { canArchiveWorkerSession, isOrchestratorSession, type WorkspaceSession } from "../types/workspace";
 import { AgentAvatar } from "./AgentAvatar";
@@ -104,7 +104,6 @@ type AuxiliaryTab =
 	| { key: string; kind: "workspace"; tab: CenterPaneWorkspaceTab };
 
 const isMac = isMacPlatform();
-const isLinux = isLinuxPlatform();
 
 const PANE_DRAG_IGNORE = "[data-terminal-tab-action],input,a";
 
@@ -219,7 +218,6 @@ export function CenterPane({
 		() => remoteBase ? () => createTerminalMux(muxUrlFromApiBase(remoteBase)) : undefined,
 		[remoteBase],
 	);
-	const isSidebarOpen = useUiStore(sidebarOccupiesLayout);
 	const sessionId = session?.id;
 	const splitHiddenTabKeys = useSplitHiddenTabKeys();
 	const closeFocusedSplitPane = useSplitCloseFocused();
@@ -376,7 +374,7 @@ export function CenterPane({
 		() =>
 			onDedicatedShortcut("close-shell-terminal", (handler) => aoBridge.app.onCloseShellTerminalShortcut(handler), () => {
 				// Working in the right sidebar, the shortcut closes its tab instead.
-				if (tabShortcutsTargetInspector()) return;
+				if (isSettingsPageOpen() || tabShortcutsTargetInspector()) return;
 				if (closeFocusedSplitPane) closeFocusedSplitPane();
 				else if (activeWorkspaceTab?.onClose) activeWorkspaceTab.onClose();
 				else if (target.kind === "shell") onCloseShellTerminal?.(target.handleId);
@@ -509,13 +507,10 @@ export function CenterPane({
 	const clearanceRef = useSidebarChromeClearanceRef<HTMLDivElement>(!isFullscreen && isMac);
 	const terminalTopbar = (
 		<SessionTabsTopbar
-			leading={<SessionOwnerCrumb ownerName={session?.ownerName} />}
+			leading={<SessionOwnerCrumb session={session} />}
 			fullscreen={isFullscreen}
 			actions={topbarActions}
-			clearanceClassName={cn(
-				!isFullscreen && isMac && "session-topbar-titlebar-clearance-mac",
-				!isFullscreen && !isSidebarOpen && isLinux && "session-topbar-titlebar-clearance-linux",
-			)}
+			clearanceClassName={cn(!isFullscreen && isMac && "session-topbar-titlebar-clearance-mac")}
 			clearanceRef={clearanceRef}
 			tabsTrailing={tabStripAction}
 			hideActions={isFullscreen}

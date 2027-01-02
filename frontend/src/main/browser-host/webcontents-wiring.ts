@@ -19,10 +19,10 @@ import {
 } from "./utils";
 import { clearStaleFavicon } from "./favicons";
 import {
-  annotationSessionFor,
   cancelAnnotation,
   isSameAnnotationPage,
   pushAnnotationState,
+  setTabAnnotating,
 } from "./annotations";
 import { ensureDebugger, handleNetworkDebuggerEvent } from "./network-capture";
 
@@ -112,6 +112,7 @@ export function hardenWebContents(
   options: BrowserViewHostOptions,
   entry: BrowserEntry,
   isCurrent: () => boolean,
+  isActive: () => boolean,
   openSessionLink: (url: string) => void,
   openArtifactLink: (url: string) => void,
   popupWebPreferences: Electron.WebPreferences,
@@ -139,29 +140,98 @@ export function hardenWebContents(
       createWindow: (windowOptions) => createPopup(windowOptions, details),
     };
   });
-  const blockUnsafeNavigation = (event: Electron.Event, url: string, redirected: boolean) => {
-    if (!isAllowedBrowserURL(url, options.rendererOrigin)) {
+  const isBenignAuxiliaryRedirectURL = (url: string): boolean => {
+    const trimmed = url.trim();
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === "about:blank" ||
+      lower.startsWith("about:blank?") ||
+      lower.startsWith("about:blank#")
+    ) {
+      return true;
+    }
+    if (lower.startsWith("blob:")) {
+      if (options.rendererOrigin) {
+        try {
+          const inner = new URL(trimmed.slice("blob:".length));
+          if (inner.origin === options.rendererOrigin) return false;
+        } catch {
+          // Opaque blob origins (e.g. blob:null/...) are safe auxiliary redirects.
+        }
+      }
+      return true;
+    }
+    return false;
+  };
+  const blockUnsafeNavigation = (
+    event: Electron.Event<Electron.WebContentsWillNavigateEventParams>,
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    const targetUrl = typeof url === "string" && url.length > 0 ? url : event.url;
+    const mainFrame =
+      typeof isMainFrame === "boolean"
+        ? isMainFrame
+        : typeof event.isMainFrame === "boolean"
+          ? event.isMainFrame
+          : true;
+    if (!isAllowedBrowserURL(targetUrl, options.rendererOrigin)) {
       event.preventDefault();
       if (!isCurrent()) return;
-      const sessionLink = resolveBrowserSessionDeepLink(url);
+      const sessionLink = resolveBrowserSessionDeepLink(targetUrl);
       if (sessionLink) {
         openSessionLink(sessionLink);
         return;
       }
-      if (!redirected && parseSharedArtifactLink(url, options.artifactViewerOrigins)) {
-        openArtifactLink(url);
+      if (parseSharedArtifactLink(targetUrl, options.artifactViewerOrigins)) {
+        openArtifactLink(targetUrl);
         return;
       }
+      if (!mainFrame) return;
       entry.state = { ...entry.state, error: "Unsupported browser URL" };
       shellContents(options).send("browser:navState", entry.state);
       return;
     }
-    if (!isSameAnnotationPage(contents.getURL(), url)) {
-      cancelAnnotation(options, entry, "navigation");
+    if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
+      cancelAnnotation(options, entry, "navigation", isActive());
     }
   };
-  contents.on("will-navigate", (event, url) => blockUnsafeNavigation(event, url, false));
-  contents.on("will-redirect", (event, url) => blockUnsafeNavigation(event, url, true));
+  const blockUnsafeRedirect = (
+    event: Electron.Event<Electron.WebContentsWillRedirectEventParams>,
+    url: string,
+    _isInPlace?: boolean,
+    isMainFrame?: boolean,
+  ) => {
+    const targetUrl = typeof url === "string" && url.length > 0 ? url : event.url;
+    const mainFrame =
+      typeof isMainFrame === "boolean"
+        ? isMainFrame
+        : typeof event.isMainFrame === "boolean"
+          ? event.isMainFrame
+          : true;
+    if (!isAllowedBrowserURL(targetUrl, options.rendererOrigin)) {
+      if ((!mainFrame || entry.isPopup === true) && isBenignAuxiliaryRedirectURL(targetUrl)) {
+        return;
+      }
+      event.preventDefault();
+      if (!isCurrent()) return;
+      const sessionLink = resolveBrowserSessionDeepLink(targetUrl);
+      if (sessionLink) {
+        openSessionLink(sessionLink);
+        return;
+      }
+      if (!mainFrame) return;
+      entry.state = { ...entry.state, error: "Unsupported browser URL" };
+      shellContents(options).send("browser:navState", entry.state);
+      return;
+    }
+    if (mainFrame && !isSameAnnotationPage(contents.getURL(), targetUrl)) {
+      cancelAnnotation(options, entry, "navigation", isActive());
+    }
+  };
+  contents.on("will-navigate", blockUnsafeNavigation);
+  contents.on("will-redirect", blockUnsafeRedirect);
 }
 
 export function wireNavEvents(
@@ -173,6 +243,7 @@ export function wireNavEvents(
   syncTabs: () => void,
   recordHistory: (url: string, title: string, incrementVisit: boolean) => void,
   resetFind: () => void,
+  hideFailedPage: () => void,
 ): void {
   const update = () => {
     syncTabs();
@@ -236,15 +307,12 @@ export function wireNavEvents(
   contents.on("did-stop-loading", () => {
     entry.navigatingUrl = undefined;
     if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
-    const annotationSession = annotationSessionFor(entry);
-    contents.send("browser:annotation:setMode", {
-      enabled: entry.annotationEnabled,
-      ...(annotationSession ? { session: annotationSession } : {}),
-      ...(entry.annotationTheme ? { theme: entry.annotationTheme } : {}),
-      ...(entry.annotationDictation ? { dictation: true } : {}),
-    });
-    if (entry.annotationEnabled) contents.focus();
-    pushAnnotationState(options, entry, annotationSession);
+    void entry.picker?.sync(true);
+    setTabAnnotating(entry, entry.annotationEnabled);
+    if (isActive()) {
+      if (entry.annotationEnabled) contents.focus();
+      pushAnnotationState(options, entry);
+    }
     recordHistory(contents.getURL(), contents.getTitle(), false);
     update();
   });
@@ -272,8 +340,8 @@ export function wireNavEvents(
       if (isMainFrame === false) return;
       entry.navigatingUrl = undefined;
       if (entry.pendingNavigation?.adopted) entry.pendingNavigation = undefined;
-      cancelAnnotation(options, entry, "navigation");
-      if (isActive()) entry.view.setVisible?.(false);
+      cancelAnnotation(options, entry, "navigation", isActive());
+      if (isActive()) hideFailedPage();
       syncTabs();
       entry.state = {
         ...readNavState(entry),
@@ -318,6 +386,7 @@ export function wireAutomationEvents(
 ): void {
   contents.debugger?.on("detach", () => {
     entry.focusEmulation = undefined;
+    entry.picker?.handleDetach();
   });
   contents.debugger?.on("message", (_event, method, params) => {
     handleNetworkDebuggerEvent(
@@ -325,6 +394,7 @@ export function wireAutomationEvents(
       method,
       params as Record<string, unknown>,
     );
+    entry.picker?.handleDebuggerEvent(method, params as Record<string, unknown>);
   });
 }
 

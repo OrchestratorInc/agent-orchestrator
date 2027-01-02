@@ -7,12 +7,12 @@ import { useTranslation } from "react-i18next";
 import { Folder, FolderOpen, FolderPlus, MoreHorizontal, Pencil, Pin, Trash2 } from "@/components/app-icons";
 import { createFolder, deleteFolder, folderOfSession, moveSessionToFolder, renameFolder, useProjectFolders, type FolderScope, type ListedFolder } from "../hooks/useSessionFolders";
 import { usePinSession, useUnpinSession } from "../hooks/usePinSession";
-import { KEYBOARD_SENSOR_OPTIONS, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
+import { KEYBOARD_SENSOR_OPTIONS, REORDER_ACCESSIBILITY, usePostDragClickGuard, useReorderSensors } from "../hooks/useRowReorder";
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import { useLatestCallback } from "../hooks/useStable";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { apiErrorMessage } from "../lib/api-client";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
 import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, type DropGroup, type PlaceSession, type SessionSlot } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
@@ -22,6 +22,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { dropdownMenuKit, MenuEntries, MenuKitContext, type MenuEntry } from "./menu-model";
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight";
 import { SessionContextMenuItems, type SessionMenuOptions } from "./SessionContextMenuItems";
+import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 import { SessionStatusDot } from "./SessionRowStatus";
 import { SortableDropLine, type SortableDropOrder } from "./SortableDropLine";
 import { Button } from "./ui/button";
@@ -51,7 +52,7 @@ export function SessionRowMenuItems({ session, ...options }: { session: Workspac
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const scope = useContext(FolderScopeContext);
-	const folders = useProjectFolders(session.cloud ? null : scope);
+	const folders = useProjectFolders(Boolean(session.cloud) === Boolean(cloudHostOrg(scope?.hostId)) ? scope : null);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const key = sessionUiKey(session.id, session.hostId);
 	const current = folders?.find((folder) => folder.sessionKeys.includes(key));
@@ -92,8 +93,32 @@ export function SessionRowMenuItems({ session, ...options }: { session: Workspac
 	return <SessionContextMenuItems beforeArchive={beforeArchive} session={session} {...options} />;
 }
 
-/** What a collapsed folder's row says about the sessions it hides. */
-export type FolderSignal = { indicator: SessionRowIndicator | null; label: string; urgent: boolean; session: WorkspaceSession };
+/**
+ * What a collapsed folder's row says about the sessions it hides: how many wait on the user and whether any works,
+ * else the one session that asks the most of them (`marker`).
+ */
+export type FolderSignal = {
+	label: string;
+	urgent: boolean;
+	waiting: number;
+	working: "working" | "fixing_ci" | null;
+	marker: { indicator: SessionRowIndicator | null; session: WorkspaceSession } | null;
+};
+
+function FolderSignalMarks({ signal }: { signal: FolderSignal }) {
+	if (signal.marker) return <SessionStatusDot indicator={signal.marker.indicator} session={signal.marker.session} />;
+	return (
+		<span aria-hidden="true" className="relative z-1 inline-flex shrink-0 items-center gap-1.5 px-1.5" data-folder-marks="">
+			{signal.waiting > 0 ? (
+				<span className="inline-flex items-center gap-0.5" data-folder-waiting="">
+					<SessionMarkerIcon marker="input" />
+					<span className="text-caption tabular-nums text-status-in-review">{signal.waiting}</span>
+				</span>
+			) : null}
+			{signal.working ? <SessionActivityGlyph state={signal.working} /> : null}
+		</span>
+	);
+}
 
 /** `builtIn` is the list's Pinned folder: it lists pinned sessions and cannot be renamed, deleted or dragged. */
 export function SidebarFolderRow({ scope, folder, count, containsActive, dropOver, detailed, signal, flat = false, builtIn = false, consumeDragClick, children }: {
@@ -350,7 +375,7 @@ function FolderHeader({ scope, folder, count, dropOver, highlighted, signal, bui
 				</span>
 				{folder.collapsed ? (
 					<span className={cn("ml-auto inline-flex shrink-0 items-center", !builtIn && "group-hover/folder:hidden [[data-folder-header]:has(>span>[data-state=open])>button>&]:hidden")} data-folder-summary="">
-						{signal ? <SessionStatusDot indicator={signal.indicator} session={signal.session} /> : null}
+						{signal ? <FolderSignalMarks signal={signal} /> : null}
 						<span className="text-caption tabular-nums text-muted-foreground">{count}</span>
 					</span>
 				) : null}
@@ -415,7 +440,7 @@ function queueDrop(sessionKey: string, home: string, run: () => Promise<unknown>
 export const PROJECT_ROOT_DROP_ID = "project-root";
 export const FOLDER_HOME_DROP_ID = "project-root-home";
 // dnd-kit would read out raw session ids.
-const SILENT_DRAG = { announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined } };
+const SILENT_DRAG = { ...REORDER_ACCESSIBILITY, announcements: { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined } };
 const DRAG_AUTO_SCROLL = { canScroll: (element: Element) => element.matches("[data-sidebar-section-scroller]") };
 const noDisplacement = () => null;
 const noLayoutAnimation = () => false;
@@ -447,7 +472,8 @@ function ProjectRootDrop({ id, projectRef }: { id: string; projectRef: RefObject
 export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, sessionOf, canFile = fileable, projectRef, onPlace, onRootOver, children }: {
 	scope: FolderScope;
 	folders: readonly ListedFolder[];
-	arranged: { pinned: readonly { key: string }[]; folders: readonly { folder: { id: string }; entries: readonly { key: string }[] }[]; rest: readonly { key: string }[] };
+	/** `lifted` rows show above the folders: they drag like any other, but nothing drops among them. */
+	arranged: { lifted?: readonly { key: string }[]; pinned: readonly { key: string }[]; folders: readonly { folder: { id: string }; entries: readonly { key: string }[] }[]; rest: readonly { key: string }[] };
 	pinnedFolderId: string;
 	sessionOf: (sessionKey: string) => WorkspaceSession | undefined;
 	canFile?: (sessionKey: string) => boolean;
@@ -474,7 +500,7 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 			{ id: PROJECT_ROOT_DROP_ID, keys: keys(arranged.rest) },
 		];
 	}, [arranged, pinnedFolderId]);
-	const sortableIds = useMemo(() => [...folderIds, ...groups.flatMap((group) => group.keys)], [folderIds, groups]);
+	const sortableIds = useMemo(() => [...folderIds, ...(arranged.lifted ?? []).map((entry) => entry.key), ...groups.flatMap((group) => group.keys)], [arranged.lifted, folderIds, groups]);
 	// Until a drop and its refetch finish, the row still shows its old state, so the next drop reads the requested one.
 	const homeOf = (sessionKey: string) => {
 		const pending = pendingDrops.get(sessionKey);
@@ -588,8 +614,11 @@ export function ProjectFolderDrag({ scope, folders, arranged, pinnedFolderId, se
 			return zone ? [{ id: zone.over }] : [];
 		}
 		const header = projectRef.current?.querySelector("[data-orchestrator-row]")?.getBoundingClientRect();
-		const zone = header && pointer.y < header.bottom ? undefined : dropZoneAt(zones, pointer.y);
-		return [{ id: zone?.over ?? PROJECT_ROOT_DROP_ID }];
+		if (header && pointer.y < header.bottom) return [{ id: PROJECT_ROOT_DROP_ID }];
+		// Over the rows lifted above the folders a drop changes nothing.
+		const liftedRects = (arranged.lifted ?? []).flatMap((entry) => args.droppableRects.get(entry.key) ?? []);
+		if (liftedRects.length > 0 && pointer.y >= Math.min(...liftedRects.map((rect) => rect.top)) && pointer.y <= Math.max(...liftedRects.map((rect) => rect.bottom))) return [];
+		return [{ id: dropZoneAt(zones, pointer.y)?.over ?? PROJECT_ROOT_DROP_ID }];
 	});
 	const nextStop = useLatestCallback<Parameters<KeyboardCoordinateGetter>, ReturnType<KeyboardCoordinateGetter>>((event, { currentCoordinates, context }) => {
 		const step = event.code === "ArrowDown" ? 1 : event.code === "ArrowUp" ? -1 : 0;

@@ -324,6 +324,7 @@ type Discoverer struct {
 	ACPModelEffortProbes map[string]ACPModelEffortProbeFunc
 	ClaudeModels         ClaudeModelListFunc
 	ClaudeFingerprint    ClaudeFingerprintFunc
+	ClaudeCurrentLogin   ClaudeLoginFunc
 }
 
 // CodexModelListFunc obtains Codex's account-scoped app-server catalog without
@@ -350,6 +351,10 @@ type ClaudeModelListFunc func(context.Context, ports.AgentModelDiscoveryRequest)
 // ClaudeFingerprintFunc supplies account/provider identity that is not present
 // in settings files, such as subscription credentials and apiProvider.
 type ClaudeFingerprintFunc func(context.Context, ports.AgentModelDiscoveryRequest) string
+
+// ClaudeLoginFunc reads the stored Claude login: its fingerprint while the
+// access token is valid, and whether Claude Code is due to renew it.
+type ClaudeLoginFunc func(context.Context, ports.AgentModelDiscoveryRequest) (login string, renewalDue bool)
 
 // Discover uses the agent-owned model surface configured for this adapter.
 func (d Discoverer) Discover(ctx context.Context, request ports.AgentModelDiscoveryRequest) (ports.AgentModelCatalog, error) {
@@ -534,6 +539,9 @@ func discoverClaudeCatalog(
 	base.Models = LabelClaudeAliasVersions(applyClaudeConfiguredDefault(normalized, settings.Model), normalized)
 	base.SelectionMode = ports.ModelSelectionCatalog
 	base.Source = "provider"
+	if spec, ok := harnessendpoint.Lookup(request.AgentID); ok && (strings.TrimSpace(settings.Env[spec.BaseURLEnv]) != "" || strings.TrimSpace(request.Env[spec.BaseURLEnv]) != "") {
+		base.CustomEndpoint = true
+	}
 	return base, nil
 }
 
@@ -553,6 +561,7 @@ func claudeConfiguredOnlyCatalog(ctx context.Context, request ports.AgentModelDi
 	base := Manual(request.AgentID)
 	base.Models = models
 	base.Source = "configured"
+	base.CustomEndpoint = true
 	return base, true
 }
 
@@ -625,6 +634,15 @@ func (d Discoverer) CatalogFingerprint(ctx context.Context, request ports.AgentM
 	// read "Opus 5.5", a twin of the plain model) are replaced on the next read.
 	hash := sha256.Sum256([]byte(fingerprint + "\x00" + extra + "\x00alias-context-v1"))
 	return fmt.Sprintf("%x", hash[:8])
+}
+
+// CurrentClaudeLogin returns the fingerprint of a stored Claude login whose
+// access token is valid, or "" when there is none, and whether a renewal is due.
+func (d Discoverer) CurrentClaudeLogin(ctx context.Context, request ports.AgentModelDiscoveryRequest) (login string, renewalDue bool) {
+	if d.ClaudeCurrentLogin == nil {
+		return "", false
+	}
+	return d.ClaudeCurrentLogin(ctx, request)
 }
 
 // Manual returns the manual-entry fallback catalog for an agent.

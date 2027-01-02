@@ -18,6 +18,8 @@ export type InlineBannerProps = {
 	icon: AppSymbolName | PlatformSymbol | "busy";
 	title: string;
 	body?: string;
+	/** While retrying, describe the work in place of the failure and its action. */
+	progress?: string;
 	/** The banner's main action. Without `onPress` it does nothing, as while it runs ("Retrying…"). */
 	action?: string;
 	/** What screen readers say for the action, when its visible text is not enough. */
@@ -33,11 +35,15 @@ export type InlineBannerProps = {
 	accessibilityLabel?: string;
 };
 
-export function InlineBanner({ tone, inComposer, icon, title, body, action, actionLabel, onPress, secondary, secondaryLabel, onSecondary, onDismiss, accessibilityRole, accessibilityLabel }: InlineBannerProps) {
+export function InlineBanner({ tone, inComposer, icon, title: heading, body, action: primary, progress, actionLabel, onPress, secondary, secondaryLabel, onSecondary, onDismiss, accessibilityRole, accessibilityLabel }: InlineBannerProps) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
-	const detail = retryDetail(title, body, action);
-	const color = tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textSecondary;
+	const title = progress ?? heading;
+	const action = progress ? undefined : primary;
+	const detail = progress ? undefined : retryDetail(title, body, action);
+	const busy = icon === "busy" || !!progress;
+	const centered = busy && !detail && !action && !secondary;
+	const color = busy ? t.textSecondary : tone === "danger" ? t.red : tone === "warning" ? t.amber : t.textSecondary;
 	const stack = Boolean((action && secondary) || ((action || secondary) && (detail || onDismiss)));
 	const fullTitle = inComposer || (tone === "danger" && !detail && !action && !secondary && !onDismiss);
 	const actions = <>
@@ -45,28 +51,28 @@ export function InlineBanner({ tone, inComposer, icon, title, body, action, acti
 		{action ? <BannerAction label={action} accessibilityLabel={actionLabel} onPress={onPress} /> : null}
 	</>;
 	return (
-		<View style={[styles.banner, !inComposer && styles.inset]}>
-			<View style={[styles.row, onDismiss && styles.withClose]}>
-				<View style={[styles.message, stack && styles.withActions]}>
+		<View style={[styles.banner, !inComposer && styles.inset, centered && styles.symmetric]}>
+			<View style={[styles.row, onDismiss && (centered ? styles.progressInset : styles.withClose)]}>
+				<View style={[styles.message, stack && styles.withActions, centered && styles.centered]}>
 					<View style={styles.glyph}>
-						{icon === "busy"
+						{busy
 							? <Spinner size={iconSize.sm} color={color} />
 							: <AppSymbol name={icon} size={iconSize.sm} color={color} />}
 					</View>
-					<View style={styles.copy}>
+					<View style={centered ? styles.progressCopy : styles.copy}>
 						<Text
 							accessibilityRole={accessibilityRole ?? (inComposer ? "alert" : undefined)}
-							accessibilityLabel={accessibilityLabel ?? (detail ? `${title}. ${detail}` : undefined)}
-							accessibilityLiveRegion={icon === "busy" ? "polite" : undefined}
-							style={styles.title} numberOfLines={fullTitle ? undefined : 3} maxFontSizeMultiplier={fontScaleCap.body}
+							accessibilityLabel={progress ?? accessibilityLabel ?? (detail ? `${title}. ${detail}` : undefined)}
+							accessibilityLiveRegion={busy ? "polite" : undefined}
+							style={[styles.title, centered && styles.centerText]} numberOfLines={fullTitle || centered ? undefined : 3} maxFontSizeMultiplier={fontScaleCap.body}
 						>{title}</Text>
 						{detail ? <Text accessible={false} importantForAccessibility="no" style={styles.body} numberOfLines={4} maxFontSizeMultiplier={fontScaleCap.body}>{detail}</Text> : null}
 					</View>
 				</View>
 				{!stack ? actions : null}
 			</View>
-			{stack ? <View style={styles.actions}>{actions}</View> : null}
-			{onDismiss ? <BannerClose title={title} onPress={onDismiss} /> : null}
+			{stack ? <View style={[styles.actions, !secondary && styles.singleAction]}>{actions}</View> : null}
+			{onDismiss ? <BannerClose title={heading} onPress={onDismiss} /> : null}
 		</View>
 	);
 }
@@ -75,17 +81,18 @@ function BannerAction({ label, accessibilityLabel, secondary, onPress }: { label
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button");
 	const disabled = !onPress;
+	const retrying = disabled && label === "Retrying…";
 	return (
 		<Pressable
 			accessibilityRole="button"
 			accessibilityLabel={accessibilityLabel}
-			accessibilityState={disabled && label === "Retrying…" ? { disabled, busy: true } : { disabled }}
+			accessibilityState={retrying ? { disabled, busy: true } : { disabled }}
 			disabled={disabled}
 			android_ripple={feedback.android_ripple}
 			onPress={() => { haptics.tap(); onPress?.(); }}
 			style={({ pressed }) => [styles.action, pressed && feedback.pressed]}
 		>
-			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.actionText, secondary ? styles.secondary : styles.primary]}>{label}</Text>
+			<Text maxFontSizeMultiplier={fontScaleCap.body} style={[styles.actionText, retrying ? styles.retrying : secondary ? styles.secondary : styles.primary]}>{label}</Text>
 		</Pressable>
 	);
 }
@@ -110,6 +117,11 @@ function BannerClose({ title, onPress }: { title: string; onPress(): void }) {
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	banner: { minHeight: touchTarget, justifyContent: "center", backgroundColor: t.bgElevated, borderRadius: radius.lg, borderCurve: "continuous", paddingLeft: space.md, paddingRight: space.xs },
+	symmetric: { paddingLeft: space.md, paddingRight: space.md },
+	progressInset: { paddingHorizontal: touchTarget - space.md },
+	centered: { justifyContent: "center", alignItems: "center", paddingRight: 0 },
+	progressCopy: { flexShrink: 1, minWidth: 0 },
+	centerText: { textAlign: "center" },
 	inset: { marginHorizontal: space.sm, marginVertical: space.xxs },
 	row: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", justifyContent: "flex-end", gap: space.xs },
 	message: { flexGrow: 1, flexShrink: 1, flexBasis: "55%", flexDirection: "row", gap: space.sm, paddingVertical: space.md, paddingRight: space.xs },
@@ -119,10 +131,12 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	title: { ...type.subheadline, fontFamily: font.medium, fontWeight: "500", color: t.textPrimary },
 	body: { ...type.footnote, color: t.textSecondary },
 	actions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", gap: space.xxs, paddingRight: space.xs, paddingBottom: space.xxs },
+	singleAction: { justifyContent: "flex-start", paddingLeft: iconSize.sm + space.sm },
 	action: { minWidth: touchTarget, minHeight: touchTarget, maxWidth: "100%", alignItems: "center", justifyContent: "center" },
 	actionText: { ...type.subheadline, fontFamily: font.medium, fontWeight: "500", textAlign: "center", paddingVertical: space.xs, paddingHorizontal: space.md },
 	primary: { color: t.accent, backgroundColor: t.accentTint, borderRadius: radius.md, overflow: "hidden" },
 	secondary: { color: t.textSecondary },
+	retrying: { color: t.textSecondary, paddingHorizontal: 0 },
 	withClose: { paddingRight: touchTarget },
 	close: { position: "absolute", right: 0, top: 0, width: touchTarget, height: touchTarget, alignItems: "center", justifyContent: "center" },
 });

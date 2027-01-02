@@ -35,6 +35,8 @@ export type SessionSearchReveal = {
 	 * the matched word there, rather than only scrolling to the turn.
 	 */
 	activitySequence?: number;
+	/** A request the composer's dock shows: the chat only comes forward, as the timeline has no row for it. */
+	docked?: boolean;
 };
 
 const pending = new Map<string, SessionSearchReveal>();

@@ -43,7 +43,7 @@ export function HarnessHealthTab({ details, checking, authCheckFailed, updateErr
 			<HarnessDetailRow label={t("settings.harness.installation")} description={installation?.state !== "installed" ? installation?.reason || undefined : undefined}>
 				<HarnessStateText tone={installState.tone}>{installState.label}</HarnessStateText>
 			</HarnessDetailRow>
-			{isInstalled ? <HarnessDetailRow label={t("settings.harness.health.authentication")} description={authTimedOut ? t("settings.harness.health.authTimedOutHint") : undefined}>
+			{isInstalled ? <HarnessDetailRow label={t("settings.harness.health.authentication")} description={authTimedOut ? t("settings.harness.health.authTimedOutHint") : details.perplexityFolderMissing ? t("settings.harness.perplexityFolderMissingHint") : undefined}>
 				<HarnessStateText tone={authTone}>{authLabel}</HarnessStateText>
 			</HarnessDetailRow> : null}
 			{executable ? <HarnessDetailRow label={t("settings.harness.health.executable")}>

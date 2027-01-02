@@ -18,6 +18,14 @@ function base64Head(data: string, length: number): number[] {
 	return bytes;
 }
 
+// PNG signature followed by the required 13-byte IHDR chunk.
+const PNG_HEADER = [137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82];
+
+export function hasPngHeader(data: string): boolean {
+	const head = base64Head(data, PNG_HEADER.length);
+	return data.length >= 44 && PNG_HEADER.every((byte, index) => head[index] === byte);
+}
+
 /**
  * The image type a base64 payload's magic bytes declare, if recognisable.
  * Pickers report the source file's type, but the bytes they export can differ:

@@ -36,6 +36,15 @@ export const ARTIFACT_RECENT_OPEN_FAILURES = ["not_found", "error"] as const;
 /** How opened links left Recently opened: one removed, or the list cleared. */
 export const ARTIFACT_RECENT_REMOVE_ACTIONS = ["remove", "clear"] as const;
 
+/** A published video's size. The daemon's ao.artifacts.registered uses the same bands (backend/internal/domain/artifact_video_telemetry.go). */
+export const ARTIFACT_VIDEO_SIZES = ["lt_10mb", "10_50mb", "50_100mb", "100_250mb", "250_500mb", "500mb_1gb", "1_2gb", "gte_2gb"] as const;
+const VIDEO_SIZE_STARTS_MB = [0, 10, 50, 100, 250, 500, 1024, 2048];
+
+function videoSize({ name, size }: { name: string; size: number }): { video_size?: (typeof ARTIFACT_VIDEO_SIZES)[number] } {
+	if (!/\.(?:mp4|mov|webm|mkv|avi|m4v)$/i.test(name)) return {};
+	return { video_size: ARTIFACT_VIDEO_SIZES[VIDEO_SIZE_STARTS_MB.filter((start) => size >= start * 1024 * 1024).length - 1] };
+}
+
 /**
  * The event for a publish attempt's result: published, cancelled by the
  * person (not a failure), or failed with its category.
@@ -43,10 +52,10 @@ export const ARTIFACT_RECENT_REMOVE_ACTIONS = ["remove", "clear"] as const;
 export function publishResultEvent(
 	result: CloudSharePublishResult,
 	isRepublish: boolean,
-): [event: string, properties: { is_republish: boolean; reason?: ArtifactPublishFailure }] {
+): [event: string, properties: { is_republish: boolean; reason?: ArtifactPublishFailure; video_size?: string }] {
 	switch (result.status) {
 		case "published":
-			return ["ao.artifacts.published", { is_republish: isRepublish }];
+			return ["ao.artifacts.published", { is_republish: isRepublish, ...videoSize(result.share) }];
 		case "cancelled":
 			return ["ao.artifacts.publish_cancelled", { is_republish: isRepublish }];
 		case "signed_out":

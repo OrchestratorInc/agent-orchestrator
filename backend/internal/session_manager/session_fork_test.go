@@ -283,21 +283,24 @@ func forkDeleteManager(t *testing.T, harness domain.AgentHarness) (*Manager, str
 	return m, native
 }
 
-func TestDeletingForkLeavesNoLeftovers(t *testing.T) {
-	for _, harness := range []domain.AgentHarness{domain.HarnessClaudeCode, domain.HarnessCodex} {
-		m, native := forkDeleteManager(t, harness)
-		if err := m.DeleteSession(context.Background(), "mer-5", false); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := os.Stat(m.artifactDir("mer-5")); err != nil {
-			t.Fatalf("%s: fork artifacts removed before the caller chose: %v", harness, err)
-		}
-		if _, err := os.Stat(filepath.Join(native, "native-mer-5.jsonl")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("%s: fork's native session left: %v", harness, err)
-		}
-		if _, err := os.Stat(filepath.Join(native, "native-mer-0.jsonl")); err != nil {
-			t.Fatalf("%s: source's native session removed: %v", harness, err)
-		}
+func TestDeletingForkKeepsAgentTranscripts(t *testing.T) {
+	m, native := forkDeleteManager(t, domain.HarnessClaudeCode)
+	st := m.store.(lineageStore)
+	rec := st.sessions["mer-5"]
+	rec.Mode, rec.Metadata.AgentSessionID = domain.SessionModeTUI, "personal-chat"
+	st.sessions["mer-5"] = rec
+	personal := filepath.Join(native, "personal-chat.jsonl")
+	if err := os.WriteFile(personal, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.DeleteSession(context.Background(), "mer-5", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(m.artifactDir("mer-5")); err != nil {
+		t.Fatalf("fork artifacts removed before the caller chose: %v", err)
+	}
+	if _, err := os.Stat(personal); err != nil {
+		t.Fatalf("a chat opened in the fork with /resume was deleted: %v", err)
 	}
 }
 

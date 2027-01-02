@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { CHAT_FLASH_MS } from "../lib/chat-flash";
 import type { GroupOrder } from "../lib/sidebar-order";
 import { newestActiveOrchestrator, type WorkspaceSummary } from "../types/workspace";
 
@@ -136,7 +137,17 @@ export function orchestratorActivityTime(project: WorkspaceSummary, optimisticAt
 /** A folder being named: it is saved, with these sessions in it, once it has a name. */
 export type FolderDraft = { scopeKey: string; sessionKeys: readonly string[] };
 
+/** A worker spawned while the app runs: when it showed up, and whether the person has opened it since. */
+export type NewWorker = { addedAt: number; opened: boolean };
+
 type SidebarViewState = {
+	/** Workers spawned while the app runs, by session key, until the person has opened one and then opened something else. Not kept. */
+	newWorkers: ReadonlyMap<string, NewWorker>;
+	/** New workers whose row flashes, for CHAT_FLASH_MS after they show up. */
+	flashingWorkers: ReadonlySet<string>;
+	addNewWorkers: (keys: readonly string[]) => void;
+	/** Marks the open session as seen, and forgets the new workers seen before it. */
+	noteSessionOpened: (key: string | undefined) => void;
 	/** Ids of the closed session folders. The daemon keeps the folders themselves. */
 	collapsedFolders: ReadonlySet<string>;
 	setFolderCollapsed: (folderId: string, collapsed: boolean) => void;
@@ -216,6 +227,35 @@ function readHeight(key: string): number | null {
  * under ~/.ao).
  */
 export const useSidebarViewStore = create<SidebarViewState>((set, get) => ({
+	newWorkers: new Map(),
+	flashingWorkers: new Set(),
+	addNewWorkers: (keys) => {
+		if (keys.length === 0) return;
+		const addedAt = Date.now();
+		const newWorkers = new Map(get().newWorkers);
+		const flashingWorkers = new Set(get().flashingWorkers);
+		for (const key of keys) {
+			newWorkers.set(key, { addedAt, opened: false });
+			flashingWorkers.add(key);
+		}
+		set({ newWorkers, flashingWorkers });
+		setTimeout(() => {
+			const flashing = new Set(get().flashingWorkers);
+			for (const key of keys) flashing.delete(key);
+			set({ flashingWorkers: flashing });
+		}, CHAT_FLASH_MS);
+	},
+	noteSessionOpened: (key) => {
+		const current = get().newWorkers;
+		let next: Map<string, NewWorker> | undefined;
+		for (const [worker, state] of current) {
+			if (worker === key ? state.opened : !state.opened) continue;
+			next ??= new Map(current);
+			if (worker === key) next.set(worker, { ...state, opened: true });
+			else next.delete(worker);
+		}
+		if (next) set({ newWorkers: next });
+	},
 	collapsedFolders: new Set(readStringSet(SIDEBAR_COLLAPSED_PROJECT_FOLDERS_STORAGE_KEY)),
 	setFolderCollapsed: (folderId, collapsed) => {
 		if (get().collapsedFolders.has(folderId) === collapsed) return;

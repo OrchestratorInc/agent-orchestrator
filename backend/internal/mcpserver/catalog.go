@@ -33,7 +33,9 @@ type catalogTool struct {
 	// backgroundCI lists the tool only while Background CI is on.
 	backgroundCI bool
 	// ownSubagent lets the tool act on a subagent this session started, in any permission mode but plan.
-	ownSubagent   func(args map[string]any) bool
+	ownSubagent func(args map[string]any) bool
+	// projectWorker lets an orchestrator do the same to a worker of its project.
+	projectWorker bool
 	gate          func(*server, context.Context) error
 	props         map[string]any
 	required      []string
@@ -211,10 +213,18 @@ func (s *server) actsOnOwnSubagent(ctx context.Context, t catalogTool, args map[
 			Kind            string `json:"kind"`
 			ParentSessionID string `json:"parentSessionId"`
 			StartedByUser   bool   `json:"startedByUser"`
+			ProjectID       string `json:"projectId"`
 		} `json:"session"`
 	}
-	err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target)
-	return err == nil && target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller && !target.Session.StartedByUser
+	if err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(id, ""), nil, &target); err != nil {
+		return false
+	}
+	if t.projectWorker && target.Session.Kind == string(domain.KindWorker) && target.Session.ProjectID != "" {
+		worker := target.Session
+		err := s.daemon.DoJSON(ctx, http.MethodGet, sessionPath(caller, ""), nil, &target)
+		return err == nil && target.Session.Kind == string(domain.KindOrchestrator) && target.Session.ProjectID == worker.ProjectID
+	}
+	return target.Session.Kind == string(domain.KindSubagent) && target.Session.ParentSessionID == caller && !target.Session.StartedByUser
 }
 
 type callerSettings struct {
@@ -521,6 +531,15 @@ func encodeResult(result any) ([]byte, error) {
 	return bytes.TrimSpace(buffer.Bytes()), nil
 }
 
+func sessionSendBody(caller string, args map[string]any) map[string]any {
+	// This route adds no header, so a typed one is all that names the sender to a terminal agent: keep exactly one.
+	message, _ := args["message"].(string)
+	if rest := domain.WithoutSenderHeader(message, caller); rest != message {
+		args["message"] = "[from " + caller + "] " + rest
+	}
+	return map[string]any{"senderSessionId": caller}
+}
+
 func reviewTriggerBody(caller string, args map[string]any) map[string]any {
 	rerun, _ := args["rerun"].(bool)
 	body := map[string]any{"requesterSessionId": caller, "source": "agent", "rejectReviewedHead": !rerun, "enableAutoInject": true}
@@ -730,7 +749,7 @@ var catalog = []catalogTool{
 		map[string]any{"sessionId": otherSessionProp, "message": stringProp("The message, at most 4096 bytes.")},
 		[]string{"sessionId", "message"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/send",
-			body: func(caller string, _ map[string]any) map[string]any { return map[string]any{"senderSessionId": caller} }}))),
+			body: sessionSendBody}))),
 	destructive(onSubagents(otherSession(routed("session_interrupt", "Interrupt a session's turn", "Stops the turn a session runs now. The session stays, and a later message starts it again.", true,
 		map[string]any{"sessionId": otherSessionProp}, []string{"sessionId"},
 		routeTool{method: http.MethodPost, path: "sessions/{sessionId}/stop-turn"})))),
@@ -770,7 +789,7 @@ var catalog = []catalogTool{
 	{
 		name: "pending_respond", title: "Answer a pending request", act: true, notSelf: true,
 		desc: "Answers an approval or a question from pending_list. For an approval, give one of its decision ids. " +
-			"For a question, give action accept with content, or decline.",
+			"For a question, give action accept with content, or decline. Only the user answers whether to review a pull request.",
 		props: map[string]any{
 			"sessionId":  otherSessionProp,
 			"requestId":  stringProp("requestId from pending_list."),
@@ -778,7 +797,8 @@ var catalog = []catalogTool{
 			"action":     enumProp("For a question.", "accept", "decline", "cancel"),
 			"content":    map[string]any{"type": "object", "description": "For a question with action accept: the answer, in the shape its schema asks for."},
 		},
-		required: []string{"sessionId", "requestId"},
+		required:      []string{"sessionId", "requestId"},
+		projectWorker: true,
 		// Approvals keep needing full access.
 		ownSubagent: func(args map[string]any) bool { return stringArg(args, "decisionId") == "" },
 		call:        callPendingRespond,

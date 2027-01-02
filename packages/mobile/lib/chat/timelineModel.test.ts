@@ -350,6 +350,27 @@ describe("partitionTurnItems", () => {
 		expect(parts.map((part) => ids(part.work))).toEqual([["note", "tool"], []]);
 	});
 
+	it("keeps a long answer visible above the short line that closes the turn", () => {
+		const visible = (note: string, step: Partial<ConversationActivity>, closing: string, next: Partial<ConversationActivity> = { activityKind: "plan" }) => {
+			const value = snapshot();
+			value.turns = [turn("completed")];
+			value.items = [message("u", 1, "user", "go"), message("note", 2, "assistant", "Looking"), activity("read", 3), message("long", 4, "assistant", note), activity("step", 5, step), activity("next", 6, next), message("end", 7, "assistant", closing)];
+			value.latestSequence = 7;
+			const [group] = groupConversationByTurn(value);
+			const part = partitionTurnItems(group.items, group.turn, group.replyStart)!;
+			return { work: ids(part.work), final: ids(part.final) };
+		};
+		const long = "The answer. ".repeat(60);
+		expect(visible(long, {}, "Sent above.")).toEqual({ work: ["note", "read", "step", "next"], final: ["long", "end"] });
+		expect(visible("Checking the store next.", {}, "Done.").final).toEqual(["end"]);
+		expect(visible(long, {}, long).final).toEqual(["end"]);
+		expect(visible(long, { activityKind: "file_change" }, "Done.").final).toEqual(["end"]);
+		expect(visible(long, { detail: { command: "sed -i s/old/new/ a.ts" } }, "Done.").final).toEqual(["end"]);
+		expect(visible(long, {}, "Done.", {}).final).toEqual(["end"]);
+		expect(visible(long, {}, "Done.", { detail: { command: "ao report --done" } }).final).toEqual(["long", "end"]);
+		expect(visible(long, {}, "Done.", { activityKind: "mcp_tool", detail: { providerToolName: "mcp__ao__report" } }).final).toEqual(["long", "end"]);
+	});
+
 	it("keeps a running turn's work inline with no final reply", () => {
 		const items = [message("u", 1, "user", "go"), activity("ls", 2), message("note", 3, "assistant", "Looking")];
 		const part = partitionTurnItems(items, turn("running"))!;

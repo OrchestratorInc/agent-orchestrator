@@ -108,6 +108,9 @@ func NewAgentAuthDiagnostic(method, code string) AgentAuthDiagnostic {
 	case "perplexity_not_connected":
 		d.Reason = "Signed in, but the computer its sessions run on has no running connection to Perplexity."
 		d.NextStep = "Run perplexity connect in a terminal on that computer, then check again."
+	case "perplexity_folder_missing":
+		d.Reason = "The folder saved for this computer's Perplexity connection no longer exists, so Perplexity cannot start the connection."
+		d.NextStep = "Connect again from the home folder. If that does not work, log out of Perplexity, log in, then connect. Chats that still say the device is not connected need to be switched to this computer."
 	case "perplexity_connected":
 		d.Reason = "The computer its sessions run on is connected to Perplexity."
 	case "token_renewal_pending":

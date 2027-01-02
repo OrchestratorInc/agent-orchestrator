@@ -10,11 +10,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-chi/chi/v5"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/browserruntime"
 	"github.com/aoagents/agent-orchestrator/backend/internal/config"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	browsersvc "github.com/aoagents/agent-orchestrator/backend/internal/service/browser"
 )
 
@@ -23,6 +26,13 @@ type fakeBrowserRuntime struct {
 	action string
 	args   map[string]interface{}
 	err    error
+	budget time.Duration
+	wedged bool
+}
+
+func (f *fakeBrowserRuntime) recordBudget(ctx context.Context) {
+	deadline, _ := ctx.Deadline()
+	f.budget = time.Until(deadline)
 }
 
 func (f *fakeBrowserRuntime) Status(_ context.Context, _ domain.SessionID, _ string) (browserruntime.Status, error) {
@@ -30,13 +40,18 @@ func (f *fakeBrowserRuntime) Status(_ context.Context, _ domain.SessionID, _ str
 }
 
 func (f *fakeBrowserRuntime) Execute(
-	_ context.Context,
+	ctx context.Context,
 	_ domain.SessionID,
 	_ string,
 	action string,
 	args map[string]interface{},
 ) (browserruntime.Result, string, error) {
 	f.action, f.args = action, args
+	f.recordBudget(ctx)
+	if f.wedged {
+		<-ctx.Done()
+		return browserruntime.Result{}, action, ctx.Err()
+	}
 	if action == "eval" {
 		return browserruntime.Result{}, action, apierr.Invalid(
 			"BROWSER_ACTION_UNSUPPORTED",
@@ -51,13 +66,14 @@ func (f *fakeBrowserRuntime) Execute(
 }
 
 func (f *fakeBrowserRuntime) ExecuteRemote(
-	_ context.Context,
+	ctx context.Context,
 	_ domain.SessionID,
 	_ string,
 	args []string,
 	_ map[string]string,
 ) (browsersvc.RemoteResponse, error) {
 	f.action = "remote:" + strings.Join(args, " ")
+	f.recordBudget(ctx)
 	if f.err != nil {
 		return browsersvc.RemoteResponse{}, f.err
 	}
@@ -128,7 +144,7 @@ func TestBrowserCoreInteractionActionsReachRuntime(t *testing.T) {
 		"tabs", "tab-new", "tab-select", "tab-close",
 		"scroll", "select", "check", "uncheck", "get",
 		"network-start", "network-status", "network-list", "network-stop", "network-clear",
-		"devtools-open", "devtools-close",
+		"devtools-open", "devtools-close", "run",
 	}
 
 	for _, action := range actions {
@@ -178,10 +194,48 @@ func TestBrowserCommandValidationAndErrors(t *testing.T) {
 	if status != http.StatusGatewayTimeout || !containsAll(body, `"code":"AGENT_BROWSER_TIMEOUT"`) {
 		t.Fatalf("native timeout = %d body=%s", status, body)
 	}
+	runtime.err = browserruntime.CommandError{Code: "BROWSER_REPL_UNAVAILABLE", Message: "ao browser run requires the built-in Panel browser engine"}
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"run"}`)
+	if status != http.StatusServiceUnavailable || !containsAll(body, `"code":"BROWSER_REPL_UNAVAILABLE"`) {
+		t.Fatalf("repl unavailable = %d body=%s", status, body)
+	}
 	runtime.err = context.DeadlineExceeded
 	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"screenshot"}`)
 	if status != http.StatusGatewayTimeout || !containsAll(body, `"code":"BROWSER_COMMAND_TIMEOUT"`) {
 		t.Fatalf("request deadline = %d body=%s", status, body)
+	}
+	runtime.err = context.Canceled
+	body, status, _ = doRequest(t, srv, http.MethodPost, "/api/v1/browser/commands", `{"sessionId":"ao-1","action":"run"}`)
+	if status != http.StatusRequestTimeout || !containsAll(body, `"error":"cancelled"`, `"code":"BROWSER_COMMAND_CANCELLED"`) {
+		t.Fatalf("request canceled = %d body=%s", status, body)
+	}
+}
+
+func TestOnlyBrowserRunGetsTheLongBudget(t *testing.T) {
+	runtime := &fakeBrowserRuntime{}
+	srv := browserServer(t, runtime)
+	for _, tt := range []struct {
+		path, body string
+		want       time.Duration
+	}{
+		{"commands", `{"sessionId":"ao-1","action":"click"}`, 3 * time.Minute},
+		{"commands", `{"sessionId":"ao-1","action":" RUN "}`, 9 * time.Minute},
+		{"remote-commands", `{"sessionId":"ao-1","args":["click"]}`, 3 * time.Minute},
+	} {
+		if body, status, _ := doRequest(t, srv, http.MethodPost, "/api/v1/browser/"+tt.path, tt.body); status != http.StatusOK {
+			t.Fatalf("%s = %d body=%s", tt.body, status, body)
+		}
+		if runtime.budget > tt.want || runtime.budget < tt.want-time.Minute {
+			t.Fatalf("%s budget = %s, want about %s", tt.body, runtime.budget, tt.want)
+		}
+	}
+
+	router := chi.NewRouter()
+	(&controllers.BrowserController{Svc: &fakeBrowserRuntime{wedged: true}, ActionBudget: time.Millisecond}).Register(router)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/browser/commands", strings.NewReader(`{"sessionId":"ao-1","action":"click"}`)))
+	if rec.Code != http.StatusGatewayTimeout || !containsAll(rec.Body.Bytes(), `"code":"BROWSER_COMMAND_TIMEOUT"`) {
+		t.Fatalf("wedged click = %d body=%s", rec.Code, rec.Body.String())
 	}
 }
 

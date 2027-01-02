@@ -12,8 +12,8 @@ import { ShimmerText } from "./ShimmerText";
 
 const FACE = 20;
 
-const failedLine = ({ name, reason }: BotReply) =>
-	reason === "not_delivered" ? `Not delivered to ${name}` : reason === "unconfirmed" ? `${name} may not have got this` : `${name} didn't answer`;
+const failedLine = ({ name, reason, private: hidden }: BotReply) =>
+	hidden ? `${name} answered in its own chat, which not everyone here can open` : reason === "not_delivered" ? `Not delivered to ${name}` : reason === "unconfirmed" ? `${name} may not have got this` : `${name} didn't answer`;
 
 /** An orchestrator mentioned in this chat: what it said in a bubble under its name and face, or one line when nothing came. */
 export function BotReplyRow({ reply, createdAt }: { reply: BotReply; createdAt: string }) {
@@ -23,15 +23,15 @@ export function BotReplyRow({ reply, createdAt }: { reply: BotReply; createdAt: 
 	const { lookOf } = useOrchestratorChat();
 	const look = lookOf?.(reply.projectId) ?? "";
 	const openChat = () => open(`ao://sessions/${encodeURIComponent(reply.projectId)}/${encodeURIComponent(reply.sessionId)}`);
-	if (reply.status === "failed") {
+	if (reply.status === "failed" || reply.private) {
 		const action = reply.reason ? "Check chat" : "Open chat";
 		return (
 			<View style={styles.failed} testID="bot-reply-failed">
 				<OrchestratorFace look={look} size={FACE} />
 				<Text style={styles.failedText}>{failedLine(reply)}</Text>
-				<Pressable accessibilityRole="button" accessibilityLabel={`${action} with ${reply.name}`} hitSlop={space.md} onPress={openChat}>
+				{reply.sessionId ? <Pressable accessibilityRole="button" accessibilityLabel={`${action} with ${reply.name}`} hitSlop={space.md} onPress={openChat}>
 					<Text style={styles.action}>{action}</Text>
-				</Pressable>
+				</Pressable> : null}
 			</View>
 		);
 	}

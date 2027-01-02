@@ -85,3 +85,12 @@ it("draws a Cloud chat's side chats and subagents in the page's own panel", () =
 	render(<BotChatReader style="bubbles" bot={bot} home={{ ...home, cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} {...panel} />);
 	expect(cloudSurface).toHaveBeenLastCalledWith(expect.objectContaining(panel));
 });
+
+it("forwards browser handoff controls to local chats only", () => {
+	const handoff = <div data-testid="handoff" />;
+	render(<BotChatReader style="bubbles" bot={bot} home={home} setupActive={false} hideStartup={false} browserHandoff={handoff} />);
+	expect(surface).toHaveBeenLastCalledWith(expect.objectContaining({ browserHandoff: handoff }));
+	cloudSurface.mockClear();
+	render(<BotChatReader style="bubbles" bot={bot} home={{ ...home, id: "p1-cloud", cloud: { orgId: "org" } } as WorkspaceSession} setupActive={false} hideStartup={false} browserHandoff={handoff} />);
+	expect(cloudSurface.mock.lastCall?.[0]).not.toHaveProperty("browserHandoff");
+});

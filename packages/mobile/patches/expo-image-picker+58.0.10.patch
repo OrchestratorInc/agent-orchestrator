@@ -1,0 +1,283 @@
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerModule.kt
+@@ -43,6 +43,18 @@
+ class ImagePickerModule : Module() {
+   override fun definition() = ModuleDefinition {
+     Name(moduleName)
++    Events("onLocalSelection")
++    OnCreate {
++      val started = System.currentTimeMillis() - (android.os.SystemClock.elapsedRealtime() - android.os.Process.getStartElapsedRealtime())
++      val directory = cacheDirectory
++      java.util.concurrent.ForkJoinPool.commonPool().execute {
++        directory.listFiles()?.forEach { file ->
++          if (file.name.startsWith("ao-selection-") && file.name.endsWith(".tmp") && file.lastModified() < started) {
++            file.delete()
++          }
++        }
++      }
++    }
+
+     // region JS API
+
+@@ -220,7 +232,16 @@
+           cropImageLauncher.launch(CropImageContractOptions(sourceUri.toString(), options, outputFile, compressFormat))
+         }
+       }
+-      mediaHandler.readExtras(result.data, options)
++      val token = options.localSelectionToken
++      if (token == null) {
++        mediaHandler.readExtras(result.data, options)
++      } else {
++        val selection = mapOf("token" to token, "count" to result.data.size)
++        sendEvent("onLocalSelection", selection + ("index" to 0))
++        mediaHandler.readExtras(result.data, options) { index, thumbnail ->
++          sendEvent("onLocalSelection", selection + mapOf("index" to index, "thumbnail" to thumbnail))
++        }
++      }
+     } catch (cause: OperationCanceledException) {
+       return ImagePickerResponse(canceled = true)
+     } finally {
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/MediaHandler.kt
+@@ -1,6 +1,7 @@
+ package expo.modules.imagepicker
+
+ import android.content.Context
++import android.graphics.Bitmap
+ import android.media.MediaMetadataRetriever
+ import android.net.Uri
+ import android.provider.OpenableColumns
+@@ -11,7 +12,12 @@
+ import expo.modules.imagepicker.exporters.ImageExporter
+ import expo.modules.imagepicker.exporters.RawImageExporter
+ import expo.modules.kotlin.providers.AppContextProvider
++import kotlinx.coroutines.Dispatchers
++import kotlinx.coroutines.runInterruptible
++import java.io.ByteArrayOutputStream
+ import java.io.File
++import java.io.IOException
++import java.io.InputStream
+
+ internal class MediaHandler(
+   private val appContextProvider: AppContextProvider
+@@ -21,12 +27,42 @@
+
+   internal suspend fun readExtras(
+     bareResult: MediaList,
+-    options: ImagePickerOptions
++    options: ImagePickerOptions,
++    preview: ((Int, String) -> Unit)? = null
+   ): ImagePickerResponse {
+-    val results = bareResult.map { (mediaType, uri) ->
++    val results = bareResult.mapIndexed { index, (mediaType, uri) ->
+       when (mediaType) {
+         MediaType.VIDEO -> handleVideo(uri)
+-        MediaType.IMAGE -> handleImage(uri, options)
++        MediaType.IMAGE -> if (options.localSelectionToken != null && uri.scheme == "content") {
++          // Decode and EXIF both need the source. A provider may only grant one open.
++          val limit = (if (options.base64) 10 else 50) * 1024 * 1024
++          val file = try {
++            File.createTempFile("ao-selection-", ".tmp", cacheDirectory)
++          } catch (_: IOException) {
++            return@mapIndexed ImagePickerAsset()
++          }
++          try {
++            runInterruptible(Dispatchers.IO) {
++              stageSelection(file, limit) { context.contentResolver.openInputStream(uri) }
++            }
++            handleImage(uri, options, Uri.fromFile(file)) { bitmap ->
++              if (preview != null && file.length() <= 2 * 1024 * 1024) {
++                runCatching { thumbnail(bitmap)?.let { preview(index, it) } }
++              }
++            }
++          } catch (_: SelectionTooLarge) {
++            // Keep the index for removal and preview reconciliation, never send a partial file.
++            ImagePickerAsset(fileSize = limit.toLong() + 1)
++          } catch (_: IOException) {
++            ImagePickerAsset()
++          } catch (_: SecurityException) {
++            ImagePickerAsset()
++          } finally {
++            file.delete()
++          }
++        } else {
++          handleImage(uri, options)
++        }
+         null -> ImagePickerAsset(
+           type = null,
+           uri = uri.toString()
+@@ -45,17 +81,19 @@
+
+   private suspend fun handleImage(
+     sourceUri: Uri,
+-    options: ImagePickerOptions
++    options: ImagePickerOptions,
++    input: Uri = sourceUri,
++    preview: ((Bitmap) -> Unit)? = null
+   ): ImagePickerAsset {
+     val exporter: ImageExporter = if (options.quality == ImagePickerConstants.MAXIMUM_QUALITY) {
+       RawImageExporter()
+     } else {
+-      CompressionImageExporter(appContextProvider, options.quality)
++      CompressionImageExporter(appContextProvider, options.quality, preview)
+     }
+     val mimeType = requireNotNull(getType(context.contentResolver, sourceUri)) // this won't be null due to previous checks
+     val outputFile = createOutputFile(cacheDirectory, mimeType.toImageFileExtension())
+
+-    val exportedImage = exporter.exportAsync(sourceUri, outputFile, context.contentResolver)
++    val exportedImage = exporter.exportAsync(input, outputFile, context.contentResolver)
+     val base64 = options.base64.takeIf { it }
+       ?.let { exportedImage.data(context.contentResolver) }
+       ?.let { Base64.encodeToString(it.toByteArray(), Base64.NO_WRAP) }
+@@ -146,3 +184,34 @@
+   val fileName: String?,
+   val fileSize: Long?
+ )
++
++private fun thumbnail(bitmap: Bitmap): String? {
++  val scale = minOf(1.0, 320.0 / maxOf(bitmap.width, bitmap.height))
++  val small = Bitmap.createScaledBitmap(bitmap, maxOf(1, (bitmap.width * scale).toInt()), maxOf(1, (bitmap.height * scale).toInt()), true)
++  try {
++    val bytes = ByteArrayOutputStream()
++    if (!small.compress(Bitmap.CompressFormat.JPEG, 75, bytes) || bytes.size() > 128 * 1024) return null
++    return "data:image/jpeg;base64," + Base64.encodeToString(bytes.toByteArray(), Base64.NO_WRAP)
++  } finally {
++    if (small !== bitmap) small.recycle()
++  }
++}
++
++private class SelectionTooLarge : IOException()
++
++private fun stageSelection(file: File, limit: Int, open: () -> InputStream?) {
++  val source = open() ?: throw IOException("Could not read the selected photo.")
++  source.use { input ->
++    file.outputStream().use { output ->
++      val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
++      var remaining = limit
++      while (true) {
++        val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
++        if (count < 0) break
++        if (count > remaining) throw SelectionTooLarge()
++        output.write(buffer, 0, count)
++        remaining -= count
++      }
++    }
++  }
++}
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/exporters/CompressionImageExporter.kt
+@@ -23,7 +23,8 @@
+ class CompressionImageExporter(
+   private val appContextProvider: AppContextProvider,
+   @FloatRange(from = 0.0, to = 1.0)
+-  quality: Double
++  quality: Double,
++  private val preview: ((Bitmap) -> Unit)? = null
+ ) : ImageExporter {
+   private val compressQuality = (quality * 100).toInt()
+
+@@ -33,6 +34,7 @@
+     contentResolver: ContentResolver
+   ): ImageExportResult {
+     val bitmap = readBitmap(source)
++    preview?.invoke(bitmap)
+     val compressFormat = output.toBitmapCompressFormat()
+     writeImage(bitmap, output, compressFormat)
+     copyExifData(source, output, contentResolver)
+diff --git a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
+--- a/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
++++ b/node_modules/expo-image-picker/android/src/main/java/expo/modules/imagepicker/ImagePickerOptions.kt
+@@ -32,6 +32,9 @@
+
+   @Field
+   var base64: Boolean = false
++
++  @Field
++  var localSelectionToken: String? = null
+
+   @Field
+   var exif: Boolean = false
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerModule.swift b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerModule.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerModule.swift
+@@ -2,6 +2,7 @@
+
+ import UIKit
+ import PhotosUI
++import UniformTypeIdentifiers
+ import ExpoModulesCore
+
+ typealias MediaInfo = [UIImagePickerController.InfoKey: Any]
+@@ -24,6 +25,7 @@
+   public func definition() -> ModuleDefinition {
+     // TODO: (@bbarthec) change to "ExpoImagePicker" and propagate to other platforms
+     Name("ExponentImagePicker")
++    Events("onLocalSelection")
+
+     OnCreate {
+       self.appContext?.permissions?.register([
+@@ -203,11 +205,40 @@
+
+     let mediaHandler = MediaHandler(fileSystem: fileSystem,
+                                     options: options)
++
++    let preparation = DispatchGroup()
++    preparation.enter()
++    if let token = options.localSelectionToken, (1...8).contains(selection.count) {
++      sendEvent("onLocalSelection", ["token": token, "count": selection.count, "index": 0])
++      for (index, item) in selection.enumerated() {
++        let provider = item.itemProvider
++        guard let type = provider.registeredTypeIdentifiers.compactMap({ UTType($0) }).first(where: { $0.conforms(to: .image) }),
++              [UTType.png, .jpeg, .gif, .webP, .bmp].contains(type), let mime = type.preferredMIMEType else { continue }
++        provider.loadFileRepresentation(forTypeIdentifier: type.identifier) { [weak self] url, _ in
++          guard let url, let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
++                size > 0, size <= 10 * 1024 * 1024 else { return }
++          let copy = FileManager.default.temporaryDirectory.appendingPathComponent("ao-input-preview-" + UUID().uuidString)
++          do {
++            try Data(contentsOf: url, options: .mappedIfSafe).write(to: copy, options: [.atomic, .completeFileProtection])
++          } catch { return }
++          // A slow provider can keep the whole selection pending. Start the grace period after settlement.
++          preparation.notify(queue: .global(qos: .utility)) {
++            DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 30) {
++              try? FileManager.default.removeItem(at: copy)
++            }
++          }
++          DispatchQueue.main.async {
++            self?.sendEvent("onLocalSelection", ["token": token, "index": index, "count": selection.count, "uri": copy.absoluteString, "mimeType": mime])
++          }
++        }
++      }
++    }
+
+     // Clean up the currently stored picking context
+     self.currentPickingContext = nil
+
+     Task {
++      defer { preparation.leave() }
+       do {
+         let assets = try await mediaHandler.handleMultipleMedia(selection)
+         promise.resolve(ImagePickerResponse(assets: assets, canceled: false))
+diff --git a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift b/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
+--- a/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
++++ b/node_modules/expo-image-picker/ios/ImagePickerOptions.swift
+@@ -3,6 +3,7 @@
+ import ExpoModulesCore
+ import MobileCoreServices
+ import PhotosUI
++import UniformTypeIdentifiers
+
+ internal let MAXIMUM_QUALITY = 1.0
+
+@@ -27,6 +28,9 @@
+
+   @Field
+   var base64: Bool = false
++
++  @Field
++  var localSelectionToken: String? = nil
+
+   @Field
+   var videoExportPreset: VideoExportPreset = .passthrough

@@ -9,7 +9,9 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useCloudCp } from "../../hooks/useCloudCp";
+import { fetchWorkspaceFileRevision } from "../../hooks/useSessionWorkspaceFiles";
 import { getApiBaseUrl, subscribeApiBaseUrl } from "../../lib/api-client";
+import { cloudHostId } from "../../lib/hosts";
 import { isAbsoluteMarkdownAssetSrc, resolveMarkdownAssetPath, resolveMarkdownImageSrc } from "../../lib/markdown-image-resolver";
 import { attachmentURL } from "./messageAttachments";
 import type { ArtifactRow } from "../../lib/artifacts";
@@ -130,14 +132,14 @@ const CLOUD_RASTER_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif"
 export function useCloudWorkspaceImageSrc(path: string): string | undefined {
 	const source = useChatArtifactFiles();
 	const orgId = source?.cloud?.orgId;
-	const { client, ready, baseUrl } = useCloudCp(Boolean(orgId));
+	const { ready, baseUrl } = useCloudCp(Boolean(orgId));
 	const image = useQuery({
 		queryKey: cloudWorkspaceImageQueryKey(baseUrl, orgId, source?.sessionId, path),
 		enabled: Boolean(orgId && source && ready),
 		staleTime: 60_000,
 		retry: false,
 		queryFn: async () => {
-			const revision = await client.getWorkspaceReviewRevision(orgId!, source!.sessionId, { path, scope: "combined", side: "after" });
+			const revision = await fetchWorkspaceFileRevision({ sessionId: source!.sessionId, path, scope: "combined", side: "after", hostId: cloudHostId(orgId!) });
 			// Partial bytes are a broken image, so a truncated read shows none.
 			return revision.exists && !revision.truncated && revision.encoding === "base64" && revision.mediaType && CLOUD_RASTER_IMAGE_TYPES.has(revision.mediaType)
 				? `data:${revision.mediaType};base64,${revision.content}`

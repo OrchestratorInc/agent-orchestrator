@@ -17,7 +17,7 @@ export function useSharedSelections(orgId: string | undefined, sessionId: string
 	const { client } = useCloudCp(enabled);
 	const collaboration = live?.collaboration;
 	const someone = t("chat.shared.someone");
-	const people = useMemo(() => collaboration && live ? sharedPeople(live, live.you, someone) : NOBODY, [collaboration, live, someone]);
+	const people = useMemo(() => collaboration && live ? sharedPeople(live, someone) : NOBODY, [collaboration, live, someone]);
 	const own = personColor(collaboration?.people.find((person) => person.userId === live?.you)?.color);
 	// One at a time and only the newest waits, so a clear is neither overtaken nor held up by old selections.
 	const waiting = useRef(new Map<string, () => Promise<void>>());

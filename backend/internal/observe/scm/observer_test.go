@@ -12,9 +12,11 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
 
@@ -595,6 +598,74 @@ func TestStartAsyncPerformsImmediatePollAndStopsOnCancel(t *testing.T) {
 	}
 }
 
+type signedOutProvider struct {
+	*fakeProvider
+	paths []string
+}
+
+func (p *signedOutProvider) SCMCredentialsAvailable(ctx context.Context) (bool, error) {
+	p.paths = nil
+	for _, name := range []string{"gh", "glab"} {
+		if path, err := forgecli.LookPath(ctx, name); err == nil {
+			p.paths = append(p.paths, path)
+		}
+	}
+	return false, nil
+}
+
+func TestPoll_ReusesForgeShellLookupsAcrossTicks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix login shell")
+	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	t.Setenv("SHELL", filepath.Join(home, "shell"))
+	write := func(name, script string) string {
+		t.Helper()
+		path := filepath.Join(home, name)
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	write("shell", `#!/bin/sh
+echo x >> "$HOME/starts"
+export PATH="$HOME/install"
+shift 2
+exec /bin/sh "$@"
+`)
+	now := time.Unix(1, 0)
+	provider := &signedOutProvider{fakeProvider: &fakeProvider{}}
+	obs := New(provider, testStoreWithSession(), &fakeLifecycle{}, Config{Clock: func() time.Time { return now }, Logger: quietSlog()})
+	poll := func(after time.Duration, starts int, paths ...string) {
+		t.Helper()
+		now = now.Add(after)
+		if err := obs.Poll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(home, "starts"))
+		if err != nil || strings.Count(string(data), "x") != starts || !slices.Equal(provider.paths, paths) {
+			t.Fatalf("starts=%q err=%v paths=%v, want %d starts and %v", data, err, provider.paths, starts, paths)
+		}
+	}
+	poll(0, 2)
+	poll(DefaultTickInterval, 2)
+	if err := os.Mkdir(filepath.Join(home, "install"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gh := write("install/gh", "#!/bin/sh\nexit 1\n")
+	glab := write("install/glab", "#!/bin/sh\nexit 1\n")
+	poll(9*time.Minute, 2)
+	poll(DefaultTickInterval, 4, gh, glab)
+	poll(DefaultTickInterval, 4, gh, glab)
+	if err := os.Remove(gh); err != nil {
+		t.Fatal(err)
+	}
+	direct := write("glab", "#!/bin/sh\nexit 1\n")
+	poll(DefaultTickInterval, 4, direct)
+}
+
 func TestPoll_SkipsProviderWhenCredentialsUnavailable(t *testing.T) {
 	store := testStoreWithSession()
 	provider := &fakeProvider{
@@ -970,6 +1041,28 @@ func TestPoll_DisablesAutomaticDiscoveryWithoutHumanIdentity(t *testing.T) {
 
 // A session whose branch is the prefix of two open PRs (its root plus a stacked
 // child on branch "feat/child") picks up both PRs in a single poll.
+func TestPoll_DiscoversPRWhenAStartWithoutWorktreeAskedForItsBranch(t *testing.T) {
+	store := testStoreWithSession()
+	waiting := store.sessions[0]
+	waiting.ID = "failed-start"
+	waiting.ProvisionState = domain.SessionProvisionFailed
+	store.sessions = append(store.sessions, waiting)
+	provider := &fakeProvider{
+		repoGuards: map[string]ports.SCMGuardResult{prKey(testRepo, 0): {ETag: "v2"}},
+		openPRs: map[string][]ports.SCMPRObservation{prKey(testRepo, 0): {
+			{URL: "https://github.com/o/r/pull/1", Number: 1, SourceBranch: "feat", HeadRepo: "o/r", TargetBranch: "main", HeadSHA: "sha1"},
+		}},
+		observations: map[string]ports.SCMObservation{prKey(testRepo, 1): testObs(1)},
+	}
+	obs := newTestObserver(store, provider, &fakeLifecycle{}, time.Unix(1, 0).UTC())
+	if err := obs.Poll(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.fetchBatches) != 1 || len(provider.fetchBatches[0]) != 1 || provider.fetchBatches[0][0].Number != 1 {
+		t.Fatalf("fetched = %#v, want PR 1 matched to the session that has the branch", provider.fetchBatches)
+	}
+}
+
 func TestPoll_DiscoversStackedChildByBranchPrefix(t *testing.T) {
 	store := testStoreWithSession()
 	childObs := testObs(2)

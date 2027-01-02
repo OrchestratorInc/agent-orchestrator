@@ -9,6 +9,7 @@ import {
 	listRowBackground,
 	listStyle,
 	scrollContentBackground,
+	scrollIndicators,
 	truncationMode,
 } from "@expo/ui/swift-ui/modifiers";
 import { StyleSheet } from "react-native";
@@ -28,7 +29,7 @@ export function QueuedComments({ comments, onRemove, disabled = false }: QueuedC
 	const { scheme } = useThemeState();
 	return (
 		<ScreenHost colorScheme={scheme} style={styles.fill}>
-			<List modifiers={[listStyle("plain"), scrollContentBackground("hidden")]}>
+			<List modifiers={[listStyle("plain"), scrollContentBackground("hidden"), scrollIndicators("hidden")]}>
 				<List.ForEach
 					onDelete={(indices) => {
 						// Read the ids before removing any: each removal shifts the rest.

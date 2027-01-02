@@ -31,7 +31,9 @@ type Store interface {
 	SetVersionRefresh(ctx context.Context, enabled bool, now time.Time) error
 	SetComputerUse(ctx context.Context, enabled bool, now time.Time) error
 	SetCommitAttribution(ctx context.Context, enabled bool, now time.Time) error
+	SetMoreArtifacts(ctx context.Context, enabled bool, now time.Time) error
 	SetSkillSharing(ctx context.Context, enabled bool, now time.Time) error
+	SetBrowserScripts(ctx context.Context, enabled bool, now time.Time) error
 	SetBackgroundCI(ctx context.Context, enabled bool, now time.Time) error
 	SetSessionRetentionDays(ctx context.Context, days int, now time.Time) error
 	SetAccountHandoff(ctx context.Context, enabled bool, now time.Time) error
@@ -60,10 +62,16 @@ type Snapshot struct {
 	// Advanced, in Developer mode): new sessions credit Orchestrator on their
 	// commits and PRs, unless the project turns a part off. Off by default.
 	CommitAttribution bool
+	// MoreArtifacts is the More Artifacts preview (Settings, General, in
+	// Developer mode). Off by default.
+	MoreArtifacts bool
 	// SkillSharing gives every agent the user's skills it does not load itself
 	// (Settings, General). Off by default.
 	SkillSharing bool
-	BackgroundCI bool
+	// BrowserScripts lets agents run scripts in the Browser panel (Settings,
+	// Browser). Off puts every browser command back on agent-browser. On by default.
+	BrowserScripts bool
+	BackgroundCI   bool
 	// NotificationsRevamp mirrors the app's Notifications revamp preview
 	// (Settings, Developer mode), which the app keeps in step with its own
 	// switch. Off by default. While it is off the daemon records no
@@ -104,6 +112,8 @@ type Offering struct {
 	// TrackerIntakeEnabled reports the AO_TRACKER_INTAKE gate. Clients need it
 	// to avoid offering a per-project intake control the daemon will ignore.
 	TrackerIntakeEnabled bool
+	LocalOnly            bool
+	LocalOnlyForced      bool
 }
 
 // OfferingFromConfig derives the offering gates from daemon config.
@@ -114,6 +124,8 @@ func OfferingFromConfig(cfg config.Config) Offering {
 		CloudOffering:        cfg.CloudOffering,
 		CloudControlPlaneURL: cfg.CloudControlPlaneURL,
 		TrackerIntakeEnabled: cfg.TrackerIntake,
+		LocalOnly:            cfg.LocalOnly,
+		LocalOnlyForced:      cfg.LocalOnlyForced,
 	}
 }
 
@@ -306,6 +318,23 @@ func (s *Service) SetCommitAttribution(ctx context.Context, enabled bool) (Snaps
 	return s.Get(ctx)
 }
 
+// MoreArtifactsEnabled reports the More Artifacts preview switch. The session
+// manager reads it when it writes a session's instructions; a read failure
+// counts as off.
+func (s *Service) MoreArtifactsEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.MoreArtifacts
+}
+
+// SetMoreArtifacts switches the More Artifacts preview. Sessions already
+// running keep the instructions they started with.
+func (s *Service) SetMoreArtifacts(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetMoreArtifacts(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
 // ArchiveOnMergeEnabled reports whether merged worker sessions are archived. It
 // is read at each merge; a read failure counts as off, so nothing is archived
 // on an unreadable setting.
@@ -341,6 +370,22 @@ func (s *Service) SkillSharingEnabled(ctx context.Context) bool {
 // follow at once; the folders an agent loaded follow at its next resume.
 func (s *Service) SetSkillSharing(ctx context.Context, enabled bool) (Snapshot, error) {
 	if err := s.store.SetSkillSharing(ctx, enabled, s.now()); err != nil {
+		return Snapshot{}, err
+	}
+	return s.Get(ctx)
+}
+
+// BrowserScriptsEnabled reports whether agents may run scripts in the Browser
+// panel. A failed read counts as off, so it never undoes a person's off.
+func (s *Service) BrowserScriptsEnabled(ctx context.Context) bool {
+	snapshot, err := s.store.GetAppSettings(ctx)
+	return err == nil && snapshot.BrowserScripts
+}
+
+// SetBrowserScripts switches browser scripts. It takes effect at the next
+// browser command.
+func (s *Service) SetBrowserScripts(ctx context.Context, enabled bool) (Snapshot, error) {
+	if err := s.store.SetBrowserScripts(ctx, enabled, s.now()); err != nil {
 		return Snapshot{}, err
 	}
 	return s.Get(ctx)

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"maps"
 	"os"
@@ -1880,6 +1881,30 @@ func TestSpawn_RefusesAnAccountWithoutAccountService(t *testing.T) {
 
 // A moved session's artifact files must be in place before its agent can look,
 // and a move cancelled by then must not leave a session here.
+func TestSpawn_StopsWaitingForTheProjectAtItsDeadline(t *testing.T) {
+	m, st, _, _ := newManager()
+	release := m.acquireWorkspaceGate("mer")
+	defer release()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: domain.HarnessClaudeCode, Prompt: "check"})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("Spawn = %v, want its deadline", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("Spawn still waits for the project after its deadline")
+	}
+	if len(st.sessions) != 0 {
+		t.Fatalf("sessions = %+v, want the waiting start rolled back", st.sessions)
+	}
+}
+
 func TestSpawn_RunsBeforeStartAheadOfTheAgent(t *testing.T) {
 	st := newFakeStore()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer"}
@@ -4934,6 +4959,123 @@ func TestKillMergedPreservesReplacementAndStartingWorkers(t *testing.T) {
 	}
 }
 
+type mergeFenceChat struct {
+	ChatLauncher
+	busy      bool
+	stops     int
+	released  int
+	onRelease func()
+}
+
+func (c *mergeFenceChat) BeginMergeArchive(ctx context.Context, _ domain.SessionID, check func(context.Context) (bool, error)) (func(), bool, error) {
+	if c.busy {
+		return func() {}, false, nil
+	}
+	if check != nil {
+		ok, err := check(ctx)
+		if err != nil || !ok {
+			return func() {}, false, err
+		}
+	}
+	return func() {
+		c.released++
+		if c.onRelease != nil {
+			c.onRelease()
+		}
+	}, true, nil
+}
+
+func (c *mergeFenceChat) StopChat(context.Context, domain.SessionID) error {
+	c.stops++
+	return nil
+}
+
+func TestKillMergedChecksUseHoldsAndFenceBeforeTeardown(t *testing.T) {
+	for _, scenario := range []string{"allow false", "allow flips false inside fence", "chat fence busy", "shell running", "awaits subagents"} {
+		t.Run(scenario, func(t *testing.T) {
+			m, st, rt, ws := newManager()
+			preview := &fakePreviewLifecycle{}
+			browser := &fakeBrowserLifecycle{}
+			m.preview = preview
+			m.browser = browser
+			chat := &mergeFenceChat{busy: scenario == "chat fence busy"}
+			m.chat = chat
+			rec := mkLive("mer-1")
+			rec.Mode = domain.SessionModeChat
+			rec.Metadata.ControllerGeneration = "original"
+			rec.Activity.State = domain.ActivityIdle
+			st.sessions[rec.ID] = rec
+			if scenario == "shell running" {
+				m.SetShellTerminalCloser(&fakeShellTerminalCloser{running: true})
+			}
+			if scenario == "awaits subagents" {
+				m.store = subagentStore{fakeStore: st, awaits: true}
+			}
+			checks := 0
+			allow := func(context.Context, domain.SessionRecord) (bool, error) {
+				checks++
+				if scenario == "allow false" {
+					return false, nil
+				}
+				if scenario == "allow flips false inside fence" {
+					return checks == 1, nil
+				}
+				return true, nil
+			}
+			terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), allow)
+			if err != nil || terminated || chat.stops != 0 || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 || st.sessions[rec.ID].IsTerminated {
+				t.Fatalf("unexpected teardown: terminated=%v stops=%d preview=%d browser=%d runtime=%d workspace=%d err=%v",
+					terminated, chat.stops, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+			}
+		})
+	}
+	t.Run("releases fence after termination", func(t *testing.T) {
+		m, st, ws, rec := newCleanupFixture(t, "cleanup-marker")
+		rec.Mode = domain.SessionModeChat
+		rec.Metadata.ControllerGeneration = "original"
+		rec.Activity.State = domain.ActivityIdle
+		st.sessions[rec.ID] = rec
+		terminatedAtRelease := false
+		releasedBeforePreRemove := false
+		releasedBeforeDestroy := false
+		preRemoveCalls := 0
+		chat := &mergeFenceChat{}
+		chat.onRelease = func() {
+			terminatedAtRelease = st.sessions[rec.ID].IsTerminated
+		}
+		origRunCleanupStep := runCleanupStep
+		runCleanupStep = func(context.Context, string, string, map[string]string, io.Writer) error {
+			preRemoveCalls++
+			releasedBeforePreRemove = chat.released == 1
+			return nil
+		}
+		t.Cleanup(func() { runCleanupStep = origRunCleanupStep })
+		ws.destroyHook = func() {
+			releasedBeforeDestroy = chat.released == 1
+		}
+		m.chat = chat
+		terminated, err := m.KillMergedIf(ctx, rec.ID, rec.ControllerOwner(), func(context.Context, domain.SessionRecord) (bool, error) {
+			return true, nil
+		})
+		if err != nil || !terminated || chat.stops != 1 || chat.released != 1 || !terminatedAtRelease || preRemoveCalls != 1 || !releasedBeforePreRemove || ws.destroyed != 1 || !releasedBeforeDestroy {
+			t.Fatalf("terminated=%v stops=%d released=%d terminatedAtRelease=%v preRemoveCalls=%d releasedBeforePreRemove=%v destroyed=%d releasedBeforeDestroy=%v err=%v",
+				terminated, chat.stops, chat.released, terminatedAtRelease, preRemoveCalls, releasedBeforePreRemove, ws.destroyed, releasedBeforeDestroy, err)
+		}
+	})
+	t.Run("missing session skips teardown", func(t *testing.T) {
+		m, _, rt, ws := newManager()
+		preview := &fakePreviewLifecycle{}
+		browser := &fakeBrowserLifecycle{}
+		m.preview = preview
+		m.browser = browser
+		freed, err := m.Kill(ctx, "missing")
+		if err != nil || freed || len(preview.stopped) != 0 || len(browser.destroyed) != 0 || rt.destroyed != 0 || ws.destroyed != 0 {
+			t.Fatalf("unexpected missing-session teardown: freed=%v preview=%d browser=%d runtime=%d workspace=%d err=%v",
+				freed, len(preview.stopped), len(browser.destroyed), rt.destroyed, ws.destroyed, err)
+		}
+	})
+}
+
 func TestKill_TearsDownRuntimeAndWorkspace(t *testing.T) {
 	m, st, rt, ws := newManager()
 	preview := &fakePreviewLifecycle{}
@@ -7228,6 +7370,38 @@ func TestSpawn_FetchesRequestedBranchBeforeCreatingWorktree(t *testing.T) {
 	}
 }
 
+func TestSpawn_RequestedBranchLookupFailure(t *testing.T) {
+	for name, tc := range map[string]struct {
+		fetchErr   error
+		requireNew bool
+		wantErr    error
+	}{
+		"unanswered lookup refuses the start":  {fetchErr: ports.ErrWorkspaceBranchNotFetched, wantErr: ports.ErrWorkspaceBranchNotFetched},
+		"a branch named as new still starts":   {fetchErr: ports.ErrWorkspaceBranchNotFetched, requireNew: true},
+		"any other fetch failure still starts": {fetchErr: errors.New("couldn't find remote ref")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			m, st, _, ws := newManager()
+			cfg := testRoleAgents()
+			cfg.DefaultBranch = "main"
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Config: cfg}
+			ws.fetchFunc = func(_ context.Context, _ string, target ports.WorkspaceDefaultBranch) error {
+				if target.Branch == "feat/x" {
+					return tc.fetchErr
+				}
+				return nil
+			}
+			_, _, _, err := m.Spawn(ctx, ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Branch: "feat/x", RequireNewBranch: tc.requireNew})
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("Spawn = %v, want %v", err, tc.wantErr)
+			}
+			if created := ws.createCount > 0; created != (tc.wantErr == nil) {
+				t.Fatalf("worktree created = %v with err %v", created, err)
+			}
+		})
+	}
+}
+
 func TestSpawn_FetchesWorkspaceChildDefaultBranchesBeforeCreatingProject(t *testing.T) {
 	m, st, _, ws := newManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
@@ -8129,7 +8303,7 @@ func TestSpawnOrchestrator_UsesCoordinatorPrompt(t *testing.T) {
 	if strings.Contains(systemPrompt, "## Showing pages in chat") {
 		t.Fatalf("terminal session prompt names the chat-only html tools:\n%s", systemPrompt)
 	}
-	chatPointer := m.aoSkillPointer(true)
+	chatPointer := m.aoSkillPointer(true, true)
 	for _, want := range []string{
 		"For charts, tables, diagrams, mockups, or UI/styling options, render directly in chat instead of asking text questions: " +
 			"call `html_preview` then `html_render` (search tools if hidden; else read `",
@@ -8492,7 +8666,7 @@ func TestSystemPrompt_OrchestratorGetsArtifactGuidance(t *testing.T) {
 			"Do not copy a worker's file into your own artifact directory",
 			"Only link a local artifact if a worker attached it to a report or `ao artifact ls <session> --json`",
 			"Link the worker's original deliverable when it exists locally",
-			"name the cloud session and file",
+			"link the cloud session and name the file",
 		} {
 			if !strings.Contains(sp, want) {
 				t.Fatalf("orchestrator prompt (chat=%v) missing %q:\n%s", chat, want, sp)
@@ -12028,7 +12202,7 @@ func TestRestoreAll_ConflictLogsAndContinues(t *testing.T) {
 func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	m, st, rt, ws := newLifecycleManager()
 	st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: "/repo/mer", Kind: domain.ProjectKindWorkspace, Config: testRoleAgents()}
-	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}}
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{{Name: "api", RelativePath: "api"}, {Name: "empty", RelativePath: "empty"}}
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID:           "mer-1",
 		ProjectID:    "mer",
@@ -12041,6 +12215,7 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	st.worktrees["mer-1"] = []domain.SessionWorktreeRecord{
 		{SessionID: "mer-1", RepoName: domain.RootWorkspaceRepoName, Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/main", WorktreePath: "/ws/mer-1", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
 		{SessionID: "mer-1", RepoName: "api", Branch: "ao/mer-1", BaseRef: "refs/remotes/origin/dev", WorktreePath: "/ws/mer-1/api", PreservedRef: "refs/ao/preserved/mer-1", State: "removed"},
+		{SessionID: "mer-1", RepoName: "empty", Branch: "ao/mer-1", CreationSHA: ports.UnbornCreationSHA, RepoPath: "/repo/empty", WorktreePath: "/ws/mer-1/empty", State: "removed"},
 	}
 
 	if err := m.RestoreAll(ctx); err != nil {
@@ -12050,8 +12225,11 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
-	if len(ws.restoreConfigs) != 2 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
+	if len(ws.restoreConfigs) != 3 || ws.restoreConfigs[0].BaseRef != "refs/remotes/origin/main" || ws.restoreConfigs[1].BaseRef != "refs/remotes/origin/dev" {
 		t.Fatalf("restore base refs = %#v, want root main and api dev", ws.restoreConfigs)
+	}
+	if !ws.restoreConfigs[2].RestoreUnborn || ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatalf("restore picked the wrong unborn checkout: %#v", ws.restoreConfigs)
 	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/mer-1") ||
@@ -12065,8 +12243,8 @@ func TestRestoreAll_WorkspaceProjectRestoresAndAppliesEachRepo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("workspace project rows after RestoreAll = %v, want root and child inventory", rows)
+	if len(rows) != 3 {
+		t.Fatalf("workspace project rows after RestoreAll = %v, want root and two children", rows)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -12109,6 +12287,9 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	if got := ws.calls[:2]; strings.Join(got, ",") != strings.Join(wantPrefix, ",") {
 		t.Fatalf("restore prefix = %v, want %v; all calls %v", got, wantPrefix, ws.calls)
 	}
+	if ws.restoreConfigs[1].RestoreUnborn {
+		t.Fatal("a missing child record is not proof of an unborn branch")
+	}
 	applied := strings.Join(ws.calls, ",")
 	if !strings.Contains(applied, "ApplyPreserved:__root__:refs/ao/preserved/root") {
 		t.Fatalf("root preserved ref was not applied; calls=%v", ws.calls)
@@ -12122,6 +12303,13 @@ func TestRestoreAll_WorkspaceProjectRootOnlyMarkerRestoresRegisteredChildren(t *
 	}
 	if len(rows) != 2 {
 		t.Fatalf("workspace project rows after RestoreAll = %v, want root and registered child", rows)
+	}
+	reloaded, err := m.workspaceProjectRestoreRows(ctx, st.projects["mer"], st.sessions["mer-1"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.restoreWorkspaceProjectRows(ctx, reloaded); err != nil || ws.restoreConfigs[len(ws.restoreConfigs)-1].RestoreUnborn {
+		t.Fatalf("backfilled child lost its unknown base: %v", err)
 	}
 	states := map[string]string{}
 	for _, row := range rows {
@@ -14655,7 +14843,7 @@ func TestPromptOutputContainsMatchesAStyledPrompt(t *testing.T) {
 func TestAOSkillPointerRemoteHostNamesRemoteBrowserGuide(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir, agentBrowserURL: "http://127.0.0.1:8080"}
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{
 		"Remote Browser panel",
 		"`commands/browser-remote.md`",
@@ -14676,7 +14864,7 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 	m := &Manager{dataDir: dir}
 	skill := filepath.ToSlash(filepath.Join(dir, "skills", "bug-triage", "SKILL.md"))
 	for _, chat := range []bool{false, true} {
-		pointer := m.aoSkillPointer(chat)
+		pointer := m.aoSkillPointer(chat, chat)
 		if !strings.Contains(pointer, "To report Orchestrator bugs, read `"+skill+"`.") {
 			t.Fatalf("chat=%v pointer does not lead to the skill:\n%s", chat, pointer)
 		}
@@ -14684,13 +14872,44 @@ func TestAOSkillPointerNamesBugTriageSkill(t *testing.T) {
 }
 
 func TestAOSkillPointerDesktopHostKeepsDesktopGuide(t *testing.T) {
-	m := &Manager{dataDir: t.TempDir()}
-	pointer := m.aoSkillPointer(false)
+	dir := t.TempDir()
+	m := &Manager{dataDir: dir}
+	pointer := m.aoSkillPointer(false, false)
 	if !strings.Contains(pointer, "Orchestrator desktop Browser panel") {
 		t.Fatalf("desktop pointer lost its browser panel section:\n%s", pointer)
 	}
+	if !strings.Contains(pointer, "Use `ao browser` directly") {
+		t.Fatalf("terminal desktop pointer should still direct to ao browser:\n%s", pointer)
+	}
 	if strings.Contains(pointer, "browser-remote.md") {
 		t.Fatalf("desktop pointer names the remote guide:\n%s", pointer)
+	}
+	if strings.Contains(pointer, "browser_run") {
+		t.Fatalf("terminal desktop pointer unexpectedly names chat-only browser_run:\n%s", pointer)
+	}
+
+	chatPointer := m.aoSkillPointer(true, true)
+	for _, want := range []string{
+		"call Orchestrator's `ao` tool `browser_run` directly",
+		"`display()` for screenshots",
+		"Read `commands/browser-run.md` first",
+		"Scope reads to the requested records",
+		"Never automatically repeat a write",
+		"if `browser_run` returns `BROWSER_ENGINE_UNAVAILABLE`",
+		"Do not use a Codex/host in-app browser connector",
+		"Network capture is off by default",
+	} {
+		if !strings.Contains(chatPointer, want) {
+			t.Fatalf("chat desktop pointer missing %q:\n%s", want, chatPointer)
+		}
+	}
+	if strings.Contains(chatPointer, "Use `ao browser` directly") {
+		t.Fatalf("chat desktop pointer should send chat agents to browser_run first:\n%s", chatPointer)
+	}
+
+	remoteChatPointer := (&Manager{dataDir: t.TempDir(), agentBrowserURL: "http://127.0.0.1:8080"}).aoSkillPointer(true, true)
+	if strings.Contains(remoteChatPointer, "browser_run") {
+		t.Fatalf("remote chat pointer unexpectedly names browser_run:\n%s", remoteChatPointer)
 	}
 }
 
@@ -14988,16 +15207,16 @@ func TestLaunchBinaryUnwrapsProviderEnvWrapper(t *testing.T) {
 func TestAOSkillPointerNamesDeviceGuideOnlyWhenOffered(t *testing.T) {
 	dir := t.TempDir()
 	m := &Manager{dataDir: dir}
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present with no devices gate:\n%s", pointer)
 	}
 	offered := false
 	m.SetDevicesOffered(func() bool { return offered })
-	if pointer := m.aoSkillPointer(false); strings.Contains(pointer, "AO Device panel") {
+	if pointer := m.aoSkillPointer(false, false); strings.Contains(pointer, "AO Device panel") {
 		t.Fatalf("device section present while devices are not offered:\n%s", pointer)
 	}
 	offered = true
-	pointer := m.aoSkillPointer(false)
+	pointer := m.aoSkillPointer(false, false)
 	for _, want := range []string{"## AO Device panel", "`commands/device.md`", "ao device open", "ao device open --own"} {
 		if !strings.Contains(pointer, want) {
 			t.Fatalf("device section missing %q:\n%s", want, pointer)
@@ -15033,6 +15252,129 @@ func TestSessionsKeepTheProjectShapeTheyWereMadeWith(t *testing.T) {
 	nested := domain.SessionRecord{ID: "ao-2", ProjectID: "ao", WorkspaceLayout: domain.SessionWorkspaceLayoutNested}
 	if got, err := m.loadSessionProject(ctx, nested); err != nil || got.Kind != domain.ProjectKindWorkspace || got.Path != "/data/projects/ao" {
 		t.Fatalf("nested session's project = %+v, %v; want the owned root", got, err)
+	}
+}
+
+// An old single-repo session that never recorded its repo finds it from its
+// checkout's git link, even when every repo row was registered after it.
+func TestOldSingleRepoSessionFindsItsRepoFromItsCheckout(t *testing.T) {
+	ctx := context.Background()
+	source, landing, checkout := t.TempDir(), t.TempDir(), t.TempDir()
+	if err := os.WriteFile(filepath.Join(checkout, ".git"), []byte("gitdir: "+filepath.Join(source, ".git", "worktrees", "ao-orchestrator")+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	created := time.Now().Add(-48 * time.Hour)
+	st := newFakeStore()
+	st.projects["ao"] = domain.ProjectRecord{ID: "ao", Path: "/data/projects/ao", Kind: domain.ProjectKindWorkspace, RootManaged: true}
+	st.workspaceRepo["ao"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: landing, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now().Add(-time.Hour)},
+		{Name: "ao", RelativePath: "ao", SourcePath: source, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	m := &Manager{store: st, logger: slog.Default()}
+
+	rec := domain.SessionRecord{ID: "ao-48", ProjectID: "ao", CreatedAt: created, WorkspaceLayout: domain.SessionWorkspaceLayoutSingle,
+		Metadata: domain.SessionMetadata{WorkspacePath: checkout}}
+	got, err := m.loadSessionProject(ctx, rec)
+	if err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if got.Kind != domain.ProjectKindSingleRepo || got.Path != source {
+		t.Fatalf("project = %+v, want single-repo on %s", got, source)
+	}
+}
+
+// An old single-repo session restores from its own repo after the project moved
+// onto an owned root with no origin, even when it is too old to have recorded
+// that repo, and its folder is never taken for a stray path of the new root.
+func TestRestoresAnOldSingleRepoSessionFromItsOwnRepoAfterTheMove(t *testing.T) {
+	for name, tc := range map[string]struct {
+		recordRepo, keepWorktree bool
+	}{
+		"ended, repo recorded":        {recordRepo: true, keepWorktree: true},
+		"cleaned up, no repo on file": {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			physical := func(dir string) string {
+				resolved, err := filepath.EvalSymlinks(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return resolved
+			}
+			original, ownedRoot, managed := physical(newManagerGitRepo(t)), physical(newManagerGitRepo(t)), physical(t.TempDir())
+			runManagerGit(t, original, "update-ref", "refs/remotes/origin/main", "main")
+			gw, err := gitworktree.New(gitworktree.Options{ManagedRoot: managed, RepoResolver: gitworktree.StaticRepoResolver{"mer": ownedRoot}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := time.Now().Add(-time.Hour)
+			st := newFakeStore()
+			st.projects["mer"] = domain.ProjectRecord{ID: "mer", Path: ownedRoot, Kind: domain.ProjectKindWorkspace, RootManaged: true, Config: testRoleAgents()}
+			st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+				{Name: "mer", RelativePath: "mer", SourcePath: original, Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: created.Add(-time.Hour)},
+				{Name: "landing", RelativePath: "landing", SourcePath: newManagerGitRepo(t), Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+			}
+			path := filepath.Join(managed, "mer", "mer-1")
+			meta := domain.SessionMetadata{WorkspacePath: path, Branch: "ao/mer-1", DiffBaseRef: "refs/remotes/origin/main", AgentSessionID: "agent-x"}
+			if tc.recordRepo {
+				meta.WorkspaceRepoPath = original
+			}
+			marker := filepath.Join(path, "uncommitted.txt")
+			if tc.keepWorktree {
+				runManagerGit(t, original, "worktree", "add", "-b", meta.Branch, path, "main")
+				if err := os.WriteFile(marker, []byte("work\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer", CreatedAt: created,
+				WorkspaceLayout: domain.SessionWorkspaceLayoutSingle, Metadata: meta, IsTerminated: true,
+				Activity: domain.Activity{State: domain.ActivityExited}}
+			m := New(Deps{Runtime: &fakeRuntime{}, Agents: fakeAgents{}, Workspace: gw, Store: st, Messenger: &fakeMessenger{},
+				Lifecycle: &fakeLCM{store: st}, LookPath: func(string) (string, error) { return "/bin/true", nil }})
+
+			if _, err := m.RestoreWithMode(ctx, "mer-1"); err != nil {
+				t.Fatalf("restore: %v", err)
+			}
+			commonDir := strings.TrimSpace(runManagerGit(t, path, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+			if commonDir != filepath.Join(original, ".git") {
+				t.Fatalf("restored folder belongs to %s, want the session's own repo %s", commonDir, original)
+			}
+			if tc.keepWorktree {
+				if _, err := os.Stat(marker); err != nil {
+					t.Fatalf("uncommitted work left the restored folder: %v", err)
+				}
+			}
+			if list := runManagerGit(t, ownedRoot, "worktree", "list", "--porcelain"); strings.Contains(list, path) {
+				t.Fatalf("owned root registered the session's folder:\n%s", list)
+			}
+		})
+	}
+}
+
+// Killing an old single-repo session whose repo left the project still ends
+// it, and keeps its worktree instead of guessing another repo to remove it from.
+func TestKillEndsAnOldSingleRepoSessionWhoseRepoIsGone(t *testing.T) {
+	m, st, _, ws := newManager()
+	created := time.Now().Add(-time.Hour)
+	project := st.projects["mer"]
+	project.Path, project.Kind, project.RootManaged = "/data/projects/mer", domain.ProjectKindWorkspace, true
+	st.projects["mer"] = project
+	st.workspaceRepo["mer"] = []domain.WorkspaceRepoRecord{
+		{Name: "landing", RelativePath: "landing", SourcePath: "/code/landing", Origin: domain.WorkspaceRepoOriginAdded, RegisteredAt: time.Now()},
+	}
+	rec := mkLive("mer-1")
+	rec.CreatedAt, rec.WorkspaceLayout = created, domain.SessionWorkspaceLayoutSingle
+	rec.Metadata.Branch = "ao/mer-1"
+	st.sessions[rec.ID] = rec
+
+	if _, err := m.Kill(ctx, rec.ID); err != nil {
+		t.Fatalf("Kill: %v", err)
+	}
+	if !st.sessions[rec.ID].IsTerminated {
+		t.Fatal("session is still live")
+	}
+	if ws.destroyed != 0 || slices.Contains(ws.calls, "ForceDestroy:mer-1") {
+		t.Fatalf("worktree was torn down without its repo: destroyed=%d calls=%v", ws.destroyed, ws.calls)
 	}
 }
 

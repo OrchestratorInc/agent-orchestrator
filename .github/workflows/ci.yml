@@ -111,6 +111,52 @@ jobs:
           AO_LINT_BASE: ${{ github.event_name == 'push' && github.event.before || 'HEAD^1' }}
         run: npm run lint:hooks
 
+  # Pull requests test the stub: they cannot read the private engine package.
+  browser-engine:
+    if: github.event_name == 'push' && github.repository == 'OrchestratorInc/agent-orchestrator'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ~/.npm
+          key: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-${{ hashFiles('frontend/package-lock.json', 'packages/product-ui/package-lock.json') }}
+          restore-keys: npm-frontend-${{ runner.os }}-${{ runner.arch }}-node24-
+
+      - name: Install frontend dependencies
+        run: npm ci || npm ci || npm ci # retries Electron downloads
+
+      - name: Install private browser engine
+        working-directory: frontend/browser-engine
+        env:
+          NODE_AUTH_TOKEN: ${{ github.token }}
+        run: |
+          export NPM_CONFIG_USERCONFIG="$RUNNER_TEMP/ao-engine.npmrc"
+          trap 'rm -f "$NPM_CONFIG_USERCONFIG"' EXIT
+          echo '//npm.pkg.github.com/:_authToken=${NODE_AUTH_TOKEN}' > "$NPM_CONFIG_USERCONFIG"
+          npm ci --ignore-scripts
+
+      - name: Prepare pinned agent-browser runtime
+        run: npm run browser-runtime:prepare -- --quiet
+
+      - name: Run browser integration against the real engine
+        env:
+          AO_BROWSER_ENGINE_PATH: ${{ github.workspace }}/frontend/browser-engine/node_modules/@orchestratorinc/browser-engine
+          AO_REQUIRE_PRIVATE_BROWSER_ENGINE: "1"
+        run: npm run test:browser-postcondition-integration
+
   config:
     needs: changes
     if: contains(fromJSON(needs.changes.outputs.lanes), 'config')
@@ -140,7 +186,7 @@ jobs:
     # cancelled so a superseded PR run does not queue a zombie ci-ok job that
     # blocks the new push in `pending`.
     if: always() && !cancelled() && !contains(needs.*.result, 'cancelled')
-    needs: [changes, go, cli-e2e, frontend, mobile, hooks-lint, config, doc-links]
+    needs: [changes, go, cli-e2e, frontend, mobile, hooks-lint, browser-engine, config, doc-links]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

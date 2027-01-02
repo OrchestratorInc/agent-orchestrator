@@ -372,6 +372,31 @@ func (s *Service) resolveTurnUsageLimitReset(ctx context.Context, source domain.
 	return nil
 }
 
+// recordLiveUsageLimitReset asks the running agent, which answers sooner than the account read beside it.
+func (c *Controller) recordLiveUsageLimitReset(ctx context.Context, providerTurnID string) {
+	reporter, reports := c.conv.(ports.ChatUsageReporter)
+	store, stores := c.store.(interface {
+		usageLimitResetStore
+		TurnByProviderID(context.Context, string, string) (domain.ConversationTurn, error)
+	})
+	if !reports || !stores || providerTurnID == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, rateLimitReadTimeout)
+	defer cancel()
+	limits, err := reporter.ReadRateLimits(ctx)
+	if err != nil || limits.CodexCapacity == nil || limits.CodexCapacity.AutoResumeResetsAt == nil {
+		return
+	}
+	turn, err := store.TurnByProviderID(ctx, c.conversation.ID, providerTurnID)
+	if err != nil || turn.UsageLimit == nil {
+		return
+	}
+	if _, err := store.SetTurnUsageLimitReset(ctx, turn.ConversationID, turn.ID, *limits.CodexCapacity.AutoResumeResetsAt); err != nil {
+		c.log.Debug("live usage-limit reset not recorded", "session", c.sessionID, "error", err)
+	}
+}
+
 func (s *Service) backfillUsageLimitReset(ctx context.Context, conversationID, providerTurnID string) {
 	if providerTurnID == "" {
 		return
@@ -415,10 +440,10 @@ func validateUsageLimitSource(ctx context.Context, turns Store, store usageLimit
 	if source.UsageLimit.ResetsAt == nil {
 		return ErrUsageLimitResetUnknown
 	}
-	return validateUsageLimitRetry(ctx, turns, store, source, true)
+	return validateUsageLimitRetry(ctx, turns, store, source)
 }
 
-func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn, events bool) error {
+func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitStore, source domain.ConversationTurn) error {
 	prompt, err := turns.RetryPrompt(ctx, source.ConversationID, source.ID)
 	if err != nil {
 		return err
@@ -426,7 +451,7 @@ func validateUsageLimitRetry(ctx context.Context, turns Store, store usageLimitS
 	if !prompt.ActiveLineage {
 		return ErrRetryStaleBranch
 	}
-	if prompt.Origin != domain.MessageOriginHuman && (!events || prompt.Origin != domain.MessageOriginAutomation) {
+	if prompt.Origin != domain.MessageOriginHuman && prompt.Origin != domain.MessageOriginAutomation {
 		return ErrTurnNotRetryable
 	}
 	if source.ProviderTurnID == "" {

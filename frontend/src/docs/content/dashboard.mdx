@@ -19,7 +19,7 @@ The project board is the home screen. The sidebar on the left stays on every scr
 	<Mark x={7.6} y={97.1} title="Sidebar footer">Your account, **Usage**, **Mobile** (**Connect mobile** on Windows and Linux) and **Settings**.</Mark>
 </Annotated>
 
-A card's column follows its pull request. **Validating** holds Orchestrator's own loop: a draft, a review Orchestrator is running or one that requested changes, a pull request Orchestrator's review has not approved yet while **Auto-review** is on, and failing CI while **Automatically fix CI failures** is on. A person's review that requests changes puts the card in **In review**, and so does an approved pull request with conflicts or failing CI when no fix loop is running. **Ready** holds approved or mergeable pull requests with nothing blocking the merge, and merged or closed ones. A pull request stacked on a parent pull request that is still open stays in **In review** even when approved, because it can only merge into the parent's branch until the parent lands.
+A card's column follows its pull request. **Validating** holds Orchestrator's own loop: a draft, a review Orchestrator is running or one that requested changes, a pull request Orchestrator's review has not approved yet while **Auto-review** is on, and failing CI while **Fix CI failures** is on. A person's review that requests changes puts the card in **In review**, and so does an approved pull request with conflicts or failing CI when no fix loop is running. **Ready** holds approved or mergeable pull requests with nothing blocking the merge, and merged or closed ones. A pull request stacked on a parent pull request that is still open stays in **In review** even when approved, because it can only merge into the parent's branch until the parent lands.
 
 Select a session in the sidebar or on the board to open it. The center pane holds the agent; the inspector on the right holds everything about its work.
 
@@ -174,7 +174,7 @@ The desktop app writes settings through the daemon API; it does not directly edi
 
 **App settings** (the gear in the sidebar footer, or Cmd+,):
 
-- **General**: theme and color theme, language, the **Default session interface** (Chat or Terminal), default editor, chat send key, terminal shell, archive and retention, and **Developer mode**.
+- **General**: theme and color theme, language, **Orchestrator V2** (on for new installs; an existing install keeps its choice), the **Default session interface** (Chat or Terminal), default editor, chat send key, terminal shell, archive and retention, and **Developer mode**.
   In Orchestrator V2, turn on **Appearance → Legacy sidebar** to restore the previous left sidebar and use number shortcuts to switch sessions.
 - **Agents**: install, sign in, and check each agent. An agent's page has **Account**, **Models**, and **Health** tabs, plus **Import** for agents whose chats can be imported. Claude Code, Codex, and Antigravity (agy) can hold several subscription accounts.
 - **Notifications**, **Browser**, **Computer use agents**, **Remote hosts**, **Mobile**, **Shortcuts**, **Updates**, and **Help**. Cloud accounts can also see pages such as **Upgrade**, **Compute**, and **Teams**.
@@ -183,7 +183,7 @@ The desktop app writes settings through the daemon API; it does not directly edi
 
 - **General**: name, default branch, issue intake, **Auto review PRs**, **Workers request a built-in review**, **Add Orchestrator as a commit co-author**, the browser a new session starts in, and **Earlier chats** to import.
 - **Agents**: the agent, model, effort, and approval mode for the worker, orchestrator, and reviewer roles.
-- **Instructions**: standing rules added to the worker and orchestrator prompts.
+- **Instructions**: standing rules added to the worker and orchestrator prompts. In Orchestrator V2 yours to the orchestrator are on General and the workers' are on Agents.
 - **Scripts** and **Environment**: setup and cleanup steps and environment variables for each new workspace.
 
 Cloud projects add pages such as **Repositories** and **Sharing**. For a project on this computer or a remote host, you can also set worker and orchestrator rules with [`ao project set-config`](/configuration/projects#update-from-the-cli). GitHub and GitLab provide pull-request and issue data.

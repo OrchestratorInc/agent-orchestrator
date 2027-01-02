@@ -193,6 +193,8 @@ export type CloudSession = {
 	/** Whether the signed-in person pinned it. A pin is one person's. */
 	pinned?: boolean;
 	pinnedAt?: string;
+	/** How far they read its chat on any of their devices; an older control plane sends none. */
+	readAt?: string;
 	/** Who started it (for a spawned worker, its orchestrator's starter). */
 	createdByUserId?: string;
 	/** How many artifact files it holds, and when they last changed; absent on an older control plane. */
@@ -484,7 +486,12 @@ export type CloudSendMessageInput = {
 	composerEpoch?: number;
 	/** Carries on with the turn the person stopped (offering turn-continue). */
 	continuation?: boolean;
+	/** The organization's other orchestrators the text names (offering mentions.orchestrators). */
+	mentions?: { kind: "orchestrator"; projectId: string }[];
 };
+
+/** An orchestrator the caller can mention in a Cloud chat. */
+export type CloudMentionOrchestrator = { projectId: string; name: string; look: string };
 
 /** A session's conversation branches; `hiddenTurnIds` are on the ones not shown. */
 export type CloudChatBranches = { activeBranchId: string; hiddenTurnIds: string[] };

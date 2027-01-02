@@ -1,3 +1,4 @@
+import { LoadingState } from "../../lib/LoadingState";
 import { useLocalSearchParams, useNavigation } from "expo-router";
 import { useLayoutEffect } from "react";
 import { StyleSheet, View } from "react-native";
@@ -11,7 +12,6 @@ import { isCloudHost } from "../../lib/cloud/mapping";
 import { useChatKeyboard } from "../../lib/chat/useChatKeyboard";
 import { useMobileConversation } from "../../lib/chat/useConversation";
 import { hostRouteMatches } from "../../lib/hostRoute";
-import { Spinner } from "../../lib/Spinner";
 import { InlineBanner } from "../../lib/InlineBanner";
 import { HostScope, useApp } from "../../lib/store";
 import type { Theme } from "../../lib/theme";
@@ -49,7 +49,7 @@ function ReviewerConversationContent() {
 	useLayoutEffect(() => navigation.setOptions({ title: title ? `Review · ${title}` : "Reviewer chat" }), [navigation, title]);
 
 	if (!hostMatches) return <EmptyState icon="chat" title="Review belongs to another machine" message="Open it from that machine's session." />;
-	if (conversation.loading && !conversation.snapshot) return <View style={styles.center}><Spinner size="large" accessibilityLabel="Loading reviewer chat" /></View>;
+	if (conversation.loading && !conversation.snapshot) return <View style={styles.center}><LoadingState label="Loading reviewer chat" /></View>;
 	if (!conversation.snapshot) return <EmptyState icon="chat" title="Reviewer chat unavailable" message={conversation.unavailable?.message || conversation.error || "The reviewer conversation has not started yet."} action={<Button title="Try again" icon="refresh" loading={conversationRetry.retrying} onPress={conversationRetry.retry} />} />;
 
 	const error = conversation.unavailable?.message || conversation.error || conversation.actionError;

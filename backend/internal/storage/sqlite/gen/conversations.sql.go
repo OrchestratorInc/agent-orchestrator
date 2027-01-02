@@ -580,6 +580,31 @@ func (q *Queries) CancelQueuedConversationTurns(ctx context.Context, arg CancelQ
 	return err
 }
 
+const clearSettledProviderEventPayloads = `-- name: ClearSettledProviderEventPayloads :execrows
+UPDATE conversation_provider_events SET payload_json = '{}'
+WHERE conversation_provider_events.id > ?1
+  AND conversation_provider_events.id <= ?2
+  AND conversation_provider_events.method <> 'turn.completed'
+  AND conversation_provider_events.payload_json <> '{}'
+  AND conversation_provider_events.conversation_id NOT IN (
+    SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
+  AND conversation_provider_events.received_at < ?3
+`
+
+type ClearSettledProviderEventPayloadsParams struct {
+	AfterID   int64
+	ThroughID int64
+	Before    time.Time
+}
+
+func (q *Queries) ClearSettledProviderEventPayloads(ctx context.Context, arg ClearSettledProviderEventPayloadsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, clearSettledProviderEventPayloads, arg.AfterID, arg.ThroughID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const completeQueuedConversationBatchMember = `-- name: CompleteQueuedConversationBatchMember :execrows
 UPDATE conversation_turns
 SET state = 'completed',
@@ -712,6 +737,31 @@ func (q *Queries) ConversationActivityExistsForProviderItem(ctx context.Context,
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const deleteSettledProviderEvents = `-- name: DeleteSettledProviderEvents :execrows
+DELETE FROM conversation_provider_events
+WHERE conversation_provider_events.id > ?1
+  AND conversation_provider_events.id <= ?2
+  AND conversation_provider_events.method <> 'turn.completed'
+  AND conversation_provider_events.conversation_id NOT IN (
+    SELECT conversation_id FROM conversation_turns WHERE state IN ('queued', 'running'))
+  AND conversation_provider_events.provider_event_id = ''
+  AND conversation_provider_events.received_at < ?3
+`
+
+type DeleteSettledProviderEventsParams struct {
+	AfterID   int64
+	ThroughID int64
+	Before    time.Time
+}
+
+func (q *Queries) DeleteSettledProviderEvents(ctx context.Context, arg DeleteSettledProviderEventsParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, deleteSettledProviderEvents, arg.AfterID, arg.ThroughID, arg.Before)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const detachSessionConversation = `-- name: DetachSessionConversation :exec
@@ -1507,8 +1557,9 @@ type InsertConversationProviderEventParams struct {
 	ReceivedAt      time.Time
 }
 
-// The raw provider event archive. Append-only, and the only way to answer "what
-// did the provider actually say" once a projection turns out to be wrong.
+// The raw provider event archive. For 7 days it is the only way to answer "what
+// did the provider actually say" once a projection turns out to be wrong; after
+// that, PruneProviderEvents keeps only what replay deduplication needs.
 //
 // branch_id is the conversation's active branch, written by the INSERT itself:
 // conversation_provider_events_branch_insert only acts on a row that arrives with
@@ -1752,6 +1803,27 @@ func (q *Queries) InterruptStoppedControllerTurns(ctx context.Context, arg Inter
 	return err
 }
 
+const lastReviewAnswer = `-- name: LastReviewAnswer :one
+SELECT CAST(COALESCE(json_extract(activity.detail_json, '$.content.reviewer'), '') AS TEXT) AS reviewer
+FROM conversation_activities AS activity
+JOIN conversations ON conversations.id = activity.conversation_id
+WHERE conversations.project_id = ?1
+  AND activity.kind = 'user_input'
+  AND activity.status = 'resolved'
+  AND json_valid(activity.detail_json)
+  AND json_extract(activity.detail_json, '$.action') = 'accept'
+  AND json_type(activity.detail_json, '$.schema._meta."ao/review"') = 'object'
+ORDER BY json_type(activity.detail_json, '$.content.reviewer') IS NOT NULL DESC, activity.updated_at DESC
+LIMIT 1
+`
+
+func (q *Queries) LastReviewAnswer(ctx context.Context, projectID *domain.ProjectID) (string, error) {
+	row := q.db.QueryRowContext(ctx, lastReviewAnswer, projectID)
+	var reviewer string
+	err := row.Scan(&reviewer)
+	return reviewer, err
+}
+
 const latestVisibleUserTurnSettled = `-- name: LatestVisibleUserTurnSettled :one
 WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
@@ -1802,6 +1874,343 @@ func (q *Queries) LatestVisibleUserTurnSettled(ctx context.Context, arg LatestVi
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const listChatEntryActivities = `-- name: ListChatEntryActivities :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT a.id, CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS reply_turn_id,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, a.sequence, a.detail_json, a.created_at,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM active_path AS path
+           WHERE path.branch_id = a.branch_id AND (path.max_sequence IS NULL OR a.sequence <= path.max_sequence)
+       ) AS INTEGER) AS off_branch
+FROM conversation_activities a
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+WHERE a.conversation_id = ?1 AND a.kind = 'system'
+  AND json_extract(a.detail_json, '$.event') IN ('steer', 'orchestrator_message')
+  AND t.rolled_back_at IS NULL
+  AND (a.created_at >= ?2 OR a.turn_id IN (
+      SELECT recent.turn_id FROM conversation_messages recent
+      WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
+      UNION
+      SELECT noted.turn_id FROM conversation_activities noted
+      WHERE noted.conversation_id = ?1 AND noted.created_at >= ?2 AND noted.turn_id IS NOT NULL
+  ))
+ORDER BY a.sequence
+`
+
+type ListChatEntryActivitiesParams struct {
+	ConversationID string
+	Since          time.Time
+}
+
+type ListChatEntryActivitiesRow struct {
+	ID          string
+	ReplyTurnID string
+	TurnState   string
+	Sequence    int64
+	DetailJson  string
+	CreatedAt   time.Time
+	OffBranch   int64
+}
+
+// The messages of a chat that are stored as activities: the user's own sent into a running turn, and an orchestrator's.
+func (q *Queries) ListChatEntryActivities(ctx context.Context, arg ListChatEntryActivitiesParams) ([]ListChatEntryActivitiesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatEntryActivities, arg.ConversationID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatEntryActivitiesRow{}
+	for rows.Next() {
+		var i ListChatEntryActivitiesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReplyTurnID,
+			&i.TurnState,
+			&i.Sequence,
+			&i.DetailJson,
+			&i.CreatedAt,
+			&i.OffBranch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatEntryMessages = `-- name: ListChatEntryMessages :many
+WITH RECURSIVE active_path(branch_id, max_sequence) AS (
+    SELECT conversations.active_branch_id, CAST(NULL AS INTEGER)
+    FROM conversations
+    WHERE conversations.id = ?1
+    UNION ALL
+    SELECT branch.parent_branch_id,
+           CASE
+               WHEN path.max_sequence IS NULL THEN branch.fork_after_sequence
+               WHEN branch.fork_after_sequence < path.max_sequence THEN branch.fork_after_sequence
+               ELSE path.max_sequence
+           END
+    FROM active_path AS path
+    JOIN conversation_branches AS branch ON branch.id = path.branch_id
+    WHERE branch.parent_branch_id IS NOT NULL
+)
+SELECT m.id, CAST(COALESCE(m.turn_id, '') AS TEXT) AS turn_id,
+       CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS reply_turn_id,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state,
+       m.sequence, m.role, m.origin, m.sender_session_id, m.authored_by_user, m.client_message_id, m.created_at,
+       CAST(CASE WHEN m.role = 'assistant' AND (instr(m.text, '://') > 0 OR instr(m.text, '#') > 0) THEN m.text ELSE '' END AS TEXT) AS linked_text,
+       CAST(CASE WHEN m.role = 'user' AND instr(m.delivery_content_json, '"excerpt"') > 0 THEN m.delivery_content_json ELSE '' END AS TEXT) AS quoted_json,
+       CAST(NOT EXISTS (
+           SELECT 1 FROM active_path AS path
+           WHERE path.branch_id = m.branch_id AND (path.max_sequence IS NULL OR m.sequence <= path.max_sequence)
+       ) AS INTEGER) AS off_branch
+FROM conversation_messages m
+LEFT JOIN conversation_turns t ON t.id = m.turn_id
+WHERE m.conversation_id = ?1 AND m.role IN ('user', 'assistant')
+  AND (m.role = 'user' OR trim(m.text) <> '')
+  AND t.rolled_back_at IS NULL AND COALESCE(t.state, '') <> 'cancelled'
+  AND (m.created_at >= ?2 OR (t.promoted_to_turn_id IS NOT NULL AND t.completed_at >= ?2) OR m.turn_id IN (
+      SELECT recent.turn_id FROM conversation_messages recent
+      WHERE recent.conversation_id = ?1 AND recent.created_at >= ?2
+      UNION
+      SELECT noted.turn_id FROM conversation_activities noted
+      WHERE noted.conversation_id = ?1 AND noted.created_at >= ?2 AND noted.turn_id IS NOT NULL
+  ))
+ORDER BY m.sequence
+`
+
+type ListChatEntryMessagesParams struct {
+	ConversationID string
+	Since          time.Time
+}
+
+type ListChatEntryMessagesRow struct {
+	ID              string
+	TurnID          string
+	ReplyTurnID     string
+	TurnState       string
+	Sequence        int64
+	Role            domain.MessageRole
+	Origin          domain.MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  int64
+	ClientMessageID string
+	CreatedAt       time.Time
+	LinkedText      string
+	QuotedJson      string
+	OffBranch       int64
+}
+
+// The messages of a chat since a time, with the whole of each turn they are in and those queued before it that joined a
+// turn since. An assistant's text is only read for the links in it, and a user's content for what it quotes.
+func (q *Queries) ListChatEntryMessages(ctx context.Context, arg ListChatEntryMessagesParams) ([]ListChatEntryMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatEntryMessages, arg.ConversationID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatEntryMessagesRow{}
+	for rows.Next() {
+		var i ListChatEntryMessagesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.TurnID,
+			&i.ReplyTurnID,
+			&i.TurnState,
+			&i.Sequence,
+			&i.Role,
+			&i.Origin,
+			&i.SenderSessionID,
+			&i.AuthoredByUser,
+			&i.ClientMessageID,
+			&i.CreatedAt,
+			&i.LinkedText,
+			&i.QuotedJson,
+			&i.OffBranch,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatWorkMessages = `-- name: ListChatWorkMessages :many
+SELECT CAST(COALESCE(t.promoted_to_turn_id, m.turn_id, '') AS TEXT) AS turn_id, m.origin, m.sender_session_id, m.authored_by_user,
+       CAST(COALESCE(sender.kind, '') AS TEXT) AS sender_kind, m.client_message_id, m.created_at,
+       CAST(COALESCE(t.state, '') AS TEXT) AS turn_state, t.started_at, t.completed_at,
+       CAST(t.promoted_to_turn_id IS NOT NULL AS INTEGER) AS joined
+FROM conversation_messages m
+LEFT JOIN conversation_turns t ON t.id = m.turn_id
+LEFT JOIN sessions sender ON sender.id = m.sender_session_id
+WHERE m.conversation_id = ?1 AND m.role = 'user' AND m.continuation = 0
+  AND t.retry_of_turn_id IS NULL AND COALESCE(t.state, '') <> 'cancelled'
+`
+
+type ListChatWorkMessagesRow struct {
+	TurnID          string
+	Origin          domain.MessageOrigin
+	SenderSessionID string
+	AuthoredByUser  int64
+	SenderKind      string
+	ClientMessageID string
+	CreatedAt       time.Time
+	TurnState       string
+	StartedAt       sql.NullTime
+	CompletedAt     sql.NullTime
+	Joined          int64
+}
+
+// Who sent each message of a chat, the turn it was for, and when it reached the agent. A continuation is no message of its own.
+func (q *Queries) ListChatWorkMessages(ctx context.Context, conversationID string) ([]ListChatWorkMessagesRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkMessages, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatWorkMessagesRow{}
+	for rows.Next() {
+		var i ListChatWorkMessagesRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.Origin,
+			&i.SenderSessionID,
+			&i.AuthoredByUser,
+			&i.SenderKind,
+			&i.ClientMessageID,
+			&i.CreatedAt,
+			&i.TurnState,
+			&i.StartedAt,
+			&i.CompletedAt,
+			&i.Joined,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatWorkSteers = `-- name: ListChatWorkSteers :many
+SELECT CAST(COALESCE(t.promoted_to_turn_id, a.turn_id, '') AS TEXT) AS turn_id, a.detail_json,
+       CAST(COALESCE(sender.kind, '') AS TEXT) AS sender_kind, a.created_at
+FROM conversation_activities a
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+LEFT JOIN sessions sender ON sender.id = json_extract(a.detail_json, '$.senderSessionId')
+WHERE a.conversation_id = ?1 AND a.kind = 'system' AND json_extract(a.detail_json, '$.event') = 'steer'
+`
+
+type ListChatWorkSteersRow struct {
+	TurnID     string
+	DetailJson string
+	SenderKind string
+	CreatedAt  time.Time
+}
+
+// The same for messages sent straight into a running turn.
+func (q *Queries) ListChatWorkSteers(ctx context.Context, conversationID string) ([]ListChatWorkSteersRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkSteers, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatWorkSteersRow{}
+	for rows.Next() {
+		var i ListChatWorkSteersRow
+		if err := rows.Scan(
+			&i.TurnID,
+			&i.DetailJson,
+			&i.SenderKind,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listChatWorkTurns = `-- name: ListChatWorkTurns :many
+SELECT id, requested_at, started_at, CAST(COALESCE(retry_of_turn_id, '') AS TEXT) AS retry_of
+FROM conversation_turns
+WHERE conversation_id = ?1 AND promoted_to_turn_id IS NULL AND (started_at IS NOT NULL OR state = 'running')
+ORDER BY COALESCE(started_at, requested_at), rowid
+`
+
+type ListChatWorkTurnsRow struct {
+	ID          string
+	RequestedAt time.Time
+	StartedAt   sql.NullTime
+	RetryOf     string
+}
+
+// The turns of a chat that began, in the order they ran. One a queued message left to join another is not a turn of its own.
+func (q *Queries) ListChatWorkTurns(ctx context.Context, conversationID string) ([]ListChatWorkTurnsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listChatWorkTurns, conversationID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListChatWorkTurnsRow{}
+	for rows.Next() {
+		var i ListChatWorkTurnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RequestedAt,
+			&i.StartedAt,
+			&i.RetryOf,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listConversationBatchedTurns = `-- name: ListConversationBatchedTurns :many
@@ -1868,6 +2277,14 @@ WHERE member.conversation_id = ?1
         AND loaded.batched_input = 1
         AND loaded.promoted_to_turn_id IS NOT NULL
         AND loaded.batch_delivery_kind != ''
+      UNION
+      SELECT message.turn_id
+      FROM conversation_messages AS message
+      WHERE message.conversation_id = ?1
+        AND message.sequence >= ?2
+        AND message.sequence < ?3
+        AND message.role = 'user'
+        AND message.turn_id IS NOT NULL
   )
 `
 
@@ -1885,8 +2302,9 @@ type ListConversationBatchedTurnsInRangeRow struct {
 }
 
 // The batched turns a page needs: every member of a batch with a message in
-// [from_sequence, before_sequence), so a drain can still find its siblings'
-// human message. Bounded by the page rather than by the whole history.
+// [from_sequence, before_sequence), its leading one included, so a drain can
+// still find its siblings' human message. Bounded by the page rather than by
+// the whole history.
 func (q *Queries) ListConversationBatchedTurnsInRange(ctx context.Context, arg ListConversationBatchedTurnsInRangeParams) ([]ListConversationBatchedTurnsInRangeRow, error) {
 	rows, err := q.db.QueryContext(ctx, listConversationBatchedTurnsInRange, arg.ConversationID, arg.FromSequence, arg.BeforeSequence)
 	if err != nil {
@@ -1945,7 +2363,8 @@ active_path(conversation_id, branch_id, max_sequence) AS (
     WHERE branch.parent_branch_id IS NOT NULL
 )
 SELECT CAST(session_conversation.session_id AS TEXT) AS session_id,
-       conversation_turns.error_message
+       conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.completed_at,
+       conversation_turns.usage_limit_auto_resume
 FROM session_conversation
 JOIN conversation_turns ON conversation_turns.id = (
     SELECT latest.id FROM conversation_turns AS latest
@@ -1973,8 +2392,11 @@ WHERE conversation_turns.state = 'failed'
 `
 
 type ListFailedLatestTurnsRow struct {
-	SessionID    string
-	ErrorMessage string
+	SessionID            string
+	ErrorMessage         string
+	RequestedAt          time.Time
+	CompletedAt          sql.NullTime
+	UsageLimitAutoResume int64
 }
 
 // Sessions in the batch whose latest Chat turn failed, with the provider's
@@ -1991,7 +2413,13 @@ func (q *Queries) ListFailedLatestTurns(ctx context.Context, jsonEach interface{
 	items := []ListFailedLatestTurnsRow{}
 	for rows.Next() {
 		var i ListFailedLatestTurnsRow
-		if err := rows.Scan(&i.SessionID, &i.ErrorMessage); err != nil {
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ErrorMessage,
+			&i.RequestedAt,
+			&i.CompletedAt,
+			&i.UsageLimitAutoResume,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2059,7 +2487,7 @@ func (q *Queries) ListInterruptedSessions(ctx context.Context, jsonEach interfac
 }
 
 const listPendingInteractions = `-- name: ListPendingInteractions :many
-SELECT a.id, a.kind, a.summary FROM conversation_activities a
+SELECT a.id, a.kind, a.summary, a.detail_json FROM conversation_activities a
 JOIN conversations c ON c.id = a.conversation_id
 WHERE (c.session_id = ?1 OR c.current_session_id = ?1)
   AND a.kind IN ('approval', 'user_input') AND a.status = 'pending'
@@ -2067,9 +2495,10 @@ ORDER BY a.sequence
 `
 
 type ListPendingInteractionsRow struct {
-	ID      string
-	Kind    domain.ActivityKind
-	Summary string
+	ID         string
+	Kind       domain.ActivityKind
+	Summary    string
+	DetailJson string
 }
 
 // An orchestrator's conversation belongs to its project: only current_session_id names the session.
@@ -2082,7 +2511,108 @@ func (q *Queries) ListPendingInteractions(ctx context.Context, sessionID *domain
 	items := []ListPendingInteractionsRow{}
 	for rows.Next() {
 		var i ListPendingInteractionsRow
-		if err := rows.Scan(&i.ID, &i.Kind, &i.Summary); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Summary,
+			&i.DetailJson,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listProjectPendingInteractions = `-- name: ListProjectPendingInteractions :many
+SELECT CAST(c.current_session_id AS TEXT) AS session_id, a.id, a.kind, a.summary, a.detail_json, a.created_at,
+       a.request_id
+FROM conversation_activities a
+JOIN conversations c ON c.id = a.conversation_id
+JOIN sessions s ON s.id = c.current_session_id
+LEFT JOIN conversation_turns t ON t.id = a.turn_id
+WHERE s.project_id = ?1 AND s.is_terminated = 0
+  AND a.kind IN ('approval', 'user_input') AND a.status = 'pending' AND t.rolled_back_at IS NULL
+ORDER BY a.created_at, a.id
+`
+
+type ListProjectPendingInteractionsRow struct {
+	SessionID  string
+	ID         string
+	Kind       domain.ActivityKind
+	Summary    string
+	DetailJson string
+	CreatedAt  time.Time
+	RequestID  string
+}
+
+// What the chats of a project's running sessions wait on, oldest first.
+func (q *Queries) ListProjectPendingInteractions(ctx context.Context, projectID *domain.ProjectID) ([]ListProjectPendingInteractionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listProjectPendingInteractions, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListProjectPendingInteractionsRow{}
+	for rows.Next() {
+		var i ListProjectPendingInteractionsRow
+		if err := rows.Scan(
+			&i.SessionID,
+			&i.ID,
+			&i.Kind,
+			&i.Summary,
+			&i.DetailJson,
+			&i.CreatedAt,
+			&i.RequestID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listSettledInteractions = `-- name: ListSettledInteractions :many
+SELECT a.created_at, a.updated_at
+FROM conversation_activities a
+JOIN conversations c ON c.id = a.conversation_id
+WHERE c.current_session_id = ?1 AND a.kind IN ('approval', 'user_input') AND a.status <> 'pending'
+  AND a.updated_at >= ?2
+`
+
+type ListSettledInteractionsParams struct {
+	SessionID *domain.SessionID
+	Since     time.Time
+}
+
+type ListSettledInteractionsRow struct {
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// A settled request is only updated when it is settled, or later when its turn is rolled back.
+func (q *Queries) ListSettledInteractions(ctx context.Context, arg ListSettledInteractionsParams) ([]ListSettledInteractionsRow, error) {
+	rows, err := q.db.QueryContext(ctx, listSettledInteractions, arg.SessionID, arg.Since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListSettledInteractionsRow{}
+	for rows.Next() {
+		var i ListSettledInteractionsRow
+		if err := rows.Scan(&i.CreatedAt, &i.UpdatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -2936,6 +3466,23 @@ func (q *Queries) ReplaceUntouchedConversationProvider(ctx context.Context, arg 
 	return result.RowsAffected()
 }
 
+const requestShown = `-- name: RequestShown :one
+SELECT EXISTS (SELECT 1 FROM conversation_activities a JOIN conversations c ON c.id = a.conversation_id
+WHERE c.session_id = ?1 AND a.request_id = ?2) AS shown
+`
+
+type RequestShownParams struct {
+	SessionID *domain.SessionID
+	RequestID string
+}
+
+func (q *Queries) RequestShown(ctx context.Context, arg RequestShownParams) (bool, error) {
+	row := q.db.QueryRowContext(ctx, requestShown, arg.SessionID, arg.RequestID)
+	var shown bool
+	err := row.Scan(&shown)
+	return shown, err
+}
+
 const requeuePromotedConversationTurn = `-- name: RequeuePromotedConversationTurn :execrows
 UPDATE conversation_turns
 SET state = 'queued', completed_at = NULL, promoted_to_turn_id = NULL
@@ -3125,16 +3672,21 @@ WHERE turn_id = ?1
   AND role = 'assistant'
   AND text != ''
 ORDER BY sequence DESC
-LIMIT 10
+LIMIT ?2
 `
+
+type SelectAssistantMessageTextsForTurnParams struct {
+	TurnID sql.NullString
+	Newest int64
+}
 
 // The texts of a turn's assistant messages, newest first, used as a fallback
 // failure detail when the turn's error_message is empty (e.g. the reviewer
 // settled as completed without submitting a review). Newer messages can be
 // blank or whitespace-only, so the caller picks the first one that is still
 // usable after sanitizing and folding.
-func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, selectAssistantMessageTextsForTurn, turnID)
+func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, arg SelectAssistantMessageTextsForTurnParams) ([]string, error) {
+	rows, err := q.db.QueryContext(ctx, selectAssistantMessageTextsForTurn, arg.TurnID, arg.Newest)
 	if err != nil {
 		return nil, err
 	}
@@ -3157,7 +3709,7 @@ func (q *Queries) SelectAssistantMessageTextsForTurn(ctx context.Context, turnID
 }
 
 const selectAutoResumeConversationTurns = `-- name: SelectAutoResumeConversationTurns :many
-SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort, usage_limit_arm_version, usage_limit_requires_verification FROM conversation_turns
+SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort, usage_limit_arm_version, usage_limit_requires_verification, quick_replies_json FROM conversation_turns
 WHERE usage_limit_auto_resume = 1
 ORDER BY usage_limit_resets_at, id
 `
@@ -3206,6 +3758,7 @@ func (q *Queries) SelectAutoResumeConversationTurns(ctx context.Context) ([]Conv
 			&i.ReasoningEffort,
 			&i.UsageLimitArmVersion,
 			&i.UsageLimitRequiresVerification,
+			&i.QuickRepliesJson,
 		); err != nil {
 			return nil, err
 		}
@@ -3221,7 +3774,7 @@ func (q *Queries) SelectAutoResumeConversationTurns(ctx context.Context) ([]Conv
 }
 
 const selectCompletedEditReplacement = `-- name: SelectCompletedEditReplacement :one
-SELECT t.id, t.conversation_id, t.handled_by_session_id, t.provider_turn_id, t.controller_generation, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at, t.diff_json, t.rolled_back_at, t.plan_json, t.branch_id, t.promotion_started_at, t.promoted_to_turn_id, t.retry_of_turn_id, t.handled_by_review_id, t.usage_limit_resets_at, t.usage_limit_auto_resume, t.usage_limit_resume_error, t.batched_input, t.provider_input_text, t.failure_code, t.batch_delivery_kind, t.batch_delivery_steer_id, t.artifacts_json, t.released_after_sequence, t.released_rank, t.provider_switch_json, t.model, t.reasoning_effort, t.usage_limit_arm_version, t.usage_limit_requires_verification, b.parent_branch_id
+SELECT t.id, t.conversation_id, t.handled_by_session_id, t.provider_turn_id, t.controller_generation, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at, t.diff_json, t.rolled_back_at, t.plan_json, t.branch_id, t.promotion_started_at, t.promoted_to_turn_id, t.retry_of_turn_id, t.handled_by_review_id, t.usage_limit_resets_at, t.usage_limit_auto_resume, t.usage_limit_resume_error, t.batched_input, t.provider_input_text, t.failure_code, t.batch_delivery_kind, t.batch_delivery_steer_id, t.artifacts_json, t.released_after_sequence, t.released_rank, t.provider_switch_json, t.model, t.reasoning_effort, t.usage_limit_arm_version, t.usage_limit_requires_verification, t.quick_replies_json, b.parent_branch_id
 FROM conversation_messages m
 JOIN conversation_turns t ON t.id = m.turn_id
 JOIN conversation_branches b ON b.id = m.branch_id
@@ -3282,6 +3835,7 @@ func (q *Queries) SelectCompletedEditReplacement(ctx context.Context, arg Select
 		&i.ConversationTurn.ReasoningEffort,
 		&i.ConversationTurn.UsageLimitArmVersion,
 		&i.ConversationTurn.UsageLimitRequiresVerification,
+		&i.ConversationTurn.QuickRepliesJson,
 		&i.ParentBranchID,
 	)
 	return i, err
@@ -4494,18 +5048,21 @@ WITH RECURSIVE active_path(branch_id, max_sequence, depth) AS (
     ORDER BY path.depth
     LIMIT 1
 )
-SELECT CAST(COALESCE(MIN(message.sequence), 0) AS INTEGER)
-FROM conversation_messages AS message
-JOIN conversation_turns AS turn ON turn.id = message.turn_id
-JOIN active_path AS path ON path.branch_id = message.branch_id
-CROSS JOIN active_opaque_scope_floor
-WHERE message.conversation_id = ?1
-  AND message.role = 'user'
-  AND message.origin = 'human'
-  AND message.sequence > active_opaque_scope_floor.fork_after_sequence
-  AND turn.provider_turn_id <> ''
-  AND turn.rolled_back_at IS NULL
-  AND (path.max_sequence IS NULL OR message.sequence <= path.max_sequence)
+SELECT CAST(COALESCE((
+    SELECT message.sequence
+    FROM conversation_messages AS message
+    CROSS JOIN conversation_turns AS turn ON turn.id = message.turn_id
+    CROSS JOIN active_path AS path ON path.branch_id = message.branch_id
+    WHERE message.conversation_id = ?1
+      AND message.role = 'user'
+      AND message.origin = 'human'
+      AND message.sequence > (SELECT fork_after_sequence FROM active_opaque_scope_floor)
+      AND turn.provider_turn_id <> ''
+      AND turn.rolled_back_at IS NULL
+      AND (path.max_sequence IS NULL OR message.sequence <= path.max_sequence)
+    ORDER BY message.sequence
+    LIMIT 1
+), 0) AS INTEGER)
 `
 
 // The renderer receives bounded history pages, so it cannot infer a native fork
@@ -4520,15 +5077,16 @@ func (q *Queries) SelectConversationNativeForkAvailableAfterSequence(ctx context
 }
 
 const selectConversationPromptOrigins = `-- name: SelectConversationPromptOrigins :many
-SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin
+SELECT DISTINCT CAST(turn_id AS TEXT) AS turn_id, origin, authored_by_user
 FROM conversation_messages
 WHERE conversation_id = ?1
   AND turn_id IS NOT NULL AND role = 'user' AND origin IN ('human', 'automation')
 `
 
 type SelectConversationPromptOriginsRow struct {
-	TurnID string
-	Origin domain.MessageOrigin
+	TurnID         string
+	Origin         domain.MessageOrigin
+	AuthoredByUser int64
 }
 
 // Prompt eligibility must survive the original message falling outside a page.
@@ -4541,7 +5099,7 @@ func (q *Queries) SelectConversationPromptOrigins(ctx context.Context, conversat
 	items := []SelectConversationPromptOriginsRow{}
 	for rows.Next() {
 		var i SelectConversationPromptOriginsRow
-		if err := rows.Scan(&i.TurnID, &i.Origin); err != nil {
+		if err := rows.Scan(&i.TurnID, &i.Origin, &i.AuthoredByUser); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -4680,7 +5238,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification, conversation_turns.quick_replies_json FROM conversation_turns
 JOIN conversations ON conversations.queue_held_turn_id = conversation_turns.id
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversations.id = ?1
@@ -4730,6 +5288,7 @@ func (q *Queries) SelectConversationQueueHoldTurn(ctx context.Context, conversat
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
@@ -4876,7 +5435,7 @@ func (q *Queries) SelectConversationSteerRetryInputs(ctx context.Context, arg Se
 }
 
 const selectConversationTurnByID = `-- name: SelectConversationTurnByID :one
-SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort, usage_limit_arm_version, usage_limit_requires_verification FROM conversation_turns WHERE id = ? LIMIT 1
+SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort, usage_limit_arm_version, usage_limit_requires_verification, quick_replies_json FROM conversation_turns WHERE id = ? LIMIT 1
 `
 
 func (q *Queries) SelectConversationTurnByID(ctx context.Context, id string) (ConversationTurn, error) {
@@ -4917,12 +5476,13 @@ func (q *Queries) SelectConversationTurnByID(ctx context.Context, id string) (Co
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
 
 const selectConversationTurnByProviderID = `-- name: SelectConversationTurnByProviderID :one
-SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort, usage_limit_arm_version, usage_limit_requires_verification FROM conversation_turns
+SELECT id, conversation_id, handled_by_session_id, provider_turn_id, controller_generation, state, error_message, requested_at, started_at, completed_at, diff_json, rolled_back_at, plan_json, branch_id, promotion_started_at, promoted_to_turn_id, retry_of_turn_id, handled_by_review_id, usage_limit_resets_at, usage_limit_auto_resume, usage_limit_resume_error, batched_input, provider_input_text, failure_code, batch_delivery_kind, batch_delivery_steer_id, artifacts_json, released_after_sequence, released_rank, provider_switch_json, model, reasoning_effort, usage_limit_arm_version, usage_limit_requires_verification, quick_replies_json FROM conversation_turns
 WHERE conversation_id = ? AND provider_turn_id = ? AND provider_turn_id <> ''
 LIMIT 1
 `
@@ -4972,6 +5532,7 @@ func (q *Queries) SelectConversationTurnByProviderID(ctx context.Context, arg Se
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
@@ -4992,7 +5553,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification, conversation_turns.quick_replies_json FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
   AND conversation_turns.promoted_to_turn_id IS NULL
@@ -5059,6 +5620,7 @@ func (q *Queries) SelectConversationTurns(ctx context.Context, conversationID st
 			&i.ReasoningEffort,
 			&i.UsageLimitArmVersion,
 			&i.UsageLimitRequiresVerification,
+			&i.QuickRepliesJson,
 		); err != nil {
 			return nil, err
 		}
@@ -5089,7 +5651,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification,
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification, conversation_turns.quick_replies_json,
        EXISTS (
            SELECT 1 FROM conversation_turns AS retry
            WHERE retry.conversation_id = conversation_turns.conversation_id
@@ -5106,7 +5668,13 @@ SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_t
            WHERE event.turn_id = conversation_turns.id
              AND event.conversation_id = conversation_turns.conversation_id
              AND event.role = 'user' AND event.origin = 'automation'
-       ) AS has_event_prompt
+       ) AS has_event_prompt,
+       EXISTS (
+           SELECT 1 FROM conversation_messages AS unauthored
+           WHERE unauthored.turn_id = conversation_turns.id
+             AND unauthored.conversation_id = conversation_turns.conversation_id
+             AND unauthored.role = 'user' AND unauthored.origin = 'automation' AND unauthored.authored_by_user = 0
+       ) AS has_unauthored_prompt
 FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
@@ -5148,10 +5716,11 @@ type SelectConversationTurnsPageParams struct {
 }
 
 type SelectConversationTurnsPageRow struct {
-	ConversationTurn ConversationTurn
-	HasRetryAttempt  bool
-	HasHumanPrompt   bool
-	HasEventPrompt   bool
+	ConversationTurn    ConversationTurn
+	HasRetryAttempt     bool
+	HasHumanPrompt      bool
+	HasEventPrompt      bool
+	HasUnauthoredPrompt bool
 }
 
 // Turns represented by one bounded timeline page. Active turns are included
@@ -5202,9 +5771,11 @@ func (q *Queries) SelectConversationTurnsPage(ctx context.Context, arg SelectCon
 			&i.ConversationTurn.ReasoningEffort,
 			&i.ConversationTurn.UsageLimitArmVersion,
 			&i.ConversationTurn.UsageLimitRequiresVerification,
+			&i.ConversationTurn.QuickRepliesJson,
 			&i.HasRetryAttempt,
 			&i.HasHumanPrompt,
 			&i.HasEventPrompt,
+			&i.HasUnauthoredPrompt,
 		); err != nil {
 			return nil, err
 		}
@@ -5316,15 +5887,36 @@ WHERE message.turn_id = ?1
     SELECT MAX(activity.sequence) FROM conversation_activities AS activity
     WHERE activity.turn_id = message.turn_id
       AND activity.kind IN ('command', 'file_change', 'mcp_tool', 'ao_action', 'approval', 'user_input')
+      AND NOT (CAST(?2 AS BOOLEAN) AND activity.kind = 'mcp_tool' AND activity.summary IN (/*SLICE:quick_reply_calls*/?))
   ), 0)
 ORDER BY message.sequence ASC
 `
 
+type SelectFinalAssistantTextsForTurnParams struct {
+	TurnID           sql.NullString
+	SkipQuickReplies bool
+	QuickReplyCalls  []string
+}
+
 // The texts of a turn's assistant messages after its last tool call, oldest
 // first: what the turn ended by saying. Narration before a tool call is not
 // part of it, nor are usage, reasoning or system rows, which can come later.
-func (q *Queries) SelectFinalAssistantTextsForTurn(ctx context.Context, turnID sql.NullString) ([]string, error) {
-	rows, err := q.db.QueryContext(ctx, selectFinalAssistantTextsForTurn, turnID)
+// With skip_quick_replies, offering quick replies (quick_reply_calls, never empty)
+// does not count as a tool call.
+func (q *Queries) SelectFinalAssistantTextsForTurn(ctx context.Context, arg SelectFinalAssistantTextsForTurnParams) ([]string, error) {
+	query := selectFinalAssistantTextsForTurn
+	var queryParams []interface{}
+	queryParams = append(queryParams, arg.TurnID)
+	queryParams = append(queryParams, arg.SkipQuickReplies)
+	if len(arg.QuickReplyCalls) > 0 {
+		for _, v := range arg.QuickReplyCalls {
+			queryParams = append(queryParams, v)
+		}
+		query = strings.Replace(query, "/*SLICE:quick_reply_calls*/?", strings.Repeat(",?", len(arg.QuickReplyCalls))[1:], 1)
+	} else {
+		query = strings.Replace(query, "/*SLICE:quick_reply_calls*/?", "NULL", 1)
+	}
+	rows, err := q.db.QueryContext(ctx, query, queryParams...)
 	if err != nil {
 		return nil, err
 	}
@@ -5393,7 +5985,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification, conversation_turns.quick_replies_json FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
   AND conversation_turns.state NOT IN ('queued', 'cancelled')
@@ -5451,6 +6043,7 @@ func (q *Queries) SelectLatestAutoResumeConversationTurn(ctx context.Context, co
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
@@ -5471,7 +6064,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification, conversation_turns.quick_replies_json FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
   AND conversation_turns.promoted_to_turn_id IS NULL
@@ -5531,6 +6124,7 @@ func (q *Queries) SelectLatestConversationTurn(ctx context.Context, conversation
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
@@ -5551,7 +6145,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification FROM conversation_turns
+SELECT conversation_turns.id, conversation_turns.conversation_id, conversation_turns.handled_by_session_id, conversation_turns.provider_turn_id, conversation_turns.controller_generation, conversation_turns.state, conversation_turns.error_message, conversation_turns.requested_at, conversation_turns.started_at, conversation_turns.completed_at, conversation_turns.diff_json, conversation_turns.rolled_back_at, conversation_turns.plan_json, conversation_turns.branch_id, conversation_turns.promotion_started_at, conversation_turns.promoted_to_turn_id, conversation_turns.retry_of_turn_id, conversation_turns.handled_by_review_id, conversation_turns.usage_limit_resets_at, conversation_turns.usage_limit_auto_resume, conversation_turns.usage_limit_resume_error, conversation_turns.batched_input, conversation_turns.provider_input_text, conversation_turns.failure_code, conversation_turns.batch_delivery_kind, conversation_turns.batch_delivery_steer_id, conversation_turns.artifacts_json, conversation_turns.released_after_sequence, conversation_turns.released_rank, conversation_turns.provider_switch_json, conversation_turns.model, conversation_turns.reasoning_effort, conversation_turns.usage_limit_arm_version, conversation_turns.usage_limit_requires_verification, conversation_turns.quick_replies_json FROM conversation_turns
 JOIN active_path AS path ON path.branch_id = conversation_turns.branch_id
 WHERE conversation_turns.conversation_id = ?1
   AND conversation_turns.promoted_to_turn_id IS NULL
@@ -5613,6 +6207,7 @@ func (q *Queries) SelectLatestSettledConversationTurn(ctx context.Context, conve
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
@@ -5701,7 +6296,7 @@ WITH RECURSIVE active_path(branch_id, max_sequence) AS (
     JOIN conversation_branches AS branch ON branch.id = path.branch_id
     WHERE branch.parent_branch_id IS NOT NULL
 )
-SELECT conversation_activities.id, conversation_activities.conversation_id, conversation_activities.turn_id, conversation_activities.sequence, conversation_activities.revision, conversation_activities.kind, conversation_activities.status, conversation_activities.summary, conversation_activities.detail_json, conversation_activities.request_id, conversation_activities.provider_item_id, conversation_activities.created_at, conversation_activities.updated_at, conversation_activities.command_output, conversation_activities.command_output_truncated, conversation_activities.streamed_text, conversation_activities.streamed_text_truncated, conversation_activities.branch_id FROM conversation_activities
+SELECT conversation_activities.id, conversation_activities.conversation_id, conversation_activities.turn_id, conversation_activities.sequence, conversation_activities.revision, conversation_activities.kind, conversation_activities.status, conversation_activities.summary, conversation_activities.detail_json, conversation_activities.request_id, conversation_activities.provider_item_id, conversation_activities.created_at, conversation_activities.updated_at, conversation_activities.command_output, conversation_activities.command_output_truncated, conversation_activities.streamed_text, conversation_activities.streamed_text_truncated, conversation_activities.branch_id FROM conversation_activities INDEXED BY idx_conversation_activities_pending
 JOIN active_path AS path ON path.branch_id = conversation_activities.branch_id
 WHERE conversation_activities.conversation_id = ?1
   AND conversation_activities.kind = 'user_input'
@@ -5850,6 +6445,31 @@ func (q *Queries) SelectPromotedTurnSteer(ctx context.Context, arg SelectPromote
 	var i SelectPromotedTurnSteerRow
 	err := row.Scan(&i.ID, &i.ProviderTurnID)
 	return i, err
+}
+
+const selectProviderEventWindowEnd = `-- name: SelectProviderEventWindowEnd :one
+SELECT id FROM (
+    SELECT id, received_at FROM conversation_provider_events
+    WHERE id > ?1
+    ORDER BY id
+    LIMIT ?2
+)
+WHERE received_at < ?3
+ORDER BY id DESC
+LIMIT 1
+`
+
+type SelectProviderEventWindowEndParams struct {
+	AfterID    int64
+	WindowRows int64
+	Before     time.Time
+}
+
+func (q *Queries) SelectProviderEventWindowEnd(ctx context.Context, arg SelectProviderEventWindowEndParams) (int64, error) {
+	row := q.db.QueryRowContext(ctx, selectProviderEventWindowEnd, arg.AfterID, arg.WindowRows, arg.Before)
+	var id int64
+	err := row.Scan(&id)
+	return id, err
 }
 
 const selectProvisioningConversationsForSession = `-- name: SelectProvisioningConversationsForSession :many
@@ -6062,6 +6682,7 @@ const selectReservedConversationTurnForPromotion = `-- name: SelectReservedConve
 SELECT conversation_turns.id,
        conversation_messages.text,
        conversation_messages.client_message_id,
+       conversation_messages.revision,
        conversation_messages.origin,
        conversation_messages.authored_by_user,
        conversation_messages.delivery_content_json,
@@ -6089,6 +6710,7 @@ type SelectReservedConversationTurnForPromotionRow struct {
 	ID                  string
 	Text                string
 	ClientMessageID     string
+	Revision            int64
 	Origin              domain.MessageOrigin
 	AuthoredByUser      int64
 	DeliveryContentJson string
@@ -6107,6 +6729,7 @@ func (q *Queries) SelectReservedConversationTurnForPromotion(ctx context.Context
 		&i.ID,
 		&i.Text,
 		&i.ClientMessageID,
+		&i.Revision,
 		&i.Origin,
 		&i.AuthoredByUser,
 		&i.DeliveryContentJson,
@@ -6369,6 +6992,9 @@ WHERE turn_id = ?1
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
            AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%')
 `
 
 // Where the user's own message first joined a turn while it ran; 0 when none did.
@@ -6407,6 +7033,9 @@ WHERE turn_id = ?1
   AND (json_extract(detail_json, '$.authoredByUser') = 1
        OR (json_extract(detail_json, '$.origin') = 'human'
            AND COALESCE(json_extract(detail_json, '$.senderSessionId'), '') = ''))
+  AND NOT EXISTS (
+    SELECT 1 FROM json_each(detail_json, '$.content') AS block
+    WHERE json_extract(block.value, '$.excerpt.reference.id') LIKE 'bot-reaction:%')
 `
 
 // Where the user's own latest message joined a turn while it ran; 0 when none did.
@@ -6599,7 +7228,7 @@ func (q *Queries) SelectTurnUserSteers(ctx context.Context, arg SelectTurnUserSt
 }
 
 const selectVerifiedAuthenticationTurn = `-- name: SelectVerifiedAuthenticationTurn :one
-SELECT t.id, t.conversation_id, t.handled_by_session_id, t.provider_turn_id, t.controller_generation, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at, t.diff_json, t.rolled_back_at, t.plan_json, t.branch_id, t.promotion_started_at, t.promoted_to_turn_id, t.retry_of_turn_id, t.handled_by_review_id, t.usage_limit_resets_at, t.usage_limit_auto_resume, t.usage_limit_resume_error, t.batched_input, t.provider_input_text, t.failure_code, t.batch_delivery_kind, t.batch_delivery_steer_id, t.artifacts_json, t.released_after_sequence, t.released_rank, t.provider_switch_json, t.model, t.reasoning_effort, t.usage_limit_arm_version, t.usage_limit_requires_verification FROM conversation_turns t
+SELECT t.id, t.conversation_id, t.handled_by_session_id, t.provider_turn_id, t.controller_generation, t.state, t.error_message, t.requested_at, t.started_at, t.completed_at, t.diff_json, t.rolled_back_at, t.plan_json, t.branch_id, t.promotion_started_at, t.promoted_to_turn_id, t.retry_of_turn_id, t.handled_by_review_id, t.usage_limit_resets_at, t.usage_limit_auto_resume, t.usage_limit_resume_error, t.batched_input, t.provider_input_text, t.failure_code, t.batch_delivery_kind, t.batch_delivery_steer_id, t.artifacts_json, t.released_after_sequence, t.released_rank, t.provider_switch_json, t.model, t.reasoning_effort, t.usage_limit_arm_version, t.usage_limit_requires_verification, t.quick_replies_json FROM conversation_turns t
 JOIN conversations c ON c.id = t.conversation_id
 WHERE t.conversation_id = ?1
   AND t.controller_generation = COALESCE(
@@ -6609,12 +7238,14 @@ WHERE t.conversation_id = ?1
   AND t.branch_id = c.active_branch_id
   AND t.state = 'completed' AND t.rolled_back_at IS NULL
   AND t.provider_turn_id <> ''
-  AND EXISTS (
-    SELECT 1 FROM conversation_provider_events e
-    JOIN conversation_branches b ON b.id = c.active_branch_id
-    WHERE e.conversation_id = c.id AND e.branch_id = c.active_branch_id
+  AND t.provider_turn_id IN (
+    SELECT json_extract(e.payload_json, '$.providerTurnId')
+    FROM conversations owner
+    JOIN conversation_branches b ON b.id = owner.active_branch_id
+    JOIN conversation_provider_events e ON e.branch_id = b.id AND e.conversation_id = owner.id
+    WHERE owner.id = ?1
       AND e.method = 'turn.completed'
-      AND json_extract(e.payload_json, '$.providerTurnId') = t.provider_turn_id
+      AND (?3 = '' OR json_extract(e.payload_json, '$.providerTurnId') = ?3)
       AND json_extract(e.payload_json, '$.turnState') = 'completed'
       AND json_extract(e.payload_json, '$.error') IS NULL
       AND COALESCE(json_extract(e.payload_json, '$.providerConversationId'), '') IN ('', b.provider_conversation_id)
@@ -6677,6 +7308,7 @@ func (q *Queries) SelectVerifiedAuthenticationTurn(ctx context.Context, arg Sele
 		&i.ReasoningEffort,
 		&i.UsageLimitArmVersion,
 		&i.UsageLimitRequiresVerification,
+		&i.QuickRepliesJson,
 	)
 	return i, err
 }
@@ -6720,7 +7352,7 @@ func (q *Queries) SetConversationPlanActivitySuperseded(ctx context.Context, arg
 const setConversationProviderInputText = `-- name: SetConversationProviderInputText :execrows
 UPDATE conversation_turns
 SET provider_input_text = ?
-WHERE id = ? AND state IN ('queued', 'running', 'completed') AND provider_input_text = ''
+WHERE id = ? AND (state = 'queued' OR (state IN ('running', 'completed') AND provider_input_text = ''))
 `
 
 type SetConversationProviderInputTextParams struct {
@@ -7511,6 +8143,32 @@ func (q *Queries) UpdateConversationTurnPlan(ctx context.Context, arg UpdateConv
 	return result.RowsAffected()
 }
 
+const updateConversationTurnQuickReplies = `-- name: UpdateConversationTurnQuickReplies :execrows
+UPDATE conversation_turns
+SET quick_replies_json = json_set(CAST(?1 AS TEXT), '$.sequence',
+    (SELECT c.latest_sequence FROM conversations c WHERE c.id = conversation_turns.conversation_id))
+WHERE conversation_id = ?2 AND provider_turn_id = ?3 AND provider_turn_id <> ''
+`
+
+type UpdateConversationTurnQuickRepliesParams struct {
+	QuickRepliesJson string
+	ConversationID   string
+	ProviderTurnID   string
+}
+
+// Record the one-click replies offered with a turn's message, replacing earlier ones,
+// with where the conversation was: a later message of the user's makes them stale.
+// execrows so the caller can tell "recorded" from "no such turn".
+// NOTE: keep these comments ASCII. sqlc locates its star-expansion edits by byte
+// offset, so a multi-byte character here silently corrupts later queries.
+func (q *Queries) UpdateConversationTurnQuickReplies(ctx context.Context, arg UpdateConversationTurnQuickRepliesParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updateConversationTurnQuickReplies, arg.QuickRepliesJson, arg.ConversationID, arg.ProviderTurnID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
 const updateConversationTurnSettings = `-- name: UpdateConversationTurnSettings :exec
 UPDATE conversations
 SET model = ?1, reasoning_effort = ?2,
@@ -7596,6 +8254,41 @@ func (q *Queries) UpdateConversationUsage(ctx context.Context, arg UpdateConvers
 		arg.ID,
 	)
 	return err
+}
+
+const updatePendingConversationInput = `-- name: UpdatePendingConversationInput :execrows
+UPDATE conversation_activities
+SET summary = ?1,
+    detail_json = ?2,
+    revision = revision + 1,
+    updated_at = ?3
+WHERE conversation_id = ?4
+  AND request_id = ?5
+  AND request_id <> ''
+  AND kind = 'user_input'
+  AND status = 'pending'
+`
+
+type UpdatePendingConversationInputParams struct {
+	Summary        string
+	DetailJson     string
+	UpdatedAt      time.Time
+	ConversationID string
+	RequestID      string
+}
+
+func (q *Queries) UpdatePendingConversationInput(ctx context.Context, arg UpdatePendingConversationInputParams) (int64, error) {
+	result, err := q.db.ExecContext(ctx, updatePendingConversationInput,
+		arg.Summary,
+		arg.DetailJson,
+		arg.UpdatedAt,
+		arg.ConversationID,
+		arg.RequestID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 const updateQueuedConversationMessageText = `-- name: UpdateQueuedConversationMessageText :execrows

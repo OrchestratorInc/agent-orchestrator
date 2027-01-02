@@ -50,6 +50,31 @@ func TestInterruptTUIPreservesNativeCancelKey(t *testing.T) {
 	}
 }
 
+type questionCancelAgent struct{ semanticSignalingAgent }
+
+func (questionCancelAgent) QuestionCancelInput() string { return "\x1b" }
+
+func TestSwitchCancelsAWaitingQuestionWithItsOwnKey(t *testing.T) {
+	for state, wantInput := range map[domain.ActivityState]string{
+		domain.ActivityWaitingInput: "\x1b",
+		domain.ActivityBlocked:      "\x1b",
+		domain.ActivityActive:       "",
+	} {
+		st := newFakeStore()
+		rec := domain.SessionRecord{ID: "asks", Harness: domain.HarnessClaudeCode, Mode: domain.SessionModeTUI,
+			Activity: domain.Activity{State: state}, Metadata: domain.SessionMetadata{RuntimeHandleID: "pane-1"}}
+		st.sessions[rec.ID] = rec
+		rt := &rawInterruptRuntime{}
+		manager := &Manager{store: st, runtime: rt, agents: singleAgent{questionCancelAgent{}}}
+		if err := manager.cancelTerminalTurn(t.Context(), rec); err != nil {
+			t.Fatal(err)
+		}
+		if rt.input != wantInput || (len(rt.interrupts) == 0) != (wantInput != "") {
+			t.Fatalf("%s: input = %q, interrupts = %v", state, rt.input, rt.interrupts)
+		}
+	}
+}
+
 // interruptOnlyRuntime can send the generic interrupt but has no raw input
 // route, so a native cancel key cannot be delivered through it.
 type interruptOnlyRuntime struct {

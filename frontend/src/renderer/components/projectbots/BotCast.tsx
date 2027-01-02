@@ -11,7 +11,7 @@ import { AgentAvatar } from "../AgentAvatar";
 import { BotMascot } from "../bots/BotMascot";
 import { FollowUpFiredLabel } from "../bots/OrchestratorFollowUpLine";
 import { BotWorkingBubble, type WorkingPhrase } from "../chat/BotWorkingBubble";
-import { REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
+import { bubbleColumnRef, REPLY_BUBBLE_CLASS } from "../chat/chatBubble";
 import { humanBubbleClass } from "../chat/ChatTimelineItems";
 import { PULL_REQUEST_CHIP_CLASS } from "../chat/PullRequestLink";
 import { WorkingSweep } from "../chat/WorkingSweep";
@@ -23,7 +23,7 @@ const CAST = [
 	{ name: "Pico", look: "teal.pianist" },
 	{ name: "Otto", look: "amber.drummer" },
 	{ name: "Lyra", look: "violet.arranger" },
-	{ name: "Remy", look: "orange.guitarist" },
+	{ name: "Remy", look: "lime.guitarist" },
 	{ name: "Echo", look: "green.listener" },
 	{ name: "Juno", look: "red" },
 	{ name: "Mika", look: "blue.tuner" },
@@ -36,7 +36,7 @@ const CAST = [
 	{ name: "Kip", look: "amber.tuner" },
 	{ name: "Zola", look: "pink.pianist" },
 	{ name: "Ravi", look: "blue.guitarist" },
-	{ name: "Tess", look: "orange.arranger" },
+	{ name: "Tess", look: "lime.arranger" },
 	{ name: "Milo", look: "violet.listener" },
 	{ name: "Cleo", look: "red.trumpeter" },
 	{ name: "Gus", look: "green.crash" },
@@ -134,12 +134,11 @@ function WorkerCard({ name, working }: { name: string; working: boolean }) {
 	);
 }
 
-function Reply({ above, below, children }: { above?: boolean; below?: boolean; children: ReactNode }) {
+function Reply({ children }: { children: ReactNode }) {
 	return (
 		<div data-bubble-row="" className="flex">
 			<div
-				data-bubble-join-above={above ? "" : undefined}
-				data-bubble-join-below={below ? "" : undefined}
+				data-bubble-side="bot"
 				className={cn("chat-reply-enter", REPLY_BUBBLE_CLASS)}
 			>
 				{children}
@@ -172,8 +171,8 @@ function SceneReplies({ scene, step }: { scene: Scene; step: number }) {
 							<WorkerCard name={t("projectBots.intro.demo.reposDocs")} working={step < 3} />
 						</div>
 					) : null}
-					{step >= 2 ? <Reply below={step >= 3}>{t("projectBots.intro.demo.reposStarted")}</Reply> : null}
-					{step >= 3 ? <Reply above><Trans t={t} i18nKey="projectBots.intro.demo.reposReady" components={pr} /></Reply> : null}
+					{step >= 2 ? <Reply>{t("projectBots.intro.demo.reposStarted")}</Reply> : null}
+					{step >= 3 ? <Reply><Trans t={t} i18nKey="projectBots.intro.demo.reposReady" components={pr} /></Reply> : null}
 				</>
 			);
 		case "watches":
@@ -192,15 +191,15 @@ function SceneReplies({ scene, step }: { scene: Scene; step: number }) {
 		case "routines":
 			return (
 				<>
-					{step >= 1 ? <Reply below={step >= 2}>{t("projectBots.intro.demo.routineSet")}</Reply> : null}
-					{step >= 2 ? <Reply above>{t("projectBots.intro.demo.result")}</Reply> : null}
+					{step >= 1 ? <Reply>{t("projectBots.intro.demo.routineSet")}</Reply> : null}
+					{step >= 2 ? <Reply>{t("projectBots.intro.demo.result")}</Reply> : null}
 				</>
 			);
 		case "objective":
 			return (
 				<>
-					{step >= 1 ? <Reply below={step >= 2}><Trans t={t} i18nKey="projectBots.intro.demo.objectiveTested" components={pr} /></Reply> : null}
-					{step >= 2 ? <Reply above>{t("projectBots.intro.demo.objectiveAsk")}</Reply> : null}
+					{step >= 1 ? <Reply><Trans t={t} i18nKey="projectBots.intro.demo.objectiveTested" components={pr} /></Reply> : null}
+					{step >= 2 ? <Reply>{t("projectBots.intro.demo.objectiveAsk")}</Reply> : null}
 				</>
 			);
 	}
@@ -242,7 +241,7 @@ function ChatPage({ bot, chat }: { bot: (typeof CAST)[number]; chat: Chat }) {
 	return (
 		<div data-bot-bubbles="" style={{ "--bot-bubble": botBubbleColorVar(bot.look) } as CSSProperties}>
 			<div data-bubble-turn="" className="px-5 pt-4">
-				<div key={scene} data-bubble-stack="" className="flex flex-col">
+				<div key={scene} data-bubble-stack="" ref={bubbleColumnRef} className="flex flex-col">
 					{ask && chat.asked ? (
 						<div data-bubble-user="" className="flex justify-end">
 							<div className={humanBubbleClass()}>{t(ask)}</div>

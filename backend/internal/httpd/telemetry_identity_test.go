@@ -51,6 +51,13 @@ func TestTelemetryIdentityRoutes(t *testing.T) {
 		return out
 	}
 
+	localOnly := httptest.NewRecorder()
+	NewRouterWithControl(config.Config{DataDir: dir, LocalOnly: true}, discardLogger(), nil, APIDeps{TelemetryIdentity: ident}, ControlDeps{}).
+		ServeHTTP(localOnly, httptest.NewRequest(http.MethodGet, "http://127.0.0.1:3001/api/v1/telemetry/identity", nil))
+	if body := localOnly.Body.String(); !strings.Contains(body, `"optedOut":true`) || strings.Contains(body, ident.InstallID()) {
+		t.Fatalf("Local only identity = %s", body)
+	}
+
 	// Install ID until someone signs in.
 	if got := get(); got["distinctId"] != ident.Snapshot().InstallID || got["installId"] != ident.InstallID() || got["optedOut"] != false || got["lifetimeSessions"] != float64(3) || got["lifetimeWorkSessions"] != float64(0) {
 		t.Fatalf("anonymous identity = %#v", got)

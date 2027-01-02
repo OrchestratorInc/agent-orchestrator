@@ -117,6 +117,7 @@ export function cloudOrchestratorLink(session: CloudSession, projectName: string
 		harness: session.harness,
 		mode: session.interfaceMode === "tui" ? "tui" : "chat",
 		updatedAt: session.updatedAt,
+		readAt: session.readAt ?? null,
 		runtimeState: session.runtimeState ?? session.observedState ?? null,
 		hasRuntime: session.runtimeConnected,
 		isTerminal: session.isTerminated,
@@ -149,10 +150,10 @@ export type CloudEnvironment = {
 /** Reuse a mapped row while its source is unchanged, so a poll re-renders only rows that moved. */
 function stableRows<S extends { id: string }, R>() {
 	let cache = new Map<string, { key: string; row: R }>();
-	return (sources: readonly S[], map: (source: S) => R, extra = ""): R[] => {
+	return (sources: readonly S[], map: (source: S) => R, extra?: (source: S) => unknown): R[] => {
 		const next = new Map<string, { key: string; row: R }>();
 		const rows = sources.map((source) => {
-			const key = JSON.stringify(source) + extra;
+			const key = JSON.stringify(extra ? [source, extra(source)] : source);
 			const old = cache.get(source.id);
 			const entry = old?.key === key ? old : { key, row: map(source) };
 			next.set(source.id, entry);
@@ -195,7 +196,7 @@ export function createCloudEnvironment() {
 			orchestrators: orchestratorRows(
 				sessions.filter((session) => session.kind === "orchestrator" && !session.isTerminated),
 				(session) => cloudOrchestratorLink(session, names.get(session.projectId) ?? "Project", identities.get(session.projectId)),
-				JSON.stringify([...names, ...identities]),
+				(session) => [names.get(session.projectId), identities.get(session.projectId)],
 			),
 		};
 	};

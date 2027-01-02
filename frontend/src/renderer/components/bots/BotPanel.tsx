@@ -197,7 +197,7 @@ function RoutinesSection() {
 							</span>
 							<span className="flex min-w-0 flex-1 flex-col gap-0.5">
 								<span className={cn("truncate text-sm font-medium", routine.paused ? "text-muted-foreground" : "text-foreground")}>{routine.name}</span>
-								<span className="truncate text-xs text-muted-foreground">
+								<span className="text-xs text-muted-foreground">
 									{routine.scheduleText}
 									{routine.paused ? ` · ${t("projectBots.routines.paused")}` : null}
 								</span>

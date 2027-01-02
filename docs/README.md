@@ -22,7 +22,7 @@ Coding agents start at [AGENTS.md](../AGENTS.md): repo map, checks and hard rule
 | [backend-code-structure.md](backend-code-structure.md) | Package ownership rules for the Go backend: domain, services, ports, adapters, storage, HTTP, CLI, and daemon wiring. |
 | [cli/README.md](cli/README.md)                         | CLI commands and daemon control surface.                                                                              |
 | [self-hosted-remote.md](self-hosted-remote.md)         | Set up a VM as a remote host and link it to an AO account (by hand or as an agent over SSH), client workflow, security boundary, and current limits. |
-| [bots-retirement.md](bots-retirement.md)               | What the bots retirement removes, what to save before upgrading, and how to recreate a bot as an Orchestrator V2 project. |
+| [bots-retirement.md](bots-retirement.md)               | How bots continue in Orchestrator V2, what the upgrade removes from standalone bots, what to save first, and how to recreate one as a project. |
 | [development.md](development.md)                       | Prerequisites, build steps, running tests, and troubleshooting for local development.                                 |
 | [daemon-environment.md](daemon-environment.md)         | How the desktop app resolves the login-shell environment for the daemon it starts. |
 | [adr/](adr/)                                           | Decision records: why a boundary exists. |

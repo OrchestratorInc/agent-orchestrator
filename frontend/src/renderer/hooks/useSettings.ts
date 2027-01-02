@@ -8,7 +8,8 @@
 
 import { type Query, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
-import { apiClient, apiErrorMessage } from "../lib/api-client";
+import { useEffect } from "react";
+import { apiClient, apiErrorMessage, hasTrustedApiBaseUrl, subscribeApiBaseUrl } from "../lib/api-client";
 import { getEventsConnectionState } from "../lib/events-connection";
 import { backgroundCIClient, clientForHost } from "../lib/host-clients";
 import { setArchiveOnMergeSnapshot } from "../lib/archive-on-merge-snapshot";
@@ -54,8 +55,11 @@ export interface Settings {
 	claudeInChrome?: "follow" | "on" | "off";
 	/** Orchestrator attribution beta: new sessions credit Orchestrator on commits and PRs. */
 	commitAttribution?: boolean;
+	moreArtifacts?: boolean;
 	/** Every agent gets the user's skills it does not load itself. */
 	skillSharing?: boolean;
+	/** Agents can run scripts in the Browser panel. Absent where the switch would do nothing. */
+	browserScripts?: boolean;
 	/** A worker session is archived once all its pull requests merge. */
 	archiveOnMerge?: boolean;
 	backgroundCi?: boolean;
@@ -68,6 +72,8 @@ export interface Settings {
 	/** Days an archived session with a released worktree is kept before the daemon deletes it; 0 keeps it. */
 	sessionRetentionDays?: number;
 	accountHandoff?: boolean;
+	localOnly?: boolean;
+	localOnlyForced?: boolean;
 }
 
 const settingsReadTimeoutMs = 10_000;
@@ -121,8 +127,10 @@ export function settingsQueryOptions(hostId?: string) {
 				claudeInChrome: data?.claudeInChrome ?? "follow",
 				// A daemon that predates the beta never adds attribution.
 				commitAttribution: data?.commitAttribution ?? false,
+				moreArtifacts: data?.moreArtifacts ?? false,
 				// Absent on a daemon that predates the setting, which hides the row.
 				skillSharing: data?.skillSharing,
+				browserScripts: data?.browserScripts ?? undefined,
 				// Absent on a daemon that predates the setting, which hides the row.
 				archiveOnMerge: data?.archiveOnMerge,
 				// Absent on a daemon that predates the setting, which hides the row.
@@ -135,6 +143,8 @@ export function settingsQueryOptions(hostId?: string) {
 				// Absent on a daemon that predates retention, which keeps every session.
 				sessionRetentionDays: data?.sessionRetentionDays,
 				accountHandoff: data?.accountHandoff ?? false,
+				localOnly: data?.localOnly,
+				localOnlyForced: data?.localOnlyForced,
 			};
 		},
 	};
@@ -171,10 +181,21 @@ export function useSettings(hostId?: string, enabled = true) {
 }
 
 /**
- * Drives the local settings poll from one place. Mounted once by the shell; it
+ * Drives the local settings poll from one place. Mounted once at the root; it
  * never re-renders its host (notifyOnChangeProps: []), it only keeps the timer.
  */
 export function useSettingsPolling() {
+	const queryClient = useQueryClient();
+	useEffect(() => {
+		// A read from before the daemon's address was known waits out its retries, up to 16 s: read again once it is.
+		const readNow = (addressChanged: boolean) => {
+			const state = queryClient.getQueryState(settingsQueryKey);
+			if (!hasTrustedApiBaseUrl() || !state || state.data !== undefined || (!addressChanged && state.fetchFailureCount === 0)) return;
+			void queryClient.cancelQueries({ queryKey: settingsQueryKey, exact: true }).then(() => queryClient.refetchQueries({ queryKey: settingsQueryKey, exact: true }));
+		};
+		readNow(false);
+		return subscribeApiBaseUrl(() => readNow(true));
+	}, [queryClient]);
 	useQuery({ ...settingsQueryOptions(), refetchInterval: settingsRefetchInterval, notifyOnChangeProps: [] });
 }
 
@@ -322,12 +343,11 @@ export function useUpdateCommitAttribution() {
 	};
 }
 
-/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
-export function useUpdateSkillSharing() {
+function useSettingSwitch(path: "/api/v1/settings/skill-sharing" | "/api/v1/settings/browser-scripts" | "/api/v1/settings/more-artifacts") {
 	const queryClient = useQueryClient();
 	const mutation = useMutation({
 		mutationFn: async (enabled: boolean) => {
-			const { data, error } = await apiClient.PATCH("/api/v1/settings/skill-sharing", {
+			const { data, error } = await apiClient.PATCH(path, {
 				body: { enabled },
 			});
 			if (error) throw error;
@@ -343,6 +363,15 @@ export function useUpdateSkillSharing() {
 		error: mutation.error ? apiErrorMessage(mutation.error) : undefined,
 	};
 }
+
+/** Switches sharing the user's skills with every agent. A running session follows at its next resume. */
+export const useUpdateSkillSharing = () => useSettingSwitch("/api/v1/settings/skill-sharing");
+
+/** Switches agents' browser scripts, from the next browser command. */
+export const useUpdateBrowserScripts = () => useSettingSwitch("/api/v1/settings/browser-scripts");
+
+/** Switches the More Artifacts preview. Sessions started afterwards are told how to write slides. */
+export const useUpdateMoreArtifacts = () => useSettingSwitch("/api/v1/settings/more-artifacts");
 
 /** Switches archiving worker sessions once all their pull requests merge; a
  * saved change is reported with where it was made. */

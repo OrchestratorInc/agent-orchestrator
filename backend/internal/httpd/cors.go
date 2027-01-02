@@ -160,6 +160,8 @@ func rendererOnlyArea(path string) string {
 			"/api/v1/settings/computer-use",
 			"/api/v1/remote-computer-use",
 		}},
+		// A received skill holds instructions and scripts that sessions here run.
+		{"received skills", []string{"/api/v1/received-skills"}},
 		// Claude in Chrome lets Claude Code act in the user's signed-in Chrome.
 		{"Claude in Chrome", []string{"/api/v1/settings/claude-in-chrome"}},
 		// Installing a Codex plugin or adding a marketplace puts code from the

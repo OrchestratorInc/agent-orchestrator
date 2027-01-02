@@ -43,6 +43,8 @@ func TestCoordinatorRequeuesEventArrivingDuringIngestion(t *testing.T) {
 		sources: []domain.UsageSourceRecord{watchableTestSource(2, path)},
 	}
 	watcher := newCoordinatorTestWatcher()
+	// Unbuffered, so the send returns only once the coordinator has the event.
+	watcher.events = make(chan TranscriptEvent)
 	firstStarted := make(chan struct{})
 	releaseFirst := make(chan struct{})
 	secondCalled := make(chan struct{})

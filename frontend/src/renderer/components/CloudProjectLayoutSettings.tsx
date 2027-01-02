@@ -8,13 +8,12 @@ import { useCloudOffering } from "../hooks/useCloudOffering";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useOrgCoderConfig } from "../hooks/useOrgCoderConfig";
 import { cloudProjectsQueryKey } from "../hooks/useWorkspaceQuery";
-import { CloudCpError, type CloudCpAgentStartsIn, type CloudCpProject, type CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
+import type { CloudCpAgentStartsIn, CloudCpProject, CloudCpProjectSettingsRequest } from "../lib/cloud-cp";
 import { CODER_PROVIDER, canManageBilling, projectSandboxProvider } from "../lib/cloud-offering";
 import {
 	additionalReposProblem,
 	canonicalGitHubUrl,
 	gitHubFullName,
-	gitHubRepositoryNameFromFolder,
 	isCloudWorkspaceProject,
 	isValidGitHubRepositoryName,
 	isStandaloneCloudProject,
@@ -46,15 +45,16 @@ import {
 	committedUploadHint,
 	createdRepositoryUrl,
 	createFolderRepository,
-	describeLocalFolder,
 	emptyRepositoryNotice,
 	folderLabel,
-	FolderPushError,
 	folderPushErrorText,
-	grantedRepositoryForRemote,
+	type FolderToUpload,
+	folderUploadErrorText,
 	leftOutNotice,
+	needsCloudSignIn,
 	pushFolderToCreatedRepository,
 	repositoryOwner,
+	resolveLocalFolder,
 	type CreatedFolderRepository,
 } from "../lib/cloud-folder-upload";
 
@@ -408,9 +408,9 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 	const repos = useCloudGitHubAppRepositories(project.orgId);
 	const mounted = useMountedRef();
 	const [phase, setPhase] = useState<"idle" | "creating" | "uploading" | "saving">("idle");
-	const [pending, setPending] = useState<{ folder: string; name: string; committed?: { branch?: string }; leftOut?: string[] } | null>(null);
+	const [pending, setPending] = useState<FolderToUpload | null>(null);
 	// Kept across a failed upload, so a retry pushes to the repository already made.
-	const [created, setCreated] = useState<{ folder: string; repository: CreatedFolderRepository } | null>(null);
+	const [created, setCreated] = useState<{ path: string; repository: CreatedFolderRepository } | null>(null);
 	// note: what became of a repository made for the folder (emptyRepositoryNotice).
 	const [error, setError] = useState<{ message: string; detail?: string; note?: string } | null>(null);
 	const busy = phase !== "idle";
@@ -427,25 +427,24 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			const folder = await aoBridge.app.chooseDirectory({ title: t("cloudWorkspace.chooseFolder", { defaultValue: "Choose a folder for the workspace" }) });
 			if (!folder || !mounted.current) return;
 			setChoosing({ folder });
-			const { remote, committed, leftOut, refusal } = await describeLocalFolder(folder);
+			const resolved = await resolveLocalFolder(folder, repos.data ?? []);
 			if (!mounted.current) return;
-			const existing = grantedRepositoryForRemote(remote, repos.data ?? []);
-			if (existing) {
-				onAddExisting(canonicalGitHubUrl(existing.fullName));
+			if ("existing" in resolved) {
+				onAddExisting(canonicalGitHubUrl(resolved.existing.fullName));
 				return;
 			}
 			// A folder that cannot be uploaded at all is refused before a repository is made.
-			if (refusal) {
-				setError(folderPushErrorText(t, refusal, folder));
+			if ("refusal" in resolved) {
+				setError(folderPushErrorText(t, resolved.refusal, folder));
 				return;
 			}
 			setCreated(null);
-			setPending({ folder, name: gitHubRepositoryNameFromFolder(folderLabel(folder)), ...(committed ? { committed } : {}), ...(leftOut?.length ? { leftOut } : {}) });
+			setPending(resolved.upload);
 		} finally {
 			if (mounted.current) setChoosing(null);
 		}
 	};
-	const madeForPending = pending !== null && created?.folder === pending.folder ? created.repository : undefined;
+	const madeForPending = pending !== null && created?.path === pending.path ? created.repository : undefined;
 	const nameInvalid = pending !== null && !madeForPending && !isValidGitHubRepositoryName(pending.name.trim());
 	// Checked before anything is made: a repository the workspace cannot take
 	// would be left on GitHub.
@@ -460,18 +459,16 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			if (!repository) {
 				setPhase("creating");
 				repository = await createFolderRepository(client, project.orgId, { name: pending.name.trim(), owner: owner || undefined });
-				setCreated({ folder: pending.folder, repository });
+				setCreated({ path: pending.path, repository });
 			}
 			setPhase("uploading");
-			await pushFolderToCreatedRepository(pending.folder, repository);
+			await pushFolderToCreatedRepository(pending.path, repository);
 		} catch (caught) {
-			if ((caught instanceof CloudCpError && caught.status === 401) || (caught instanceof FolderPushError && caught.code === "signed_out")) void aoBridge.cloud.signIn();
+			if (needsCloudSignIn(caught)) void aoBridge.cloud.signIn();
 			if (mounted.current) {
 				setError({
-					...(caught instanceof FolderPushError
-						? folderPushErrorText(t, caught, pending.folder)
-						: { message: caught instanceof Error ? caught.message : t("settings.project.saveFailed") }),
-					...(repository ? { note: emptyRepositoryNotice(t, repository, pending.folder) } : {}),
+					...folderUploadErrorText(t, caught, pending.path, t("settings.project.saveFailed")),
+					...(repository ? { note: emptyRepositoryNotice(t, repository, pending.path) } : {}),
 				});
 				setPhase("idle");
 			}
@@ -488,7 +485,7 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 			setPending(null);
 			setCreated(null);
 		} catch (caught) {
-			if (caught instanceof CloudCpError && caught.status === 401) void aoBridge.cloud.signIn();
+			if (needsCloudSignIn(caught)) void aoBridge.cloud.signIn();
 			if (!mounted.current) return;
 			setPending(null);
 			setCreated(null);
@@ -503,9 +500,9 @@ function AddLocalFolder({ project, disabled, atLimit, folderProblem, onAddExisti
 	return <div className="space-y-2">
 		{pending ? <div className="space-y-1">
 			<div className="flex flex-wrap items-center gap-2">
-				<span className="min-w-0 truncate font-mono text-sm text-settings-label" title={pending.folder}>{folderLabel(pending.folder)}</span>
+				<span className="min-w-0 truncate font-mono text-sm text-settings-label" title={pending.path}>{folderLabel(pending.path)}</span>
 				<Input
-					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: pending.folder })}
+					aria-label={t("cloudWorkspace.repositoryName", { defaultValue: "Repository name for {{folder}}", folder: pending.path })}
 					className="h-7 w-48 font-mono text-label"
 					value={madeForPending ? madeForPending.repository.name : pending.name}
 					maxLength={100}

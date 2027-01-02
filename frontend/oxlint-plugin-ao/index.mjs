@@ -4,6 +4,7 @@
 // until its follow-up fixes it.
 import motionTokens from "./rules/motion-tokens.mjs";
 import noDecorativeGradient from "./rules/no-decorative-gradient.mjs";
+import noEllipsisCopy from "./rules/no-ellipsis-copy.mjs";
 import noHoverMotion from "./rules/no-hover-motion.mjs";
 import noMisalignedInlineChip from "./rules/no-misaligned-inline-chip.mjs";
 import noRawButton from "./rules/no-raw-button.mjs";
@@ -18,6 +19,7 @@ export default {
 	rules: {
 		"motion-tokens": motionTokens,
 		"no-decorative-gradient": noDecorativeGradient,
+		"no-ellipsis-copy": noEllipsisCopy,
 		"no-hover-motion": noHoverMotion,
 		"no-misaligned-inline-chip": noMisalignedInlineChip,
 		"no-raw-button": noRawButton,

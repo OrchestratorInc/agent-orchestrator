@@ -23,6 +23,7 @@ import (
 type reviewCapture struct {
 	method string
 	path   string
+	query  string
 	body   string
 }
 
@@ -33,6 +34,7 @@ func reviewServer(t *testing.T, status int, respBody string) (*httptest.Server, 
 		body, _ := io.ReadAll(r.Body)
 		capture.method = r.Method
 		capture.path = r.URL.Path
+		capture.query = r.URL.RawQuery
 		capture.body = string(body)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -178,11 +180,18 @@ func TestReviewSubmitAcceptsBodyJSONStringNull(t *testing.T) {
 }
 
 func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
+	batch, err := json.Marshal([]submitReviewItem{{RunID: "run-1", Verdict: "approved"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, tc := range []struct {
 		name  string
 		stdin string
 		args  []string
 	}{
+		{name: "empty path", args: []string{"--body-json", ""}},
+		{name: "whitespace path", args: []string{"--body-json", " \t "}},
+		{name: "empty path with batch", stdin: string(batch), args: []string{"--reviews", "-", "--body-json="}},
 		{name: "object instead of string", stdin: `{"body":"x"}`, args: []string{"--body-json", "-"}},
 		{name: "raw Markdown", stdin: "## Review", args: []string{"--body-json", "-"}},
 		{name: "bare null", stdin: "null", args: []string{"--body-json", "-"}},
@@ -209,9 +218,13 @@ func TestReviewSubmitRejectsInvalidBodyJSON(t *testing.T) {
 
 			deps := aliveDeps()
 			deps.In = strings.NewReader(tc.stdin)
-			args := append([]string{"review", "submit", "mer-1", "--run", "run-1", "--verdict", "approved"}, tc.args...)
-			if _, _, err := executeCLI(t, deps, args...); err == nil {
-				t.Fatal("submit succeeded, want a usage error")
+			args := []string{"review", "submit", "mer-1"}
+			if !slices.Contains(tc.args, "--reviews") {
+				args = append(args, "--run", "run-1", "--verdict", "approved")
+			}
+			_, _, err := executeCLI(t, deps, append(args, tc.args...)...)
+			if got := ExitCode(err); got != 2 {
+				t.Errorf("exit code = %d, want 2 (usage error), err = %v", got, err)
 			}
 			if n := submits.Load(); n != 0 {
 				t.Fatalf("submit reached the daemon %d time(s)", n)
@@ -717,6 +730,34 @@ func TestReviewListShowsFailedRunDetails(t *testing.T) {
 	}
 	if strings.Contains(out, "\x1b") {
 		t.Fatalf("raw control characters leaked in output: %q", out)
+	}
+}
+
+func TestReviewListUnsubmittedMessages(t *testing.T) {
+	cfg := setReviewEnv(t)
+	srv, capture := reviewServer(t, http.StatusOK, `{"reviews":[],"unsubmittedMessages":[
+		{"runId":"run-1","message":"one\r\ntwo\rthree \u001b[31mred"}
+	]}`)
+	writeRunFileFor(t, cfg, srv)
+
+	out, errOut, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1", "--unsubmitted")
+	if err != nil {
+		t.Fatalf("unexpected error: %v\nstderr=%s", err, errOut)
+	}
+	if capture.query != "unsubmittedMessages=true" {
+		t.Fatalf("query = %q", capture.query)
+	}
+	if want := "not a submitted review"; !strings.Contains(out, want) {
+		t.Fatalf("stdout = %q, want %q", out, want)
+	}
+	if want := "\n    one\n    two\n    three [31mred\n"; !strings.Contains(out, want) || strings.ContainsAny(out, "\r\x1b") {
+		t.Fatalf("message not printed safely: %q", out)
+	}
+
+	older, _ := reviewServer(t, http.StatusOK, `{"reviews":[]}`)
+	writeRunFileFor(t, cfg, older)
+	if _, _, err := executeCLI(t, aliveDeps(), "review", "ls", "mer-1", "--unsubmitted"); err == nil || !strings.Contains(err.Error(), "older than the ao command") {
+		t.Fatalf("an older daemon read as no messages: %v", err)
 	}
 }
 

@@ -9,7 +9,7 @@ import type { ArtifactsBackend } from "../artifactsBackend";
 import { haptics } from "../haptics";
 import type { Theme } from "../theme";
 import { useThemedStyles } from "../ThemeProvider";
-import { fontScaleCap, press, radius, space, type } from "../tokens";
+import { font, fontScaleCap, press, radius, space, type } from "../tokens";
 import { useArtifactsBackend } from "../useArtifactsBackend";
 import { useSessionArtifacts } from "../useSessionArtifacts";
 import { renderFrameLive, subscribeRenderViewport } from "./renderFrameModel";
@@ -125,7 +125,7 @@ function useInChatView() {
 
 const makeStyles = (t: Theme) => StyleSheet.create({
 	section: { gap: space.xs + 2 },
-	label: { fontFamily: "Geist_500Medium", color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
+	label: { fontFamily: font.medium, color: t.textTertiary, fontSize: type.caption1.fontSize, lineHeight: type.caption1.lineHeight },
 	// Bleeds to the screen edge while scrolling, so a clipped tile reads as "more".
 	strip: { marginHorizontal: -space.xl },
 	row: { gap: TILE_GAP, paddingHorizontal: space.xl },
@@ -133,6 +133,6 @@ const makeStyles = (t: Theme) => StyleSheet.create({
 	frame: { overflow: "hidden", borderRadius: radius.sm, borderCurve: "continuous", borderWidth: StyleSheet.hairlineWidth, borderColor: t.borderDefault },
 	poster: { width: TILE - 2 * StyleSheet.hairlineWidth, aspectRatio: 1 },
 	pressed: { ...StyleSheet.absoluteFill, backgroundColor: t.bgBase, opacity: 1 - press.opacity },
-	name: { fontFamily: "Geist_500Medium", color: t.textPrimary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
-	verb: { fontFamily: "Geist_400Regular", color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	name: { fontFamily: font.medium, color: t.textPrimary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
+	verb: { fontFamily: font.regular, color: t.textTertiary, fontSize: type.caption2.fontSize, lineHeight: type.caption2.lineHeight },
 });

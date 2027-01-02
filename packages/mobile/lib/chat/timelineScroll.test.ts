@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { createSentRoomLift } from "./sentRoomLift";
-import { atTail, awaitsTurn, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, optimisticSentItem, personSettles, releaseAfterLanding, RESUME_SLOP, TAIL_SLOP, visibleContentAnchor, wakingTurnId } from "./timelineScroll";
+import { atTail, awaitsTurn, beforeOlderRowsMounted, followsAfterRest, nearsOlderHistory, OLDER_LANDING_STALE_MS, openingRow, optimisticSentItem, personSettles, releaseAfterLanding, RESUME_SLOP, scrollingThroughFold, TAIL_SLOP, visibleContentAnchor, wakingTurnId } from "./timelineScroll";
 
 const metrics = (offset: number) => ({ contentOffset: { x: 0, y: offset }, contentSize: { width: 390, height: 3000 }, layoutMeasurement: { width: 390, height: 800 } });
 
@@ -61,6 +61,24 @@ describe("releaseAfterLanding", () => {
 	});
 	it("does not move a release up when the content shrank", () => {
 		expect(releaseAfterLanding({ height: 12_566, offset: 40 }, 12_000)).toBe(40);
+	});
+});
+
+describe("scrollingThroughFold", () => {
+	const landing = { heights: [1525, 1525], offset: 715, at: 1000, segmentHeight: 87 };
+	const previous = { height: 1613, offset: 707 };
+	const current = { height: 1613, offset: 586 };
+
+	it("continues toward history when a page adds just one measured part of a long turn", () => {
+		expect(beforeOlderRowsMounted(landing, current, 682, 1114)).toBe(true);
+		expect(scrollingThroughFold(landing, previous, current, current.height, 682)).toBe(true);
+	});
+
+	it("waits through anchor adjustment, resizing, unrelated growth and direction changes", () => {
+		expect(scrollingThroughFold(landing, { ...previous, height: 1525 }, current, current.height, 682)).toBe(false);
+		expect(scrollingThroughFold(landing, previous, current, 5100, 682)).toBe(false);
+		expect(scrollingThroughFold({ ...landing, segmentHeight: 215 }, previous, current, current.height, 682)).toBe(false);
+		expect(scrollingThroughFold(landing, { ...previous, offset: 510 }, current, current.height, 682)).toBe(false);
 	});
 });
 
