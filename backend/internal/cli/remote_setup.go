@@ -417,7 +417,7 @@ func (s *remoteSetup) settings(ctx context.Context, projects []remoteSetupProjec
 	if err != nil {
 		return err
 	}
-	out, err := s.remote(ctx, bytes.NewReader(data), remoteHostAO+" config import - --json")
+	out, err := s.remote(ctx, bytes.NewReader(data), testSuiteEnv+"=1 "+remoteHostAO+" config import - --json")
 	var imported configImportResult
 	if jsonErr := json.Unmarshal([]byte(out), &imported); jsonErr != nil {
 		return s.failed("settings", "Settings", errors.Join(err, jsonErr))

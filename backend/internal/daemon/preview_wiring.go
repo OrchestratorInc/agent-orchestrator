@@ -6,6 +6,7 @@ import (
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
 // previewExitSessions is the slice of the session service the managed preview
@@ -60,6 +61,21 @@ func sessionAppStopper(managedPreview recipeStopper, sessions previewExitSession
 		}
 		if stopped.URL != "" {
 			clearURL(ctx, id, stopped)
+		}
+	}
+}
+
+// testSuiteSwitch brings the agents' guides in line with the Test suite switch. Off also stops the apps that sessions keep running.
+func testSuiteSwitch(dataDir string, running func() []domain.SessionID, stopApp func(context.Context, domain.SessionID), log *slog.Logger) func(context.Context, bool) {
+	return func(ctx context.Context, on bool) {
+		if err := skillassets.SwitchTestSuite(dataDir, on); err != nil {
+			log.Warn("write the guides for the Test suite switch", "err", err)
+		}
+		if on {
+			return
+		}
+		for _, id := range running() {
+			go stopApp(context.WithoutCancel(ctx), id)
 		}
 	}
 }

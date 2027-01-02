@@ -29,6 +29,7 @@ type SettingsService interface {
 	SetComputerUse(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetCommitAttribution(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetMoreArtifacts(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
+	SetTestSuite(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetSessionRetentionDays(ctx context.Context, days int) (settingssvc.Snapshot, error)
 	SetAccountHandoff(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
 	SetArchiveOnMerge(ctx context.Context, enabled bool) (settingssvc.Snapshot, error)
@@ -79,6 +80,7 @@ func (c *SettingsController) Register(r chi.Router) { //nolint:dupl // route tab
 	r.Patch("/settings/claude-in-chrome", c.setClaudeInChrome)
 	r.Patch("/settings/commit-attribution", c.setCommitAttribution)
 	r.Patch("/settings/more-artifacts", c.setMoreArtifacts)
+	r.Patch("/settings/test-suite", c.setTestSuite)
 	r.Patch("/settings/session-retention", c.setSessionRetention)
 	r.Patch("/settings/account-handoff", c.setAccountHandoff)
 	r.Patch("/settings/archive-on-merge", c.setArchiveOnMerge)
@@ -591,6 +593,7 @@ func (c *SettingsController) response(snapshot settingssvc.Snapshot) SettingsRes
 		ClaudeInChrome:         claudeInChromeModeToWire(snapshot.ClaudeInChrome),
 		CommitAttribution:      snapshot.CommitAttribution,
 		MoreArtifacts:          snapshot.MoreArtifacts,
+		TestSuite:              snapshot.TestSuite,
 		SkillSharing:           snapshot.SkillSharing,
 		BrowserScripts:         c.browserScripts(snapshot),
 		BackgroundCI:           snapshot.BackgroundCI,
@@ -682,6 +685,28 @@ func (c *SettingsController) setCommitAttribution(w http.ResponseWriter, r *http
 		return
 	}
 	snapshot, err := c.Svc.SetCommitAttribution(r.Context(), *req.Enabled)
+	if err != nil {
+		envelope.WriteError(w, r, err)
+		return
+	}
+	envelope.WriteJSON(w, http.StatusOK, c.response(snapshot))
+}
+
+func (c *SettingsController) setTestSuite(w http.ResponseWriter, r *http.Request) {
+	if c.Svc == nil {
+		apispec.NotImplemented(w, r, "PATCH", "/api/v1/settings/test-suite")
+		return
+	}
+	var req UpdateTestSuiteRequest
+	if !decodeConversationBody(w, r, &req) {
+		return
+	}
+	if req.Enabled == nil {
+		envelope.WriteAPIError(w, r, http.StatusBadRequest, "validation",
+			"TEST_SUITE_INVALID", "enabled must be true or false", nil)
+		return
+	}
+	snapshot, err := c.Svc.SetTestSuite(r.Context(), *req.Enabled)
 	if err != nil {
 		envelope.WriteError(w, r, err)
 		return

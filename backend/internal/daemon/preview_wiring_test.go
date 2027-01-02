@@ -5,11 +5,14 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/previewserver"
+	"github.com/aoagents/agent-orchestrator/backend/internal/skillassets"
 )
 
 type fakePreviewExitSessions struct {
@@ -140,5 +143,25 @@ func TestSessionAppStopperClearsOnlyTheAppItStopped(t *testing.T) {
 	stop(context.Background(), "ao-2")
 	if len(fake.clearedIDs) != 1 || fake.clearedIDs[0] != "ao-1" {
 		t.Fatalf("cleared = %v, want [ao-1]", fake.clearedIDs)
+	}
+}
+
+func TestTestSuiteSwitchStopsKeptAppsAndBringsGuidesInLine(t *testing.T) {
+	t.Cleanup(func() { skillassets.SetTestSuite(false) })
+	dataDir, stopped := t.TempDir(), make(chan domain.SessionID, 2)
+	guide := filepath.Join(skillassets.Dir(dataDir), "commands", "verify.md")
+	change := testSuiteSwitch(dataDir, func() []domain.SessionID { return []domain.SessionID{"ao-1", "ao-2"} },
+		func(_ context.Context, id domain.SessionID) { stopped <- id }, testLogger(&bytes.Buffer{}))
+
+	change(context.Background(), true)
+	if _, err := os.Stat(guide); err != nil || len(stopped) > 0 {
+		t.Fatalf("on: guide %v, %d apps stopped", err, len(stopped))
+	}
+	change(context.Background(), false)
+	if _, err := os.Stat(guide); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("off: guide %v", err)
+	}
+	if got := map[domain.SessionID]bool{<-stopped: true, <-stopped: true}; !got["ao-1"] || !got["ao-2"] {
+		t.Fatalf("stopped %v", got)
 	}
 }

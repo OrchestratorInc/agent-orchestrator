@@ -2,9 +2,9 @@ import { useSyncExternalStore } from "react";
 import type { HostId } from "../lib/hosts";
 import { hostsWithRepo } from "../lib/repo-hosts";
 import { savedRemoteHosts, subscribeSavedRemoteHosts } from "../lib/saved-remote-hosts";
-import { useUiStore } from "../stores/ui-store";
 import { CLOUD_PROJECT_KIND, STANDALONE_WORKSPACE_ID } from "../types/workspace";
 import { useOrchestratorMode } from "./useOrchestratorMode";
+import { useDefaultHost } from "./useTestSuite";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "./useWorkspaceQuery";
 
 /** The host chosen for new chats: the project there to start in, or why it can't take this chat. */
@@ -19,7 +19,7 @@ export type DefaultMachine = { hostId: HostId; label: string } & (
  * it runs: a Cloud project, or a V2 orchestrator, which lives on one computer.
  */
 export function useDefaultMachine(projectId: string, hostId?: HostId): DefaultMachine | undefined {
-	const chosen = useUiStore((state) => state.defaultHost);
+	const chosen = useDefaultHost();
 	const saved = useSyncExternalStore(subscribeSavedRemoteHosts, savedRemoteHosts, savedRemoteHosts).find((host) => host.hostId === chosen);
 	const orchestrators = useOrchestratorMode() === "v2";
 	const local = useWorkspaceQuery().data ?? [];

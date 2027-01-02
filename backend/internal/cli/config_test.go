@@ -91,6 +91,7 @@ type configDaemon struct {
 
 func (d *configDaemon) serve(t *testing.T) {
 	t.Helper()
+	t.Setenv(testSuiteEnv, "1")
 	reply := func(w http.ResponseWriter, v any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(v)

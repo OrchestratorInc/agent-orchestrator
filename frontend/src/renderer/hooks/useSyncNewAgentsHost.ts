@@ -5,6 +5,7 @@ import { apiClient } from "../lib/api-client";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useUiStore } from "../stores/ui-store";
 import { type Settings, settingsQueryKey, settingsQueryOptions, useSettings } from "./useSettings";
+import { useTestSuite } from "./useTestSuite";
 
 /** The machine chosen in this app, as the daemon names it: empty is this one. */
 function chosenHost({ defaultHost } = useUiStore.getState()) {
@@ -22,6 +23,7 @@ export function useSyncNewAgentsHost() {
 	const { t } = useTranslation();
 	const chosen = useUiStore(chosenHost);
 	const saved = useSettings().settings?.newAgentsHost;
+	const testSuite = useTestSuite();
 	const queryClient = useQueryClient();
 	const synced = useRef<string | undefined>(undefined);
 	const { mutate } = useMutation({
@@ -57,10 +59,10 @@ export function useSyncNewAgentsHost() {
 	});
 
 	useEffect(() => {
-		// Still loading, or a daemon that predates the setting.
-		if (saved === undefined || synced.current === chosen) return;
+		// Still loading, or a daemon that predates the setting. Without Test suite nothing uses it.
+		if (!testSuite || saved === undefined || synced.current === chosen) return;
 		const startup = synced.current === undefined;
 		synced.current = chosen;
 		if (!startup || saved !== chosen) mutate(chosen);
-	}, [chosen, saved, mutate]);
+	}, [chosen, saved, mutate, testSuite]);
 }

@@ -8,6 +8,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { useRemoteHostWorkspacesQuery, useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { useDefaultMachine, type DefaultMachine } from "../hooks/useDefaultMachine";
+import { useDefaultHost } from "../hooks/useTestSuite";
 import { useOrchestratorMode } from "../hooks/useOrchestratorMode";
 import { useConnectedHosts, useHostConnection } from "../hooks/useHostConnection";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
@@ -176,7 +177,7 @@ function NewChat({ projectId, hostId, namedHost, defaultMachine, report, home = 
 	// Drafts are kept per computer, so the typed brief follows the switch. Staged
 	// attachments live on the computer that staged them and stay behind.
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
-	const choosesDefaultHost = useUiStore((state) => state.defaultHost !== LOCAL_HOST);
+	const choosesDefaultHost = useDefaultHost() !== LOCAL_HOST;
 	const switchHost = (nextHost: string | undefined, nextProject: string, pickedHere = false) => {
 		if (composerRef.current?.hasUnsavedText?.()) {
 			showGlobalToast(t("chat.draft.saveFailed"), undefined, "error");

@@ -454,3 +454,39 @@ func TestSettingsNewAgentsHostTakesAnIDOrThisComputer(t *testing.T) {
 		}
 	}
 }
+
+type testSuiteSettingsService struct {
+	hibernationSettingsService
+	on bool
+}
+
+func (s *testSuiteSettingsService) SetTestSuite(_ context.Context, enabled bool) (settingssvc.Snapshot, error) {
+	s.on = enabled
+	s.calls++
+	return settingssvc.Snapshot{TestSuite: enabled}, nil
+}
+
+func TestSettingsTestSuiteRequiresBoolean(t *testing.T) {
+	svc := &testSuiteSettingsService{}
+	c := &SettingsController{Svc: svc}
+	patch := func(body string) (int, SettingsResponse) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c.setTestSuite(w, httptest.NewRequest(http.MethodPatch, "/api/v1/settings/test-suite", strings.NewReader(body)))
+		var got SettingsResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return w.Code, got
+	}
+	for _, body := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`} {
+		if code, _ := patch(body); code != http.StatusBadRequest || svc.calls != 0 {
+			t.Fatalf("body=%s status=%d calls=%d", body, code, svc.calls)
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		if code, got := patch(`{"enabled":` + strconv.FormatBool(enabled) + `}`); code != http.StatusOK || svc.on != enabled || got.TestSuite != enabled {
+			t.Fatalf("enabled=%v status=%d stored=%v response=%v", enabled, code, svc.on, got.TestSuite)
+		}
+	}
+}

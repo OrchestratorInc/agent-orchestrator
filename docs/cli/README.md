@@ -415,8 +415,8 @@ in. A message sent from inside a session is labelled `[from <session-id>]`.
 | `ao logout` | Forget the sign-in and unlink this machine, so your account's other devices and Cloud agents can no longer open it. It stays listed as offline, and devices paired with a code or link stay paired. The link is left alone while the app on the machine is signed in to the same account, or when another account holds it. |
 | `ao hosts` | List your account's machines: name, id, `online` or `offline`, and address. |
 | `--host NAME` | Run a command on one of those machines, by name or id. Works on `task`, `spawn`, `session`, `subagent`, `project`, `send`, `orchestrator`, `pr`, `review`, `automation` and `search`. |
-| `ao remote setup USER@HOST` | Set up a Linux machine over SSH in one command: Docker, Orchestrator, both sign-ins, the project and your settings. See [Set up a VM](../self-hosted-remote.md#set-up-a-vm). |
-| `ao config export`, `ao config import` | Copy this machine's settings to another one, without any secret. See [Copy your settings](../self-hosted-remote.md#copy-your-settings). |
+| `ao remote setup USER@HOST` | [Preview](#test-suite). Set up a Linux machine over SSH in one command: Docker, Orchestrator, both sign-ins, the project and your settings. See [Set up a VM](../self-hosted-remote.md#set-up-a-vm). |
+| `ao config export`, `ao config import` | [Preview](#test-suite). Copy this machine's settings to another one, without any secret. See [Copy your settings](../self-hosted-remote.md#copy-your-settings). |
 | `ao remote` | Show whether other devices can reach this machine. `ao remote on` turns remote access on and adds this machine to your account, signing in first when needed. `ao remote off` turns it off. See [remote access](#remote-access). |
 
 ```console
@@ -899,16 +899,6 @@ preview. Agents must not create it automatically. Static HTML and Markdown use
 the direct file preview and must not cause package-manager scaffolding,
 dependency installation, or a development server to be introduced.
 
-Without `.ao/launch.json`, `ao preview start` keeps the app of `.ao/verify.json`
-running, for people who look at a pull request. A hidden `ao preview-host`
-process holds it, with a port and a Docker Compose project apart from those of
-`ao verify`. It stops the app when the daemon closes its standard input: on
-`ao preview stop`, when the session ends, when the session's last open pull
-request is merged or closed, and when the daemon quits or crashes. After a
-restart of the machine the next daemon runs the stop command that was cut off;
-neither case starts the app again. `ao preview forward` runs on the developer's
-own computer and gives the app an address there.
-
 Agents do not open artifacts with `ao preview`. A deliverable registered with
 `ao artifact add` appears in the session's Artifacts tab whatever its file type.
 The tab previews supported formats; an unsupported binary file shows that it
@@ -971,6 +961,34 @@ PR actions are available through `ao pr merge` and
 `ao pr resolve-comments`. Review actions are available through `ao review ls`,
 `ao review trigger` (also `execute` and `restart`), `ao review cancel` (also
 `stop`), and `ao review submit`.
+
+### Test suite
+
+`ao verify`, `ao remote setup`, `ao config`, `ao preview forward` and `ao preview start`
+without `.ao/launch.json` are a preview. They work only while Developer mode and
+**Test suite** are on in the app (Settings > General). Until then they are hidden,
+a command that is run anyway says where to switch it on and does nothing else
+(exit code 77 for `ao verify`, 5 for the others), and no agent is told of them: the
+installed `using-ao` guide and the workers' instructions leave them out. Sessions
+that are open when the switch changes keep their instructions; the commands follow
+at once.
+
+The app keeps the switch in the daemon (`PATCH /api/v1/settings/test-suite`), turns
+it off with Developer mode, and sends it to the connected remote hosts and to
+Orchestrator Cloud, whose sessions follow at the next start of their worker. An
+older host or control plane ignores it. `AO_TEST_SUITE=1` stands for the switch
+where no app can be asked: in a Cloud session, and while `ao remote setup` sets up
+a machine.
+
+Without `.ao/launch.json`, `ao preview start` keeps the app of `.ao/verify.json`
+running, for people who look at a pull request. A hidden `ao preview-host`
+process holds it, with a port and a Docker Compose project apart from those of
+`ao verify`. It stops the app when the daemon closes its standard input: on
+`ao preview stop`, when the session ends, when the session's last open pull
+request is merged or closed, and when the daemon quits or crashes. After a
+restart of the machine the next daemon runs the stop command that was cut off;
+neither case starts the app again. `ao preview forward` runs on the developer's
+own computer and gives the app an address there.
 
 ## Configuration
 

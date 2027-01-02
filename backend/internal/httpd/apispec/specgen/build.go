@@ -257,6 +257,7 @@ var schemaNames = map[string]string{ //nolint:gosec // Public OpenAPI type names
 	"ControllersUpdateComputerUseRequest":                  "UpdateComputerUseRequest",
 	"ControllersUpdateCommitAttributionRequest":            "UpdateCommitAttributionRequest",
 	"ControllersUpdateMoreArtifactsRequest":                "UpdateMoreArtifactsRequest",
+	"ControllersUpdateTestSuiteRequest":                    "UpdateTestSuiteRequest",
 	"ControllersUpdateSkillSharingRequest":                 "UpdateSkillSharingRequest",
 	"ControllersUpdateNewAgentsHostRequest":                "UpdateNewAgentsHostRequest",
 	"ControllersUpdateBrowserScriptsRequest":               "UpdateBrowserScriptsRequest",
@@ -2673,6 +2674,16 @@ func shellTerminalOperations() []operation {
 			method: http.MethodPatch, path: "/api/v1/settings/more-artifacts", id: "updateMoreArtifacts", tag: "settings",
 			summary: "Switch the More Artifacts preview, which edits slides in the artifact viewer",
 			reqBody: controllers.UpdateMoreArtifactsRequest{},
+			resps: []respUnit{
+				{http.StatusOK, controllers.SettingsResponse{}},
+				{http.StatusBadRequest, envelope.APIError{}},
+				{http.StatusInternalServerError, envelope.APIError{}},
+				{http.StatusNotImplemented, envelope.APIError{}},
+			},
+		}, {
+			method: http.MethodPatch, path: "/api/v1/settings/test-suite", id: "updateTestSuite", tag: "settings",
+			summary: "Switch the Test suite preview, in which agents test their change in the running app",
+			reqBody: controllers.UpdateTestSuiteRequest{},
 			resps: []respUnit{
 				{http.StatusOK, controllers.SettingsResponse{}},
 				{http.StatusBadRequest, envelope.APIError{}},

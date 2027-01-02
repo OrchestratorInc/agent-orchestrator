@@ -37,6 +37,7 @@ func (s settingsStore) GetAppSettings(ctx context.Context) (settingssvc.Snapshot
 		ClaudeInChrome:            row.ClaudeInChrome,
 		CommitAttribution:         row.CommitAttribution,
 		MoreArtifacts:             row.MoreArtifacts,
+		TestSuite:                 row.TestSuite,
 		SkillSharing:              row.SkillSharing,
 		BrowserScripts:            row.BrowserScripts,
 		BackgroundCI:              row.BackgroundCI,
@@ -78,6 +79,10 @@ func (s settingsStore) SetCommitAttribution(ctx context.Context, enabled bool, n
 
 func (s settingsStore) SetMoreArtifacts(ctx context.Context, enabled bool, now time.Time) error {
 	return s.store.SetMoreArtifacts(ctx, enabled, now)
+}
+
+func (s settingsStore) SetTestSuite(ctx context.Context, enabled bool, now time.Time) error {
+	return s.store.SetTestSuite(ctx, enabled, now)
 }
 
 func (s settingsStore) SetArchiveOnMerge(ctx context.Context, enabled bool, now time.Time) error {

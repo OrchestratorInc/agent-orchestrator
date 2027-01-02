@@ -45,6 +45,7 @@ type copiedSettings struct {
 	BackgroundCI              *bool                            `json:"backgroundCi,omitempty"`
 	ArchiveOnMerge            *bool                            `json:"archiveOnMerge,omitempty"`
 	MoreArtifacts             *bool                            `json:"moreArtifacts,omitempty"`
+	TestSuite                 *bool                            `json:"testSuite,omitempty"`
 	StandaloneDefault         standaloneDefaultDTO             `json:"standaloneDefault,omitzero"`
 	HarnessDefaults           map[string]copiedHarnessDefault  `json:"harnessDefaults,omitempty"`
 }
@@ -92,6 +93,7 @@ var settingRoutes = []struct{ key, method, path, field string }{
 	{"backgroundCi", http.MethodPatch, "settings/background-ci", "enabled"},
 	{"archiveOnMerge", http.MethodPatch, "settings/archive-on-merge", "enabled"},
 	{"moreArtifacts", http.MethodPatch, "settings/more-artifacts", "enabled"},
+	{"testSuite", http.MethodPatch, "settings/test-suite", "enabled"},
 	{"standaloneDefault", http.MethodPut, "settings/standalone-default", ""},
 }
 

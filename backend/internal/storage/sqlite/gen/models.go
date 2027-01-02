@@ -207,6 +207,7 @@ type AppSetting struct {
 	BackgroundCI                      bool
 	NewAgentsHost                     string
 	MoreArtifacts                     bool
+	TestSuite                         bool
 }
 
 type Automation struct {

@@ -31,6 +31,7 @@ session-events.jsonl.*
 # Agent Orchestrator local session state, apart from how `ao verify` runs this app
 **/.ao/*
 !/.ao/verify.json
+!/.ao/verify.md
 !/.ao/desktop/
 /.ao/desktop/__pycache__/
 

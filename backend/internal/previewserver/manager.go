@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -164,6 +165,7 @@ type Manager struct {
 	registryPath string
 	dataDir      string
 	executable   func() (string, error)
+	recipesOn    atomic.Pointer[func(context.Context) bool]
 
 	onExitMu sync.Mutex
 	onExit   OnExitFunc
@@ -245,7 +247,7 @@ func (m *Manager) Start(
 		return stoppedStatus(sessionID), Error{Code: "CLOUD_SANDBOX_REMOVED", Message: ports.ErrCloudSandboxRemoved.Error()}
 	}
 	if workspacePath != "" {
-		if _, err := os.Stat(filepath.Join(workspacePath, filepath.FromSlash(ConfigPath))); errors.Is(err, os.ErrNotExist) {
+		if _, err := os.Stat(filepath.Join(workspacePath, filepath.FromSlash(ConfigPath))); errors.Is(err, os.ErrNotExist) && m.recipesEnabled(ctx) {
 			root, err := recipeRoot(workspacePath, strings.TrimSpace(configurationName))
 			if err != nil {
 				return stoppedStatus(sessionID), err

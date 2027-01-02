@@ -10,9 +10,11 @@ import { useUiStore } from "../stores/ui-store";
 import { useSettings } from "./useSettings";
 import { useSyncNewAgentsHost } from "./useSyncNewAgentsHost";
 
+let testSuite = true;
+
 /** The app beside a daemon that answers with this machine, once its settings are read. */
 async function setup(saved?: string) {
-	const daemonHas = (hostId?: string) => get.mockResolvedValue({ data: { newAgentsHost: hostId } });
+	const daemonHas = (hostId?: string) => get.mockResolvedValue({ data: { newAgentsHost: hostId, testSuite } });
 	daemonHas(saved);
 	const client = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
 	const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
@@ -33,13 +35,24 @@ beforeEach(() => {
 	get.mockReset();
 	useUiStore.getState().clearGlobalToast();
 	patch.mockResolvedValue({ data: {} });
-	useUiStore.setState({ defaultHost: LOCAL_HOST });
+	useUiStore.setState({ defaultHost: LOCAL_HOST, developerMode: true });
+	testSuite = true;
 });
 
 describe("useSyncNewAgentsHost", () => {
 	it("writes nothing to a daemon that predates the setting", async () => {
 		useUiStore.setState({ defaultHost: "host-1" });
 		await setup();
+		expect(patch).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["Test suite is off", false, true],
+		["Developer mode is off", true, false],
+	])("writes nothing while %s", async (_, suite, developerMode) => {
+		testSuite = suite;
+		useUiStore.setState({ defaultHost: "host-1", developerMode });
+		await setup("");
 		expect(patch).not.toHaveBeenCalled();
 	});
 

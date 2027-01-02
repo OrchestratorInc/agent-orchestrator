@@ -10,6 +10,11 @@ example an AWS Graviton instance), with outbound internet and a non-root user
 with `sudo`. Other Linux works too with glibc 2.34 or newer and `apt-get` or
 `dnf`. No inbound ports except SSH: devices reach the VM through a Cloudflare tunnel.
 
+`ao remote setup`, `ao config` and `ao verify` are part of Test suite, a preview. With
+Developer mode on, switch on **Test suite** in Settings > General on your own
+computer. Setup switches it on at the machine too. Without it, [set up the VM by
+hand](#set-up-a-vm-by-hand).
+
 On your own computer, with the Orchestrator app open, go to the repository you
 want to work on there and run:
 

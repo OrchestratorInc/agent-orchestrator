@@ -739,6 +739,15 @@ describe("CloudClient", () => {
     expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ interfaceMode: "chat" }) });
   });
 
+  it("records the Test suite switch", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ enabled: true }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+
+    await expect(client.putTestSuite({ enabled: true })).resolves.toEqual({ enabled: true });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://cloud.test/api/cloud/v1/me/test-suite");
+    expect(fetchMock.mock.calls[0]?.[1]).toMatchObject({ method: "PUT", body: JSON.stringify({ enabled: true }) });
+  });
+
   it("surfaces a refused data retention change as a typed error", async () => {
     const fetchMock = vi
       .fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({}))

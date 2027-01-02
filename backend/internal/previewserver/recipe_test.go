@@ -57,6 +57,7 @@ func recipeManager(t *testing.T) *Manager {
 	t.Helper()
 	manager := New(slog.New(slog.NewTextHandler(io.Discard, nil)), t.TempDir())
 	t.Cleanup(manager.Close)
+	manager.UseRecipes(func(context.Context) bool { return true })
 	return manager
 }
 
@@ -168,5 +169,32 @@ func TestStopRecipeLeavesALaunchServerAlone(t *testing.T) {
 	}
 	if status, err := manager.StopRecipe(t.Context(), "ao-1"); err != nil || status.URL != "" || manager.Status("ao-1").State != StateReady {
 		t.Fatalf("status = %+v, %v", manager.Status("ao-1"), err)
+	}
+}
+
+func TestTheRecipesAppNeedsTheTestSuite(t *testing.T) {
+	workspace := recipeWorkspace(t, ".")
+	manager := New(slog.New(slog.DiscardHandler), t.TempDir())
+	t.Cleanup(manager.Close)
+	on := false
+	_, err := manager.Start(t.Context(), "ao-1", workspace, "", nil)
+	assertPreviewErrorCode(t, err, "PREVIEW_CONFIG_NOT_FOUND")
+	manager.UseRecipes(func(context.Context) bool { return on })
+	_, err = manager.Start(t.Context(), "ao-1", workspace, "", nil)
+	assertPreviewErrorCode(t, err, "PREVIEW_CONFIG_NOT_FOUND")
+	if strings.Contains(err.Error(), "verify") || len(manager.RecipeSessions()) > 0 {
+		t.Fatalf("switched off: %v, %v", err, manager.RecipeSessions())
+	}
+
+	on = true
+	if _, err := manager.Start(t.Context(), "ao-1", workspace, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	launch := writeLaunchFile(t, []Configuration{helperConfiguration("web", TargetApp)})
+	if _, err := manager.Start(t.Context(), "ao-2", launch, "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if sessions := manager.RecipeSessions(); len(sessions) != 1 || sessions[0] != "ao-1" {
+		t.Fatalf("sessions with the app of a recipe = %v", sessions)
 	}
 }

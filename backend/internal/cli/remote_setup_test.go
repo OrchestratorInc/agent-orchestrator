@@ -125,6 +125,7 @@ func newRemoteMachine(t *testing.T) *remoteMachine {
 	if runtime.GOOS != "linux" {
 		t.Skip("remote_setup.sh runs on Linux machines only")
 	}
+	t.Setenv(testSuiteEnv, "1")
 	m := &remoteMachine{t: t, dir: t.TempDir()}
 	bin := filepath.Join(m.dir, "bin")
 	for _, dir := range []string{bin, filepath.Join(m.dir, "home")} {

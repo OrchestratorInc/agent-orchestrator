@@ -39,6 +39,9 @@ type AppSettings struct {
 	// MoreArtifacts is the More Artifacts preview: slides are edited in the
 	// artifact viewer, and new sessions are told how to write them.
 	MoreArtifacts bool
+	// TestSuite is the Test suite preview: agents test their change in the running
+	// app before they open it.
+	TestSuite bool
 	// SkillSharing gives every agent the user's skills it does not load itself.
 	SkillSharing bool
 	// BrowserScripts lets agents run scripts in the Browser panel. On by default.
@@ -93,6 +96,7 @@ func (s *Store) GetAppSettings(ctx context.Context) (AppSettings, error) {
 		ClaudeInChrome:      domain.ClaudeInChromeMode(row.ClaudeInChrome),
 		CommitAttribution:   row.CommitAttribution,
 		MoreArtifacts:       row.MoreArtifacts,
+		TestSuite:           row.TestSuite,
 		SkillSharing:        row.SkillSharing,
 		BrowserScripts:      row.BrowserScripts,
 		Canvas:              row.Canvas,
@@ -189,6 +193,16 @@ func (s *Store) SetMoreArtifacts(ctx context.Context, enabled bool, now time.Tim
 	defer s.writeMu.Unlock()
 	if err := s.qw.SetMoreArtifacts(ctx, gen.SetMoreArtifactsParams{MoreArtifacts: enabled, UpdatedAt: now}); err != nil {
 		return errors.Errorf("set more artifacts: %w", err)
+	}
+	return nil
+}
+
+// SetTestSuite persists the Test suite preview switch.
+func (s *Store) SetTestSuite(ctx context.Context, enabled bool, now time.Time) error {
+	s.writeMu.Lock()
+	defer s.writeMu.Unlock()
+	if err := s.qw.SetTestSuite(ctx, gen.SetTestSuiteParams{TestSuite: enabled, UpdatedAt: now}); err != nil {
+		return errors.Errorf("set test suite: %w", err)
 	}
 	return nil
 }

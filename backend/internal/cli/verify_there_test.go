@@ -129,7 +129,7 @@ func aRemoteHostThat(t *testing.T, tests func(context.Context, io.ReadWriter) er
 			http.NotFound(w, r)
 			return
 		}
-		_, _ = fmt.Fprintf(w, `{"newAgentsHost":%q}`, otherMachine)
+		_, _ = fmt.Fprintf(w, `{"testSuite":true,"newAgentsHost":%q}`, otherMachine)
 	}))
 	t.Cleanup(daemon.Close)
 	writeRunFileFor(t, cfg, daemon)
@@ -720,6 +720,7 @@ func TestTheNeedsFollowTheTest(t *testing.T) {
 }
 
 func TestATestAsksOnlyAPersonWhoTakesPart(t *testing.T) {
+	t.Setenv(testSuiteEnv, "1")
 	t.Setenv("AO_VERIFY_WITH_ME", "")
 	if _, _, err := executeCLI(t, noBrowserProgram, "verify", "ask", "Approve it"); ExitCode(err) != 1 {
 		t.Errorf("nobody takes part: err = %v", err)
@@ -785,6 +786,7 @@ func TestVerifySaysWhenNothingCanBeTested(t *testing.T) {
 		t.Fatal(err)
 	}
 	// No machine is chosen, and this one lacks Docker.
+	t.Setenv(testSuiteEnv, "1")
 	bin := t.TempDir()
 	for _, program := range []string{"sh", "git"} {
 		path, err := exec.LookPath(program)

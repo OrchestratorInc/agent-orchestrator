@@ -34,6 +34,7 @@ var forwarded sync.Mutex
 func forwardHost(t *testing.T, shown map[string]string) {
 	t.Helper()
 	setConfigEnv(t)
+	t.Setenv(testSuiteEnv, "1")
 	t.Setenv("AO_SESSION_ID", "")
 	api := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/identity" {
@@ -147,6 +148,7 @@ func TestPreviewForwardSaysWhenNoAppRuns(t *testing.T) {
 func TestPreviewForwardOnThisComputerPrintsTheAppsOwnAddress(t *testing.T) {
 	app := shopServer(t)
 	cfg := setConfigEnv(t)
+	t.Setenv(testSuiteEnv, "1")
 	t.Setenv("AO_SESSION_ID", "")
 	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = fmt.Fprintf(w, `{"session":{"id":"shop-12","previewUrl":%q}}`, app.URL)

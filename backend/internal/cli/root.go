@@ -375,6 +375,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.SetOut(deps.Out)
 	root.SetErr(deps.Err)
 	root.CompletionOptions.DisableDefaultCmd = true
+	ctx.showTestSuiteInHelp(root)
 	root.PersistentFlags().BoolVar(&ctx.json, "json", false, "Print the result as one JSON value on stdout, and a failure as one JSON error object on stderr")
 	// Tag flag-parse failures as usage errors so the entrypoint can exit 2 for
 	// misuse versus 1 for runtime failures. Subcommands inherit this func.
@@ -411,7 +412,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newPreviewCommand(ctx))
 	root.AddCommand(newPreviewHostCommand())
 	root.AddCommand(newVerifyHostCommand(ctx))
-	root.AddCommand(newVerifyCommand(ctx))
+	root.AddCommand(ctx.testSuiteCommand(newVerifyCommand(ctx), exitNotTested))
 	root.AddCommand(newPaneCommand(ctx))
 	root.AddCommand(newCloudCommand(ctx))
 	root.AddCommand(newRenderCommand(ctx))
@@ -445,7 +446,7 @@ func newRootCommand(deps Deps) (*cobra.Command, *commandContext) {
 	root.AddCommand(newReviewCommand(ctx))
 	root.AddCommand(newAutomationCommand(ctx))
 	root.AddCommand(newConnectorCommand(ctx))
-	root.AddCommand(newConfigCommand(ctx))
+	root.AddCommand(ctx.testSuiteCommand(newConfigCommand(ctx), exitRefused))
 	root.AddCommand(newSearchCommand(ctx))
 	root.AddCommand(newTokenCommand(ctx))
 	root.AddCommand(newWhoamiCommand(ctx))
@@ -483,6 +484,7 @@ type commandContext struct {
 	browserResultObserver func(action string, result map[string]any)
 	local                 *localDaemon
 	noTaskRoute           bool
+	testSuiteHelp         []testSuiteHelp
 }
 
 func shouldEmitCLIInvocation(cmd *cobra.Command) bool {

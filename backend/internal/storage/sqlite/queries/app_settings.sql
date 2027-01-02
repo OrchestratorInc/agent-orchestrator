@@ -22,6 +22,9 @@ UPDATE app_settings SET commit_attribution = ?, updated_at = ? WHERE id = 1;
 -- name: SetMoreArtifacts :exec
 UPDATE app_settings SET more_artifacts = ?, updated_at = ? WHERE id = 1;
 
+-- name: SetTestSuite :exec
+UPDATE app_settings SET test_suite = ?, updated_at = ? WHERE id = 1;
+
 -- name: SetSkillSharing :exec
 UPDATE app_settings SET skill_sharing = ?, updated_at = ? WHERE id = 1;
 

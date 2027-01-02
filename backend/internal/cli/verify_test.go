@@ -37,6 +37,7 @@ func verifyTestRepo(t *testing.T, recipe string) {
 		}
 	}
 	t.Chdir(root)
+	t.Setenv(testSuiteEnv, "1")
 	t.Setenv("AO_AGENT_BROWSER_URL", "")
 	t.Setenv("AO_SESSION_ARTIFACTS_DIR", "")
 	t.Setenv("AO_SESSION_ID", "")
@@ -171,6 +172,7 @@ func TestVerifyArguments(t *testing.T) {
 func TestVerifySay(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("AO_VERIFY_DIR", "")
+	t.Setenv(testSuiteEnv, "1")
 	if out, _, err := executeCLI(t, Deps{}, "verify", "say", "The cart is empty"); err != nil || out != "== The cart is empty\n" {
 		t.Fatalf("outside a run: err = %v, output %q", err, out)
 	}

@@ -44,6 +44,7 @@ that this command did not write is never replaced.`,
 			} else if dir == "" {
 				return usageError{errors.New("usage: --dir needs a folder")}
 			}
+			skillassets.SetTestSuite(os.Getenv(testSuiteEnv) == "1")
 			installed := []string{}
 			for _, d := range dirs {
 				path, err := skillassets.InstallManaged(d)

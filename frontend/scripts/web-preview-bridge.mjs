@@ -203,6 +203,7 @@ export function buildSampleApiFixtures(now = new Date(), { sample = "v1" } = {})
 			localOnly: false,
 			localOnlyForced: false,
 			moreArtifacts: false,
+			testSuite: false,
 			notificationsRevamp: false,
 			orchestratorMode: sample === "v2" ? "v2" : "v1",
 			orchestratorNotifications: { needsYou: true, routines: false },

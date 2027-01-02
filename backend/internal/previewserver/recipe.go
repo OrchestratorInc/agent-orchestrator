@@ -65,6 +65,27 @@ func (h *host) Write(p []byte) (int, error) {
 	}
 }
 
+// UseRecipes sets whether a preview can be the app of .ao/verify.json. Without it none is.
+func (m *Manager) UseRecipes(enabled func(context.Context) bool) { m.recipesOn.Store(&enabled) }
+
+func (m *Manager) recipesEnabled(ctx context.Context) bool {
+	enabled := m.recipesOn.Load()
+	return enabled != nil && (*enabled)(ctx)
+}
+
+// RecipeSessions are the sessions whose preview is the app of their recipe.
+func (m *Manager) RecipeSessions() []domain.SessionID {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var sessions []domain.SessionID
+	for id, run := range m.runs {
+		if run.host != nil {
+			sessions = append(sessions, id)
+		}
+	}
+	return sessions
+}
+
 // recipeRoot is the checkout whose recipe a preview runs: the session's own, or
 // the repo of a workspace that has one, by its folder's name when several do.
 func recipeRoot(workspacePath, name string) (string, error) {

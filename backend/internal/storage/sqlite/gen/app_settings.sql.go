@@ -14,7 +14,7 @@ import (
 
 const getAppSettings = `-- name: GetAppSettings :one
 
-SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, browser_scripts, background_ci, new_agents_host, more_artifacts FROM app_settings WHERE id = 1
+SELECT id, default_session_mode, updated_at, cloud_offering, harness_defaults, version_refresh, computer_use, session_retention_days, account_handoff, limit_history, commit_attribution, skill_sharing, canvas, claude_in_chrome, archive_on_merge, orchestrator_mode, notifications_revamp, orchestrator_needs_you_notifications, orchestrator_routine_notifications, standalone_default, browser_scripts, background_ci, new_agents_host, more_artifacts, test_suite FROM app_settings WHERE id = 1
 `
 
 // Daemon-owned user preferences. One row, seeded by migration 0042, so a read
@@ -47,6 +47,7 @@ func (q *Queries) GetAppSettings(ctx context.Context) (AppSetting, error) {
 		&i.BackgroundCI,
 		&i.NewAgentsHost,
 		&i.MoreArtifacts,
+		&i.TestSuite,
 	)
 	return i, err
 }
@@ -349,6 +350,20 @@ type SetStandaloneDefaultParams struct {
 
 func (q *Queries) SetStandaloneDefault(ctx context.Context, arg SetStandaloneDefaultParams) error {
 	_, err := q.db.ExecContext(ctx, setStandaloneDefault, arg.StandaloneDefault, arg.UpdatedAt)
+	return err
+}
+
+const setTestSuite = `-- name: SetTestSuite :exec
+UPDATE app_settings SET test_suite = ?, updated_at = ? WHERE id = 1
+`
+
+type SetTestSuiteParams struct {
+	TestSuite bool
+	UpdatedAt time.Time
+}
+
+func (q *Queries) SetTestSuite(ctx context.Context, arg SetTestSuiteParams) error {
+	_, err := q.db.ExecContext(ctx, setTestSuite, arg.TestSuite, arg.UpdatedAt)
 	return err
 }
 

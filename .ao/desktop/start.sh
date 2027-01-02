@@ -68,7 +68,7 @@ ao() { AO_RUN_FILE=$HOME/.ao/dev/running.json /src/frontend/daemon/ao "$@"; }
 ao project add --path "$PWD" --name "Sample shop" --default-branch main >/dev/null
 if [ -n "$settings" ]; then
   step "copy the settings of this computer's Orchestrator"
-  printf '%s' "$settings" | ao config import - || step "not all settings were copied"
+  printf '%s' "$settings" | AO_TEST_SUITE=1 ao config import - || step "not all settings were copied"
 fi
 desk reload
 mkdir -p /tmp/page; cp /src/.ao/desktop/screen.html /tmp/page/index.html; ln -sfn /usr/share/novnc/core /tmp/page/core; ln -sfn /usr/share/novnc/vendor /tmp/page/vendor

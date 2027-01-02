@@ -683,6 +683,8 @@ type Manager struct {
 	// moreArtifacts reports the More Artifacts preview; nil is off.
 	moreArtifactsMu sync.Mutex
 	moreArtifacts   func(context.Context) bool
+	// testSuite reports the Test suite preview; nil is off.
+	testSuite atomic.Pointer[func(context.Context) bool]
 	// backgroundCI reports the Background CI setting; nil is off.
 	backgroundCIMu sync.Mutex
 	backgroundCI   func(context.Context) bool
@@ -8881,7 +8883,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 		if note := m.forkBoundaryPrompt(ctx, sessionID); note != "" {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, note)
 		}
-		if hasVerifyRecipe(project.Path, cfg.RepoNames) {
+		if m.testSuiteEnabled(ctx) && hasVerifyRecipe(project.Path, cfg.RepoNames) {
 			cfg.AdditionalSections = append(cfg.AdditionalSections, verifyPrompt())
 		}
 	}
@@ -9225,6 +9227,17 @@ const slidesPrompt = "## Slides\n\n" +
 const sheetsPrompt = "## Sheets\n\n" +
 	"When the user asks for a spreadsheet, a budget, a tracker or a table with formulas, read the `commands/sheets.md` guide and write it as one `<name>.sheet.html` artifact: the user sees it as a spreadsheet and edits it by hand. " +
 	"Make an Excel or CSV file only when they ask for that format."
+
+// SetTestSuiteEnabled supplies the Test suite preview switch. Sessions already
+// running keep the instructions they started with.
+func (m *Manager) SetTestSuiteEnabled(enabled func(context.Context) bool) {
+	m.testSuite.Store(&enabled)
+}
+
+func (m *Manager) testSuiteEnabled(ctx context.Context) bool {
+	enabled := m.testSuite.Load()
+	return enabled != nil && (*enabled)(ctx)
+}
 
 // SetMoreArtifactsEnabled supplies the More Artifacts preview switch. Sessions
 // already running keep the instructions they started with.

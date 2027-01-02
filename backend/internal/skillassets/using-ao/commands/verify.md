@@ -70,7 +70,8 @@ project. `--on <machine>` and `--on here` choose for one run.
 
 ## The recipe
 
-`.ao/verify.json`, committed with the project, says how to start and test it:
+`.ao/verify.json`, committed with the project, says how to start and test it. Notes for
+writing your own steps can be beside it, in `.ao/verify.md`: read them first.
 
 ```json
 {

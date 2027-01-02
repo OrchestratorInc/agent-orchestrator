@@ -974,10 +974,12 @@ describe("NewChatPage", () => {
 describe("New chats on the host chosen in Settings", () => {
 	const REPO = "github.com/acme/app";
 	type Search = { project?: string; host?: string };
+	let testSuite = true;
 
 	/** The page at an address, following its own navigations as the /new route does. */
 	function openAt(start: Search) {
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		client.setQueryData(["settings"], { testSuite });
 		function Address() {
 			const [search, setSearch] = useState(start);
 			h.navigate.mockImplementation(({ search: next }: { search: Search }) => setSearch(next));
@@ -1007,11 +1009,12 @@ describe("New chats on the host chosen in Settings", () => {
 			{ id: "local-only", name: "Notes", kind: "project", repoKey: "github.com/acme/notes", sessions: [] },
 		];
 		h.remoteWorkspaces = [{ id: "app-there", name: "App", kind: "project", hostId: "box", repoKey: REPO, sessions: [] }];
-		useUiStore.setState({ defaultHost: "box" });
+		testSuite = true;
+		useUiStore.setState({ defaultHost: "box", developerMode: true });
 		host("connected");
 	});
 	afterEach(() => {
-		useUiStore.setState({ defaultHost: "local" });
+		useUiStore.setState({ defaultHost: "local", developerMode: false });
 		act(() => publishSavedRemoteHosts([]));
 		h.navigate.mockReset();
 	});
@@ -1019,15 +1022,29 @@ describe("New chats on the host chosen in Settings", () => {
 	it("changes nothing while this computer is the choice, or once the chosen host is gone", () => {
 		useUiStore.setState({ defaultHost: "local" });
 		const page = openAt({ project: "proj-1" });
-		expect(within(page.tray()).queryByRole("button", { name: /^Run on/ })).toBeNull();
+		// Developer mode's own picker, which says nothing of a chosen host.
+		expect(within(page.tray()).getByRole("button", { name: "Run on This computer" })).toBeInTheDocument();
 		expect(within(page.tray()).queryByRole("status")).toBeNull();
 		act(() => {
 			publishSavedRemoteHosts([]);
 			useUiStore.setState({ defaultHost: "box" });
 		});
-		expect(within(page.tray()).queryByRole("button", { name: /^Run on/ })).toBeNull();
+		expect(within(page.tray()).getByRole("button", { name: "Run on This computer" })).toBeInTheDocument();
 		expect(within(page.tray()).queryByRole("status")).toBeNull();
 		expect(h.navigate).not.toHaveBeenCalled();
+	});
+
+	it.each([
+		["Test suite is off", { testSuite: false, developerMode: true }],
+		["Developer mode is off, with Test suite still on", { testSuite: true, developerMode: false }],
+	])("starts here while %s, whatever host was chosen", (_, off) => {
+		testSuite = off.testSuite;
+		useUiStore.setState({ developerMode: off.developerMode });
+		const page = openAt({ project: "proj-1" });
+		expect(h.navigate).not.toHaveBeenCalled();
+		expect(h.workspace?.remoteHostId).toBeUndefined();
+		host("offline");
+		expect(page.tray()).not.toHaveTextContent("Build box");
 	});
 
 	it("opens on the host's copy of the repository with the typed brief, never showing this computer's page", () => {

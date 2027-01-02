@@ -6,7 +6,7 @@ import { useUiStore } from "../../stores/ui-store";
 import { useHostUpdateStore } from "../../hooks/useHostUpdates";
 
 const saved = vi.hoisted(() => ({ entries: [] as Array<{ hostId: string; label: string; url: string }> }));
-const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", cloud: "" }));
+const account = vi.hoisted(() => ({ status: "authenticated" as "authenticated" | "unauthenticated", cloud: "", testSuite: false }));
 const remotes = vi.hoisted(() => ({
 	list: vi.fn(async () => saved.entries),
 	add: vi.fn(async ({ label, url }: { label: string; url: string }) => {
@@ -69,7 +69,7 @@ vi.mock("../../lib/api-client", () => ({
 }));
 vi.mock("../../lib/cloud-session", () => ({ useCloudSession: () => ({ configured: true, status: account.status, signIn: vi.fn() }) }));
 vi.mock("../../hooks/useCloudLocalAuth", () => ({ useCloudLocalAuth: () => ({ available: false }) }));
-vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloud } }) }));
+vi.mock("../../hooks/useSettings", () => ({ useSettings: () => ({ settings: { cloudControlPlaneUrl: account.cloud, testSuite: account.testSuite } }) }));
 const localUpdate = vi.hoisted(() => ({ status: { state: "idle" } as { state: string; version?: string } }));
 vi.mock("../../hooks/useUpdateStatus", () => ({ useUpdateStatus: () => localUpdate.status }));
 
@@ -85,6 +85,8 @@ const useAddressForm = () => fireEvent.click(screen.getByRole("button", { name: 
 afterEach(() => {
 	account.status = "authenticated";
 	account.cloud = "";
+	account.testSuite = false;
+	useUiStore.setState({ developerMode: false });
 	saved.entries = [];
 	mobile.status = {};
 	mobile.calls = [];
@@ -430,7 +432,23 @@ it("requires confirmation before forgetting a host", async () => {
 	expect(await screen.findByText("No hosts yet. Add one below.")).toBeVisible();
 });
 
+it("offers no place for new agents to start while Test suite or Developer mode is off", async () => {
+	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }];
+	useUiStore.setState({ developerMode: true });
+	const view = renderSettings();
+	await screen.findByText("Box A");
+	expect(screen.queryByRole("button", { name: "New agents start on" })).toBeNull();
+	view.unmount();
+	account.testSuite = true;
+	useUiStore.setState({ developerMode: false });
+	renderSettings();
+	await screen.findByText("Box A");
+	expect(screen.queryByRole("button", { name: "New agents start on" })).toBeNull();
+});
+
 it("offers the saved hosts as the place new agents start, and forgets a removed one", async () => {
+	account.testSuite = true;
+	useUiStore.setState({ developerMode: true });
 	saved.entries = [{ hostId: "box-a", label: "Box A", url: "http://box-a:3001" }, { hostId: "", label: "Old Box", url: "http://old-box:3001" }];
 	renderSettings();
 	const user = userEvent.setup();

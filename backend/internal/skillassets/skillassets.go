@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
@@ -28,6 +29,41 @@ import (
 
 //go:embed using-ao bug-triage
 var files embed.FS
+
+// testSuite is whether installed guides cover the Test suite preview.
+var testSuite atomic.Bool
+
+// SetTestSuite sets what the guides installed from now on cover.
+func SetTestSuite(on bool) { testSuite.Store(on) }
+
+// SwitchTestSuite also brings the guides that Install wrote in line, without removing them from agents that read them now.
+func SwitchTestSuite(dataDir string, on bool) error {
+	SetTestSuite(on)
+	return write(SkillName, Dir(dataDir))
+}
+
+const testSuiteGuide = "using-ao/commands/verify.md"
+
+// forTestSuite leaves out the lines of a guide that are for the other state of the preview.
+func forTestSuite(guide []byte, on bool) []byte {
+	var kept strings.Builder
+	keep := true
+	for line := range strings.Lines(string(guide)) {
+		switch strings.TrimSpace(line) {
+		case "<!-- test suite: on -->":
+			keep = on
+		case "<!-- test suite: off -->":
+			keep = !on
+		case "<!-- test suite: end -->":
+			keep = true
+		default:
+			if keep {
+				kept.WriteString(line)
+			}
+		}
+	}
+	return []byte(kept.String())
+}
 
 // SkillName is the installed skill's directory name under <dataDir>/skills.
 const SkillName = "using-ao"
@@ -94,6 +130,11 @@ func materialize(name, destDir string) error {
 	if err := os.RemoveAll(destDir); err != nil {
 		return errors.Errorf("clear skill dir %q: %w", destDir, err)
 	}
+	return write(name, destDir)
+}
+
+func write(name, destDir string) error {
+	on := testSuite.Load()
 	// embed.FS always uses forward-slash paths rooted at the skill name; strip
 	// that prefix and map each entry onto destDir with the platform separator.
 	return fs.WalkDir(files, name, func(p string, d fs.DirEntry, err error) error {
@@ -109,11 +150,14 @@ func materialize(name, destDir string) error {
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o750)
 		}
+		if p == testSuiteGuide && !on {
+			return os.RemoveAll(target)
+		}
 		b, err := files.ReadFile(p)
 		if err != nil {
 			return errors.Errorf("read embedded %q: %w", p, err)
 		}
-		if err := os.WriteFile(target, b, 0o600); err != nil {
+		if err := os.WriteFile(target, forTestSuite(b, on), 0o600); err != nil {
 			return errors.Errorf("write %q: %w", target, err)
 		}
 		return nil
