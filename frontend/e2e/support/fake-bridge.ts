@@ -334,6 +334,7 @@ export async function installFakeBridge(page: Page, opts: FakeBridgeOptions = {}
 					setOverlayOpen: () => undefined,
 					navigate: async ({ viewId }: { viewId: string }) => navState(viewId),
 					historySuggestions: async () => [],
+					historyPages: async () => ({ mostVisited: [], recent: [] }),
 					historyFavicon: async () => undefined,
 					userBrowser: async () => null,
 					openInUserBrowser: async () => ({ name: "", chrome: false }),
@@ -1477,6 +1478,7 @@ export async function installFakeAgent(page: Page, opts: FakeAgentOptions = {}):
 					navigate: async ({ viewId, url }: { viewId: string; url: string }) =>
 						state.browserError ? navState(viewId, "", state.browserError) : navState(viewId, url),
 					historySuggestions: async () => [],
+					historyPages: async () => ({ mostVisited: [], recent: [] }),
 					historyFavicon: async () => undefined,
 					userBrowser: async () => null,
 					openInUserBrowser: async () => ({ name: "", chrome: false }),
