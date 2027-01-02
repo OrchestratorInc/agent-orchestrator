@@ -493,6 +493,30 @@ describe("CommandPalette workspace file search", () => {
 		expect(navigateMock).not.toHaveBeenCalled();
 	});
 
+	it.each([
+		["pkg/mod.py", "pkg/mod.py", "mod.py", undefined, [{ path: "pkg/mod.py" }]],
+		["pkg/mod.py:12", "pkg/mod.py", "mod.py", 12, [{ path: "pkg/mod.py" }]],
+		["pkg/mod.py:12:0", "pkg/mod.py", "mod.py", 12, [{ path: "pkg/mod.py" }]],
+		["pkg/foo:12", "pkg/foo:12", "foo:12", undefined, [{ path: "pkg/foo:12" }, { path: "pkg/foo" }]],
+	])("opens Go to file result for %s at expected line", async (inputQuery, expectedPath, title, expectedLine, files) => {
+		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
+		getMock.mockImplementation(async (path: string, init?: { params?: { query?: { query?: string } } }) => {
+			if (path.endsWith("/workspace/search")) {
+				const q = init?.params?.query?.query ?? "";
+				return { data: { query: q, results: files.filter((file) => file.path.includes(q)), truncated: false } };
+			}
+			return { data: { results: [] } };
+		});
+		renderPalette();
+		act(() => appShortcutBus.emit({ id: "quick-open-file" }));
+		const input = await screen.findByPlaceholderText("Search files");
+		fireEvent.change(input, { target: { value: inputQuery } });
+		fireEvent.click(await screen.findByText(rowTitle(title), {}, { timeout: 2_000 }));
+		const request = useUiStore.getState().workspaceFileOpenRequest;
+		expect(request).toMatchObject({ sessionId: "w-fix", path: expectedPath });
+		expect(request?.line).toBe(expectedLine);
+	});
+
 	it.each(["none", "input", "footer", "heading", "row"])("only opens an earlier query's file after deliberately selecting its row (pointer: %s)", async (pointerTarget) => {
 		ctx.params = { projectId: "proj-1", sessionId: "w-fix" };
 		getMock.mockImplementation(async (path: string, init: { params: { query: { query: string } } }) => {
