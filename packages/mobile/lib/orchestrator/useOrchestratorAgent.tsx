@@ -24,7 +24,7 @@ async function loadOffer(config: ServerConfig): Promise<Offer & { start: AgentDe
 	const ready = chat.filter((agent) => agent.selectable).map((agent) => agent.id);
 	const modes = ready.length ? await getChatPermissionModes(config, ready).catch(() => new Map<string, string[]>()) : new Map<string, string[]>();
 	const agents = orchestratorAgents(chat, modes, settings.harnessPermissions);
-	return { agents, none: noOrchestratorAgentReason(chat, agents), start: defaultAgentChoice(agents, settings.standaloneDefault) };
+	return { agents, none: noOrchestratorAgentReason(chat, agents), start: defaultAgentChoice(agents) };
 }
 
 /** The agent, model and effort a new orchestrator runs on `machine`; each machine keeps its own pick. */

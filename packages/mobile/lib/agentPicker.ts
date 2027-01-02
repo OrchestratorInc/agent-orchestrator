@@ -114,10 +114,8 @@ export function chatAgents(ranked: RankedAgent[], chatHarnesses: readonly string
 
 export type AgentDefault = { agent: string; model?: string; effort?: string };
 
-/** The machine's Settings default where it can be picked, else the best usable agent with no model or effort. */
-export function defaultAgentChoice(ranked: RankedAgent[], settingsDefault?: AgentDefault): AgentDefault | null {
-	const saved = settingsDefault && offeredAgentId(settingsDefault.agent, ranked);
-	if (saved && ranked.some((agent) => agent.id === saved && agent.selectable)) return saved === settingsDefault.agent ? settingsDefault : { agent: saved };
+/** The best usable agent with no model or effort. */
+export function defaultAgentChoice(ranked: RankedAgent[]): AgentDefault | null {
 	const agent = defaultAgent(ranked);
 	return agent ? { agent } : null;
 }

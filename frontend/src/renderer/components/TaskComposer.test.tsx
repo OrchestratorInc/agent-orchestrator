@@ -5368,25 +5368,45 @@ describe("useTaskLaunch on the new chat page", () => {
 		return ref;
 	}
 
-	it("starts a task without a project on the Settings default agent and model before the last pick", async () => {
+	it("starts a task without a project on the last agent used and its default model, ignoring a standalone default an older host still sends", async () => {
 		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
-			__standalone__: { lastAgent: "claude-code", agents: {} },
+			__standalone__: { lastAgent: "codex", agents: {} },
 		}));
-		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		mockSettingsDefaults({
+			standaloneDefault: { agent: "claude-code", model: "gpt-c", effort: "low" },
+			harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } },
+		});
 		const ref = launcher("__standalone__");
-		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
+		expect(ref.task?.agent.value).toBe("codex");
 	});
 
-	it("starts a chat without a project on the saved OpenCode 2 default with no provider connections", async () => {
+	it("starts a task without a project on the ranked fallback when the last agent used is not ready", async () => {
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "gemini", agents: {} },
+		}));
+		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b" } });
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task?.agent.value).toBe("claude-code"));
+	});
+
+	it.each([
+		["when it was used last", "opencode-v2"],
+		["when no agent was used before", undefined],
+	])("starts a chat without a project on OpenCode 2 with no provider connections %s", async (_, lastAgent) => {
+		if (lastAgent) {
+			window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+				__standalone__: { lastAgent, agents: {} },
+			}));
+		}
 		const agent = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
 		agent.authentication.reasonCode = "auth_no_connections";
 		h.agentCatalog = { agents: [agent] };
 		h.get.mockImplementation(async (path: string) => {
 			if (path === "/api/v1/settings") {
 				return { data: { defaultSessionMode: "chat", chatHarnesses: [agent.id],
-					standaloneDefault: { agent: agent.id, model: "opencode/big-pickle" } } };
+					harnessDefaults: { [agent.id]: { defaultModel: "opencode/big-pickle" } } } };
 			}
 			if (path.includes("/models")) {
 				return { data: { agent: agent.id, selectionMode: "catalog", allowCustom: true, refreshRecommended: false,
@@ -5411,10 +5431,50 @@ describe("useTaskLaunch on the new chat page", () => {
 		}));
 	});
 
-	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
-		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-gone" } });
+	it("offers OpenCode 2 with no provider connections for a chat without a project but starts on a ready agent", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown", usageCount: 9 });
+		openCode.authentication.reasonCode = "auth_no_connections";
+		mockSettingsDefaults({ chatHarnesses: ["codex", "opencode-v2"] });
+		const codex = agentReadiness("codex", "Codex");
+		const unchecked = agentReadiness("codex", "Codex", { installation: "unknown", authentication: "unknown" });
+		h.agentCatalog = { agents: [openCode, { ...unchecked, installation: { ...unchecked.installation, attemptedAt: null, checkedAt: null } }] };
+		let task!: ReturnType<typeof useTaskLaunch>;
+		function Launcher() { task = useTaskLaunch({ projectId: "__standalone__" }); return null; }
+		const { rerender } = render(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agentChoices).toContainEqual({ id: "opencode-v2", label: "OpenCode" }));
+		expect(task.agent.value).toBe("");
+		h.agentCatalog = { agents: [openCode, codex] };
+		rerender(<Wrap><Launcher /></Wrap>);
+		await waitFor(() => expect(task.agent.value).toBe("codex"));
+		act(() => task.agent.onChange("opencode-v2"));
+		await waitFor(() => expect(task).toMatchObject({ agent: { value: "opencode-v2" }, canSubmit: true }));
+	});
+
+	it("starts a chat without a project on an agent with configured credentials before OpenCode 2 free models", async () => {
+		const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown", usageCount: 9 });
+		openCode.authentication.reasonCode = "auth_no_connections";
+		mockSettingsDefaults({ chatHarnesses: ["claude-code", "opencode-v2"] });
+		h.agentCatalog = { agents: [openCode, agentReadiness("claude-code", "Claude Code", { authentication: "configured" })] };
 		const ref = launcher("__standalone__");
-		await waitFor(() => expect(ref.task?.agent.value).toBe("codex"));
+		await waitFor(() => expect(ref.task).toMatchObject({ agent: { value: "claude-code" }, canSubmit: true }));
+	});
+
+	it.each([
+		["offers", [agentReadiness("codex", "Codex")], "codex"],
+		["starts on", [], "goose"],
+	])("%s an installed agent with an unknown sign-in for a chat without a project", async (_, others, started) => {
+		mockSettingsDefaults({ chatHarnesses: ["codex", "goose"] });
+		h.agentCatalog = { agents: [agentReadiness("goose", "Goose", { authentication: "unknown" }), ...others] };
+		const ref = launcher("__standalone__");
+		await waitFor(() => expect(ref.task).toMatchObject({ agent: { value: started }, canSubmit: true }));
+		expect(ref.task?.agentChoices).toContainEqual({ id: "goose", label: "Goose" });
+		act(() => ref.task?.agent.onChange("goose"));
+		await waitFor(() => expect(ref.task).toMatchObject({ agent: { value: "goose" }, canSubmit: true }));
+	});
+
+	it("falls back to the agent's own default when the Settings default model is not listed", async () => {
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-gone" } } }, { worker: { agent: "codex" } });
+		const ref = launcher("proj-1");
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-a"));
 	});
 
@@ -5425,7 +5485,10 @@ describe("useTaskLaunch on the new chat page", () => {
 	});
 
 	it("leaves an untouched Settings default for the daemon, so a refused one falls back, but sends a pick", async () => {
-		mockSettingsDefaults({ standaloneDefault: { agent: "codex", model: "gpt-b", effort: "high" } });
+		window.localStorage.setItem("ao.taskComposer.preferences.v1", JSON.stringify({
+			__standalone__: { lastAgent: "codex", agents: {} },
+		}));
+		mockSettingsDefaults({ harnessDefaults: { codex: { defaultModel: "gpt-b", defaultEffort: "high" } } });
 		const ref = launcher("__standalone__");
 		await waitFor(() => expect(ref.task?.turnSettings.model).toBe("gpt-b"));
 		await waitFor(() => expect(ref.task?.turnSettings.reasoningEffort).toBe("high"));
@@ -5527,7 +5590,7 @@ describe("useTaskLaunch on the new chat page", () => {
 	it("starts a mode-list agent on its Settings default mode", async () => {
 		h.agentCatalog = { agents: [agentReadiness("amp", "Amp")] };
 		h.get.mockImplementation(async (path: string) => {
-			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], standaloneDefault: { agent: "amp", model: "low" } } };
+			if (path === "/api/v1/settings") return { data: { defaultSessionMode: "tui", chatHarnesses: [], harnessDefaults: { amp: { defaultModel: "low" } } } };
 			if (path.includes("/models")) {
 				return { data: { agent: "amp", selectionMode: "mode", allowCustom: false, refreshRecommended: false,
 					models: [{ id: "high", label: "High", isDefault: true }, { id: "low", label: "Low" }] } };
@@ -5695,11 +5758,16 @@ describe("useTaskLaunch on the new chat page", () => {
 		expect(task.launchSnapshot().model).not.toBe("goose-model");
 	});
 
-	it("says no agent is ready after ten seconds even if a slow check has not finished", async () => {
+	it.each([
+		["says no agent is ready", false, { agent: "", error: "No agent is ready. Set one up in Settings." }],
+		["starts on OpenCode 2 free models", true, { agent: "opencode-v2", error: undefined }],
+	])("%s after ten seconds even if a slow check has not finished", async (_, hasOpenCode, settled) => {
 		vi.useFakeTimers();
 		try {
 			const pending = agentReadiness("hermes", "Hermes", { installation: "unknown", authentication: "unknown", freshness: "stale" });
-			h.agentCatalog = { agents: [{ ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } }] };
+			const openCode = agentReadiness("opencode-v2", "OpenCode 2", { authentication: "unknown" });
+			openCode.authentication.reasonCode = "auth_no_connections";
+			h.agentCatalog = { agents: [{ ...pending, installation: { ...pending.installation, attemptedAt: null, checkedAt: null }, authentication: { ...pending.authentication, attemptedAt: null, checkedAt: null } }, ...(hasOpenCode ? [openCode] : [])] };
 			let task!: ReturnType<typeof useTaskLaunch>;
 			function Launcher() {
 				task = useTaskLaunch({ projectId: "__standalone__" });
@@ -5707,9 +5775,9 @@ describe("useTaskLaunch on the new chat page", () => {
 			}
 			const page = render(<Wrap><Launcher /></Wrap>);
 			await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
-			expect(task.remoteLoadError).toBeUndefined();
+			expect({ agent: task.agent.value, error: task.remoteLoadError }).toEqual({ agent: "", error: undefined });
 			await act(async () => { await vi.advanceTimersByTimeAsync(1_100); });
-			expect(task.remoteLoadError).toBe("No agent is ready. Set one up in Settings.");
+			expect({ agent: task.agent.value, error: task.remoteLoadError }).toEqual(settled);
 			page.unmount();
 		} finally { vi.useRealTimers(); }
 	});

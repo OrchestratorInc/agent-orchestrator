@@ -207,7 +207,6 @@ export function buildSampleApiFixtures(now = new Date(), { sample = "v1" } = {})
 			orchestratorNotifications: { needsYou: true, routines: false },
 			sessionRetentionDays: 30,
 			skillSharing: false,
-			standaloneDefault: {},
 			trackerIntakeEnabled: false,
 			versionRefresh: false,
 		},

@@ -3506,6 +3506,20 @@ func TestSpawnUnknownProjectReturns404(t *testing.T) {
 	}
 }
 
+func TestSpawnStandaloneWorkerRequiresHarness(t *testing.T) {
+	fc := &fakeCommander{}
+	svc := &Service{manager: fc, store: newFakeStore()}
+
+	_, _, _, err := svc.Spawn(context.Background(), ports.SpawnConfig{Kind: domain.KindWorker})
+	var e *apierr.Error
+	if !errors.As(err, &e) || e.Kind != apierr.KindInvalid || e.Code != "HARNESS_REQUIRED" {
+		t.Fatalf("err = %v, want apierr.Invalid HARNESS_REQUIRED", err)
+	}
+	if fc.spawned {
+		t.Fatal("manager.Spawn must NOT be invoked without a harness")
+	}
+}
+
 func TestSpawnStandaloneWorkerDoesNotRequireProject(t *testing.T) {
 	st := newFakeStore()
 	fc := &fakeCommander{spawnRecord: domain.SessionRecord{
