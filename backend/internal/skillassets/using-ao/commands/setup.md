@@ -45,7 +45,7 @@ With `--json` the output is `{ready, agent, project, steps, next_actions, task}`
 
 | Flag | Meaning |
 |---|---|
-| `--path <repo>` | Repository to register. Default: `AO_PROJECT_ID`'s project inside an Orchestrator session, otherwise the git repository containing the current directory (a linked worktree resolves to its main repository). |
+| `--path <repo>` | Repository to register. Used exactly as given: a path that starts or ends with a space names that folder, and setup refuses it if the folder does not exist. Default: `AO_PROJECT_ID`'s project inside an Orchestrator session, otherwise the git repository containing the current directory (a linked worktree resolves to its main repository). |
 | `--agent <id>` | Agent to use, from `ao agent ls`. Default: a registered project's saved agents, then the calling agent, then the first ready agent. |
 | `--worker-agent <id>` / `--orchestrator-agent <id>` | Use a different agent for one role. |
 | `--start "<task>"` | Start this task once setup is ready. |

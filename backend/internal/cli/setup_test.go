@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -762,6 +763,34 @@ func TestSetupShellQuote(t *testing.T) {
 		if got := setupShellQuoteFor("windows", in); got != want {
 			t.Errorf("setupShellQuoteFor(windows, %q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestSetupNeverOpensTheNeighbourOfAPathEndingInASpace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows drops a trailing space from a folder name")
+	}
+	d := newSetupDaemon(t)
+	clearGitEnv(t)
+	exact := filepath.Join(gitRepo(t, false), "work ")
+	plain := strings.TrimSuffix(exact, " ")
+	gitIn(t, filepath.Dir(exact), "init", "-q", "-b", "main", plain)
+
+	out, _, err := executeCLI(t, fakeClockDeps(), "setup", "--path", exact, "--json")
+	project := stepNamed(t, decodeSetup(t, out), "project")
+	if ExitCode(err) != setupExitNeedsHuman || project.Status != setupNeedsHuman || !strings.Contains(project.Detail, strconv.Quote(exact)) {
+		t.Fatalf("missing folder: err = %v, project step = %+v", err, project)
+	}
+	if n := countRequests(d, "POST /api/v1/projects"); n != 0 {
+		t.Fatalf("registered a project for a missing folder (%d requests)", n)
+	}
+
+	gitIn(t, filepath.Dir(exact), "init", "-q", "-b", "main", exact)
+	registerOnPost(d, exact, "")
+	out, _, _ = executeCLI(t, fakeClockDeps(), "setup", "--path", exact, "--json")
+	var body addProjectRequest
+	if err := json.Unmarshal([]byte(d.bodies["POST /api/v1/projects"]), &body); err != nil || body.Path != exact {
+		t.Fatalf("registered %q (%v), want %q\n%s", body.Path, err, exact, out)
 	}
 }
 

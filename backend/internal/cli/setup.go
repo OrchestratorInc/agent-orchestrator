@@ -210,7 +210,6 @@ func newSetupCommand(ctx *commandContext) *cobra.Command {
 }
 
 func (o *setupOptions) validate(cmd *cobra.Command) error {
-	o.path = strings.TrimSpace(o.path)
 	o.agent = strings.TrimSpace(o.agent)
 	o.workerAgent = strings.TrimSpace(o.workerAgent)
 	o.orchestratorAgent = strings.TrimSpace(o.orchestratorAgent)
@@ -227,7 +226,7 @@ func (o *setupOptions) validate(cmd *cobra.Command) error {
 	if o.check && o.start != "" {
 		return usageError{errors.New("--check writes nothing, so it cannot --start a task")}
 	}
-	if cmd.Flags().Changed("path") && o.path == "" {
+	if cmd.Flags().Changed("path") && strings.TrimSpace(o.path) == "" {
 		return usageError{errors.New("--path must not be empty")}
 	}
 	return nil
@@ -1654,7 +1653,11 @@ func (c *commandContext) setupRepoPath(ctx context.Context, opts setupOptions) (
 		return "", &setupStep{Step: setupStepProject, Status: setupFailed, Detail: err.Error()}
 	}
 	if info, err := os.Stat(abs); err != nil || !info.IsDir() {
-		return "", &setupStep{Step: setupStepProject, Status: setupNeedsHuman, Detail: fmt.Sprintf("%s is not a directory", abs), Fix: "pass --path <repo> with the repository to set up"}
+		detail := fmt.Sprintf("%s is not a directory", abs)
+		if start != strings.TrimSpace(start) {
+			detail = fmt.Sprintf("%q is not a directory; the path starts or ends with whitespace, so remove it if that is a mistake", start)
+		}
+		return "", &setupStep{Step: setupStepProject, Status: setupNeedsHuman, Detail: detail, Fix: "pass --path <repo> with the repository to set up"}
 	}
 	out, err := c.deps.CommandOutputInDir(ctx, abs, "git", "rev-parse", "--show-toplevel")
 	// Trim only git's line terminator: a path may end in spaces.
