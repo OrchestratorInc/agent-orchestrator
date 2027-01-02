@@ -4236,6 +4236,9 @@ func (s *Service) relayChatTurn(
 			return domain.ConversationTurn{}, err
 		}
 		turn, err := controller.Send(ctx, msg)
+		if err != nil && turn.ID != "" {
+			turn, err = s.acceptedRelay(ctx, controller, turn, err)
+		}
 		release()
 		if err != nil {
 			return domain.ConversationTurn{}, err
@@ -4282,6 +4285,25 @@ func (s *Service) RelaySessionChatTurnState(ctx context.Context, id domain.Sessi
 		return turn.ID, domain.TurnStateQueued, nil
 	}
 	return turn.ID, "", nil
+}
+
+// acceptedRelay settles a send that failed after recording its message. One that
+// is still queued or already running was accepted, so its sender must not treat
+// it as unsent. A deadline that cut the queue short gets one more try, which can
+// fold the message into another turn, so its state is read first.
+func (s *Service) acceptedRelay(ctx context.Context, controller *Controller, turn domain.ConversationTurn, sendErr error) (domain.ConversationTurn, error) {
+	settleCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), nativeEditHandoffLimit)
+	defer cancel()
+	current, err := s.store.TurnByID(settleCtx, turn.ID)
+	if err != nil || (current.State != domain.TurnStateQueued && current.State != domain.TurnStateRunning) {
+		return domain.ConversationTurn{}, sendErr
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		if err := controller.drain(settleCtx); err != nil {
+			controller.log.Warn("chat: drain after a relay's deadline failed", "session", controller.sessionID, "turn", turn.ID, "error", err)
+		}
+	}
+	return current, nil
 }
 
 func relayedTurnID(turn domain.ConversationTurn, err error) (string, error) {
