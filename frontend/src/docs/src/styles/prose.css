@@ -269,6 +269,15 @@ figure.shiki button[aria-label]:hover {
 /* ── Tables ───────────────────────────────────────────────────────────────
  * One 12px panel: a quiet header row and hairline rows, no zebra. */
 
+.docs-table-scroll,
+.docs-table-scroll a {
+  scroll-margin: calc(var(--header-height) + 12px) 8px 88px;
+}
+
+.docs-table-scroll:focus-visible {
+  border-radius: var(--radius-card);
+}
+
 .docs-prose table {
   display: table;
   width: 100%;
