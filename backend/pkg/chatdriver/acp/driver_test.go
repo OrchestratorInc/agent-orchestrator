@@ -8080,6 +8080,9 @@ func TestACPCompactionMessageDrivesTheRowInsteadOfTheReply(t *testing.T) {
 				break
 			}
 		}
+		_ = collectUntil(t, opened.Events(), func(e ports.ChatEvent) bool {
+			return e.Kind == ports.ChatEventControllerState && e.ControllerState == ports.ChatControllerReady
+		})
 		if reply != "Done." {
 			t.Fatalf("reply = %q, want only the text that is not a compaction report", reply)
 		}
