@@ -58,6 +58,15 @@ export function useHarnessPages(selectedAgentId: AgentId | null, onDetailChange?
 	return { layoutRef, detailRef, split, highlightedAgentId, highlight, focusPrimaryAction };
 }
 
+function HarnessAvatar({ provider, className }: { provider: AgentId; className: string }) {
+	if (provider !== "open-interpreter") return <AgentAvatar className={className} decorative provider={provider} />;
+	return (
+		<svg aria-hidden="true" className={className} viewBox="0 0 200 200">
+			<circle cx="100" cy="100" r="86" fill="none" stroke="currentColor" strokeWidth="16" />
+		</svg>
+	);
+}
+
 export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages, agentIds, row, selectedAgentId, onOpen, onBack, tabs, tab, onTabChange }: {
 	pages: ReturnType<typeof useHarnessPages>;
 	agentIds: readonly Agent[];
@@ -91,7 +100,7 @@ export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages,
 					>
 						{/* sr-only is absolutely positioned: the list is `relative` so these stay inside its scroll box instead of stretching the app shell. */}
 						<span id={statusId} className="sr-only">{status}</span>
-						<AgentAvatar className={cn("shrink-0", split ? "size-5" : "size-6", avatarClassName)} decorative provider={agentId} />
+						<HarnessAvatar className={cn("shrink-0", split ? "size-5" : "size-6", avatarClassName)} provider={agentId} />
 						<span className={cn("min-w-0 flex-1 truncate text-sm", !muted || selected ? "text-settings-label" : "text-settings-muted")}>{agentLabel(agentId)}</span>
 						{mark}
 						{split ? null : <ChevronRight className="size-icon-md shrink-0 text-settings-muted" aria-hidden="true" />}
@@ -113,7 +122,7 @@ export function HarnessPages<Agent extends AgentId, Tab extends string>({ pages,
 					</Button>
 				</div>}
 				<div className={cn("-mx-2 flex shrink-0 items-center gap-3 rounded-lg px-2 py-1 transition duration-moderate", highlighted && "bg-accent-weak ring-2 ring-inset ring-accent")}>
-					<AgentAvatar className="size-7 shrink-0" decorative provider={selectedAgentId} />
+					<HarnessAvatar className="size-7 shrink-0" provider={selectedAgentId} />
 					{/* Pane title: one step above row labels (15px), below the page heading. */}
 					<span className="min-w-0 flex-1 text-subtitle font-semibold leading-6 text-settings-label" id={`harness-agent-${selectedAgentId}`}>{agentLabel(selectedAgentId)}</span>
 				</div>
