@@ -1,4 +1,5 @@
 import { useLocalSearchParams } from "expo-router";
+import { saveLookInOrder } from "../../lib/orchestrator/lookSaves";
 import { OrchestratorLookSheet } from "../../lib/orchestrator/OrchestratorLookSheet";
 import { useOrchestratorTarget } from "../../lib/orchestrator/useOrchestratorTarget";
 import { EmptyState } from "../../lib/ui";
@@ -13,10 +14,10 @@ export default function OrchestratorLookRoute() {
 			name={presentation.name}
 			look={presentation.look}
 			character={presentation.character}
-			save={async (change) => {
-				await backend.saveIdentity(projectId, change);
+			save={(change) => saveLookInOrder(`${hostId}/${projectId}`, change, async (due) => {
+				await backend.saveIdentity(projectId, due);
 				refresh();
-			}}
+			})}
 		/>
 	);
 }

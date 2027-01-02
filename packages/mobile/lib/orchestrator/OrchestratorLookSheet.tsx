@@ -10,6 +10,7 @@ import { radius, space, touchTarget, type } from "../tokens";
 import { SheetScreen } from "../ui";
 import { LiveOrchestratorFace } from "./LiveOrchestratorFace";
 import { LookPicker } from "./LookPicker";
+import type { LookChange } from "./lookSaves";
 
 type Identity = { name: string; color: string };
 
@@ -18,8 +19,8 @@ export function OrchestratorLookSheet({ name: initialName, look: initialLook, ch
 	name: string;
 	look: string;
 	character: BotCharacter;
-	/** Rejects when it did not save. */
-	save(change: Partial<Identity>): Promise<void>;
+	/** Resolves to whether it was stored, or a newer change replaced it. Rejects when it did not save. */
+	save(change: LookChange): Promise<boolean>;
 }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
@@ -27,41 +28,33 @@ export function OrchestratorLookSheet({ name: initialName, look: initialLook, ch
 	const [name, setName] = useState(initialName);
 	const [error, setError] = useState<string>();
 	const stored = useRef<Identity>({ name: initialName, color: look });
-	const wanted = useRef<Partial<Identity>>(undefined);
-	const sending = useRef<Partial<Identity>>(undefined);
+	const chosen = useRef(stored.current);
 	const open = useRef(true);
 
-	const push = async (change: Partial<Identity>) => {
-		wanted.current = { ...wanted.current, ...change };
+	const push = async (change: LookChange) => {
+		chosen.current = { ...chosen.current, ...change };
 		setError(undefined);
-		if (sending.current) return;
-		while (wanted.current) {
-			const next: Partial<Identity> = wanted.current;
-			wanted.current = undefined;
-			sending.current = next;
-			try {
-				await save(next);
-				stored.current = { ...stored.current, ...next };
-			} catch (cause) {
-				const newer: Partial<Identity> = wanted.current ?? {};
-				const lostColor = next.color && !newer.color;
-				const lostName = next.name && !newer.name;
-				if (!lostColor && !lostName) continue;
-				haptics.error();
-				const problem = userFacingError(cause);
-				if (!open.current) Alert.alert("Couldn't save", problem);
-				setError(problem);
-				if (lostColor) setLook(stored.current.color);
-				if (lostName) setName((draft) => (draft.trim() === next.name ? stored.current.name : draft));
+		try {
+			if (await save(change)) stored.current = { ...stored.current, ...change };
+		} catch (cause) {
+			haptics.error();
+			const problem = userFacingError(cause);
+			if (!open.current) Alert.alert("Couldn't save", problem);
+			setError(problem);
+			const { name: storedName, color } = stored.current;
+			if ("color" in change) {
+				chosen.current = { ...chosen.current, color };
+				setLook(color);
+			} else {
+				chosen.current = { ...chosen.current, name: storedName };
+				setName((draft) => (draft.trim() === change.name ? storedName : draft));
 			}
 		}
-		sending.current = undefined;
 	};
 	const commitName = () => {
 		const trimmed = name.trim();
-		const latest = wanted.current?.name ?? sending.current?.name ?? stored.current.name;
-		if (!trimmed) setName(latest);
-		else if (trimmed !== latest) void push({ name: trimmed });
+		if (!trimmed) setName(chosen.current.name);
+		else if (trimmed !== chosen.current.name) void push({ name: trimmed });
 	};
 	const commitRef = useRef(commitName);
 	commitRef.current = commitName;
