@@ -1659,7 +1659,7 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 		}
 	}()
 	agentSvc.WarmCodexAccounts()
-	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, telemetrySink, log)
+	automationSvc, automationDone := startAutomations(ctx, store, sessionSvc, sessMgr, chatSvc, telemetrySink, log)
 	lcStack.automationDone = automationDone
 	autoReview := autoreview.New(store, reviewSvc, autoreview.Config{Logger: log})
 	lcStack.autoReviewDone = autoReview.Start(ctx)
@@ -2954,7 +2954,7 @@ func aoMCPServerConfig(endpoint string, headers map[string]string, ok bool) (por
 
 // The composer draft route reaches the Chat service through this wrapper.
 var _ interface {
-	SetComposerDraft(domain.SessionID, bool)
+	SetComposerDraft(domain.SessionID, string, bool)
 } = sessionConversationService{}
 
 // The routines controller finds the pause route's service by its interface.

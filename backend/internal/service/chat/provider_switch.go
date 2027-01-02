@@ -837,7 +837,7 @@ func (s *Service) switchProviderAgentWithOptions(ctx context.Context, id domain.
 	started := time.Now()
 	var noteInput domain.HandoffNoteInput
 	if !request.ResetContext {
-		noteInput, err = s.handoffNoteInput(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey), time.Time{})
+		noteInput, err = s.handoffNoteInput(ctx, record, request.TargetHarness, strings.TrimSpace(request.IdempotencyKey))
 		if err != nil {
 			return err
 		}

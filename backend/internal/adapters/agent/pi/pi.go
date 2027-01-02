@@ -5,7 +5,7 @@
 // terminal coding harness. AO runs Pi interactively in the session terminal
 // pane. The initial prompt is delivered in-command as a trailing positional
 // message; Pi's argument parser does not honor a `--` options terminator, so AO
-// relies on prompts not beginning with a literal "-".
+// puts a newline before a prompt that begins with a literal "-" or "@".
 //
 // System prompts are appended to Pi's default coding-assistant prompt via
 // `--append-system-prompt <text>`. Pi's flag takes inline text only (no file
@@ -97,7 +97,8 @@ func (p *Plugin) GetConfigSpec(ctx context.Context) (ports.ConfigSpec, error) {
 //	pi --session-dir <ao data>/pi/sessions [--append-system-prompt <system prompt>] [--model <model>] [<prompt>]
 //
 // The prompt is delivered in-command as a trailing positional message. Pi does
-// not honor a `--` options terminator, so the prompt must not begin with "-".
+// not honor a `--` options terminator, so a prompt that begins with "-" or "@"
+// gets a leading newline to keep Pi from reading it as a flag or a file.
 // Pi has no permission flags, so none are emitted.
 func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (cmd []string, err error) {
 	binary, err := p.piBinary(ctx)
@@ -119,7 +120,11 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	}
 	appendModelFlag(&cmd, cfg.Config)
 	if cfg.Prompt != "" {
-		cmd = append(cmd, cfg.Prompt)
+		prompt := cfg.Prompt
+		if strings.HasPrefix(prompt, "-") || strings.HasPrefix(prompt, "@") {
+			prompt = "\n" + prompt
+		}
+		cmd = append(cmd, prompt)
 	}
 	return cmd, nil
 }

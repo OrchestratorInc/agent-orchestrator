@@ -124,10 +124,10 @@ type Service struct {
 	viewMu                sync.Mutex
 	viewLeases            map[domain.SessionID]map[string]time.Time
 	viewClosedAt          map[domain.SessionID]time.Time
-	// drafts holds, per session, the expiry of the app's report that its
-	// composer has unsent text (see SetComposerDraft).
+	// drafts holds, per session and composer, the expiry of the report that
+	// the composer has unsent text (see SetComposerDraft).
 	draftMu            sync.Mutex
-	drafts             map[domain.SessionID]composerDraft
+	drafts             map[domain.SessionID]map[string]composerDraft
 	draftGen           uint64
 	draftCleared       func(domain.SessionID)
 	wakeMu             sync.Mutex
