@@ -13,6 +13,24 @@ import (
 // unmarkedSQL is m.text after any whitespace and Markdown marks.
 const unmarkedSQL = `ltrim(m.text, char(32, 9, 10, 11, 12, 13, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288, 65279, 42, 95, 62, 35, 126, 96, 45))`
 
+// opensWithTagSQL is whether text opens with a tag of start, fewest to most
+// letters and end, as orchestratorv2.SplitReplyTag reads a misspelled one.
+func opensWithTagSQL(text, start string, fewest, most int, end string) string {
+	var spellings []string
+	for letters := fewest; letters <= most; letters++ {
+		spellings = append(spellings, `lower(substr(`+text+`, 1, 11)) || ' ' GLOB '[[]`+start+strings.Repeat("[a-z]", letters)+end+`][^(]*'`)
+	}
+	return `(` + strings.Join(spellings, " OR ") + `)`
+}
+
+func silentTagSQL(text string) string { return opensWithTagSQL(text, "sil", 1, 4, "t") }
+
+func digestTagSQL(text string) string { return opensWithTagSQL(text, "dig", 0, 2, "st") }
+
+// maybeMisspelledSQL is whether m.text, still streaming, is the start of such a tag.
+const maybeMisspelledSQL = `(substr(lower(` + unmarkedSQL + `), 1, 4) IN ('[sil', '[dig') AND length(` + unmarkedSQL + `) <= 9
+    AND substr(lower(` + unmarkedSQL + `), 2) NOT GLOB '*[^a-z]*')`
+
 // digestLeadSQL is its first 8 characters, lowercased.
 const digestLeadSQL = `lower(substr(` + unmarkedSQL + `, 1, 8))`
 
@@ -23,7 +41,7 @@ func onlyDotsSQL(text string) string {
 }
 
 // hiddenV2ReplySQL is whether message m is a reply an Orchestrator V2 chat
-// hides: one that opens with the digest or silent tag (inside any Markdown marks), or
+// hides: one that opens with the digest or silent tag (misspelled too, inside any Markdown marks), or
 // is still streaming the start of any tag, or is only an ellipsis, or
 // one whose turn was opened by Orchestrator's own prompt, holds nothing of the
 // user's, and did not fail on their account, or that follows a question card
@@ -33,8 +51,8 @@ func onlyDotsSQL(text string) string {
 // from a stretch the chat spent in Orchestrator V1 is never hidden; a chat with
 // no switch line is all in the mode this machine is set to.
 var hiddenV2ReplySQL = `(
-  ((substr(` + unmarkedSQL + `, 9, 1) <> '(' AND (` + digestLeadSQL + ` IN ('[digest]', '[silent]')
-  OR (m.streaming = 1 AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))))
+  (` + silentTagSQL(unmarkedSQL) + ` OR ` + digestTagSQL(unmarkedSQL) + `
+  OR (m.streaming = 1 AND (` + maybeMisspelledSQL + ` OR (substr(` + unmarkedSQL + `, 9, 1) <> '(' AND ` + digestLeadSQL + ` <> '' AND EXISTS (SELECT 1 FROM (VALUES ('[now]'), ('[ask]'), ('[digest]'), ('[silent]')) WHERE substr(column1, 1, length(` + digestLeadSQL + `)) = ` + digestLeadSQL + `))))
   OR ` + onlyDotsSQL("m.text") + `
   OR (COALESCE((SELECT l.origin <> 'human' AND l.authored_by_user = 0 AND l.continuation = 0
       AND l.client_message_id NOT LIKE 'orchestrator-greeting:%'
@@ -90,6 +108,7 @@ SELECT CASE WHEN c.scope = 'project' THEN c.current_session_id ELSE c.session_id
       WHERE c.scope = 'project' AND a.conversation_id = c.id AND a.branch_id = c.active_branch_id AND a.provider_item_id <> ''
       AND a.provider_item_id >= 'orchestrator-message:' AND a.provider_item_id < 'orchestrator-message;'
       AND NOT (` + onlyDotsSQL("a.summary") + ` AND COALESCE(json_extract(a.detail_json, '$.orchestratorMessage.detail'), '') = '')
+      AND NOT ` + silentTagSQL(strings.ReplaceAll(unmarkedSQL, "m.text", "a.summary")) + `
       AND NOT (json_extract(a.detail_json, '$.orchestratorMessage.kind') = 'digest'
         AND EXISTS (SELECT 1 FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE ` + onlyDotsSQL("value") + `)
         AND NOT EXISTS (SELECT 1 FROM json_each(a.detail_json, '$.orchestratorMessage.items') WHERE value <> '' AND NOT ` + onlyDotsSQL("value") + `))

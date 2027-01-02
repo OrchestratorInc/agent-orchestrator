@@ -48,6 +48,9 @@ describe("replies marked for the digest", () => {
 		for (const text of ["See [digest] below.", "Digest: passed.", "[PR #12](https://github.com/o/r/pull/12) passed.", ""]) expect(opensWithHiddenTag(text)).toBe(false);
 		expect(opensWithHiddenTag("[dig", true)).toBe(true);
 		expect(opensWithHiddenTag("[dig")).toBe(false);
+		for (const text of ["[silit]", "[silit] placeholder", "**[digst]** Passed."]) expect(opensWithHiddenTag(text)).toBe(true);
+		for (const text of ["[silit](https://x.dev)", "[silence] means no alarm.", "[digit] is 4.", "[draft] Hi."]) expect(opensWithHiddenTag(text)).toBe(false);
+		expect(opensWithHiddenTag("[sili", true)).toBe(true);
 		expect(opensWithHiddenTag("[PR", true)).toBe(false);
 		expect(opensWithHiddenTag("", true)).toBe(false);
 	});
@@ -176,6 +179,7 @@ describe("a reply of only an ellipsis", () => {
 		expect(drawnText(told("…", "Nightly is green."))).toBe("Nightly is green.");
 		expect(drawnText(told("...", "[ask] Merge it?"))).toBe("Merge it?");
 		expect(shown([lead("wake"), told("…", "[silent] Nothing new.")])).toEqual([]);
+		expect(shown([lead("wake"), told("[silit] placeholder")])).toEqual([]);
 		expect(shown([lead("wake"), told("…", "[silent](https://x.dev) is live.")])).toEqual(["told"]);
 		const digest = (...items: string[]): ConversationActivity => ({ ...steer, id: "digest", detail: { event: "orchestrator_message", orchestratorMessage: { kind: "digest", text: "While you were away", items } } });
 		expect(shown([lead("wake"), digest("…", "...")])).toEqual([]);
