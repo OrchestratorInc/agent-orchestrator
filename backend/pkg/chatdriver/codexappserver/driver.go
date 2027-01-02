@@ -26,6 +26,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
+	"github.com/aoagents/agent-orchestrator/backend/internal/forgecli"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
@@ -112,6 +113,7 @@ type Driver struct {
 	connectHost    persistentConnectFunc
 	onConversation func(*conversation)
 	host           *HostOptions
+	gitHubToken    func(ctx context.Context, env []string) (string, error)
 	// asyncCompaction reports whether the last Codex that named its version can
 	// compact in the background.
 	asyncCompaction atomic.Bool
@@ -122,10 +124,14 @@ func New(plugin codexPlugin, log *slog.Logger) *Driver {
 	if log == nil {
 		log = slog.New(slog.DiscardHandler)
 	}
-	return &Driver{
+	d := &Driver{
 		plugin: plugin, log: log, spawn: spawnAppServer,
 		versionProbe: installedCodexVersion, persistent: true, connectHost: persistenthost.ConnectOrStart,
 	}
+	if runtime.GOOS == "windows" {
+		d.gitHubToken = gitHubCLIToken
+	}
+	return d
 }
 
 var _ ports.ChatDriver = (*Driver)(nil)
@@ -445,6 +451,7 @@ func (d *Driver) Start(ctx context.Context, cfg ports.ChatStartConfig) (ports.Ch
 	if cfg.Model != "" {
 		params["model"] = cfg.Model
 	}
+	d.addGitHubLogin(ctx, conv)
 	// thread/start has no top-level effort field either; carry the durable AO
 	// choice as a config override like thread/resume does, so a fresh thread
 	// does not silently fall back to the provider default.
@@ -615,6 +622,7 @@ func (d *Driver) Resume(ctx context.Context, cfg ports.ChatResumeConfig) (ports.
 	if cfg.Model != "" {
 		params["model"] = cfg.Model
 	}
+	d.addGitHubLogin(ctx, conv)
 	// thread/resume has no top-level effort field. Codex exposes persistent
 	// reasoning effort as a config override, so carry the durable AO choice into
 	// the resumed thread instead of silently falling back to the provider default.
@@ -798,6 +806,42 @@ func (c *conversation) threadConfig(effort string, servers []ports.ChatMCPServer
 	return config
 }
 
+const gitHubTokenTimeout = 10 * time.Second
+
+// Codex's Windows sandbox runs commands as another Windows user, who cannot read the user's gh login.
+func (d *Driver) addGitHubLogin(ctx context.Context, conv *conversation) {
+	if d.gitHubToken == nil || d.host != nil || !conv.noFileEdits || conv.readOnly || conv.disableNetwork {
+		return
+	}
+	token, err := d.gitHubToken(ctx, conv.launchEnv)
+	if err != nil || token == "" {
+		d.log.Warn("no GitHub CLI login to give the sandboxed orchestrator", "error", err)
+		return
+	}
+	shellEnv := maps.Clone(conv.shellEnv)
+	if shellEnv == nil {
+		shellEnv = map[string]string{}
+	}
+	shellEnv["GH_TOKEN"] = token
+	conv.shellEnv = shellEnv
+}
+
+func gitHubCLIToken(ctx context.Context, env []string) (string, error) {
+	path, err := forgecli.LookPath(ctx, "gh")
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, gitHubTokenTimeout)
+	defer cancel()
+	cmd := aoprocess.CommandContext(ctx, path, "auth", "token", "--hostname", "github.com")
+	cmd.Env = env
+	out, err := cmd.Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
 // connect spawns app-server and completes the initialize handshake.
 func (d *Driver) connect(ctx context.Context, workdir string, env map[string]string, providerScopeID string) (*conversation, error) {
 	bin, err := d.plugin.ResolveBinary(ctx)
@@ -874,8 +918,10 @@ func (d *Driver) connectSession(
 	share = share && sessionID != "" && env["AO_REVIEW_SESSION_ID"] == "" &&
 		env["AO_SIDE_CONVERSATION_ID"] == "" && len(codexagent.SkillRoots(dataDir, string(sessionID))) == 0
 	var shellEnv map[string]string
+	var sessionEnv []string
 	launchEnv := func(values map[string]string) []string {
 		merged := envSlice(values)
+		sessionEnv = merged
 		if !share {
 			return merged
 		}
@@ -950,6 +996,7 @@ func (d *Driver) connectSession(
 	conv.codexHome = env["CODEX_HOME"]
 	conv.workspace = workdir
 	conv.shellEnv = shellEnv
+	conv.launchEnv = sessionEnv
 	browserCapability := preparedBrowserCapability
 	if browserCapability == "" {
 		browserCapability = env["AO_BROWSER_CAPABILITY"]
@@ -1267,6 +1314,7 @@ func (d *Driver) ForkIntoHost(ctx context.Context, sourceProviderConversationID,
 	if cfg.Model != "" {
 		params["model"] = cfg.Model
 	}
+	d.addGitHubLogin(ctx, conv)
 	// Same overrides as thread/start and thread/resume: without the MCP servers
 	// a fresh fork has no AO tools until a restart resumes it.
 	if config := conv.threadConfig(cfg.Effort, cfg.MCPServers); len(config) > 0 {

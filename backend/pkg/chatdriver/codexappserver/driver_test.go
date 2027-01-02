@@ -3249,3 +3249,41 @@ func TestHostedApprovalKeepsFilteredChoiceIDsDistinct(t *testing.T) {
 		_ = conv.Close()
 	}
 }
+
+func TestOnlySandboxedOrchestratorsGetTheGitHubLogin(t *testing.T) {
+	const key = "shell_environment_policy.set.GH_TOKEN"
+	found := func(context.Context, []string) (string, error) { return "user-login", nil }
+	signedOut := func(context.Context, []string) (string, error) { return "", errors.New("not signed in") }
+	for name, tc := range map[string]struct {
+		conv  *conversation
+		token func(context.Context, []string) (string, error)
+		host  *HostOptions
+		want  any
+	}{
+		"orchestrator":            {conv: &conversation{noFileEdits: true}, token: found, want: "user-login"},
+		"worker":                  {conv: &conversation{}, token: found},
+		"reviewer":                {conv: &conversation{noFileEdits: true, readOnly: true}, token: found},
+		"orchestrator offline":    {conv: &conversation{noFileEdits: true, disableNetwork: true}, token: found},
+		"orchestrator signed out": {conv: &conversation{noFileEdits: true}, token: signedOut},
+		"hosted orchestrator":     {conv: &conversation{noFileEdits: true}, token: found, host: &HostOptions{}},
+		"other systems":           {conv: &conversation{noFileEdits: true}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			shared := map[string]string{"AO_SESSION_ID": "ao-1"}
+			conv := tc.conv
+			conv.shellEnv = shared
+			d := &Driver{log: slog.New(slog.DiscardHandler), gitHubToken: tc.token, host: tc.host}
+			d.addGitHubLogin(context.Background(), conv)
+			config := conv.threadConfig("", nil)
+			if got := config[key]; got != tc.want {
+				t.Fatalf("%s = %v, want %v", key, got, tc.want)
+			}
+			if config["shell_environment_policy.set.AO_SESSION_ID"] != "ao-1" {
+				t.Fatal("the session's own environment was lost")
+			}
+			if len(shared) != 1 {
+				t.Fatal("the login was added to an environment another chat may hold")
+			}
+		})
+	}
+}
