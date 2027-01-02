@@ -639,14 +639,14 @@ function FormRequest({
 			form.requestSubmit();
 			return;
 		}
-		if (!/^[0-9]$/.test(event.key)) return;
+		if (event.repeat || !/^[0-9]$/.test(event.key)) return;
 		const target = event.key === "0"
 			? form.querySelector<HTMLInputElement>(`${ANSWER}[type=text], ${ANSWER}[type=number]`)
 			: form.querySelectorAll<HTMLInputElement>(`${ANSWER}[type=radio], ${ANSWER}[type=checkbox]`)[Number(event.key) - 1];
 		if (!target) return;
 		event.preventDefault();
-		if (event.key === "0") target.focus();
-		else target.click();
+		target.focus();
+		if (event.key !== "0") target.click();
 	}
 
 	function submit(event: FormEvent) {

@@ -5135,6 +5135,77 @@ describe("ChatWorkspace timeline", () => {
 		).not.toBeInTheDocument();
 	});
 
+	describe("number keys pressed in the message box while a question waits", () => {
+		const option = (title: string) => ({ const: title, title });
+		async function openQuestion(multi = false) {
+			const snapshot = withUserInput("pending");
+			const input = snapshot.items.find((item) => item.id === "input-1");
+			if (!input || input.kind !== "activity") throw new Error("missing input activity");
+			const options = [option("Blue"), option("Green")];
+			input.detail = { inputMode: "form", message: "Which color?", schema: { type: "object", properties: {
+				question_0: multi ? { type: "array", title: "Color", items: { anyOf: options } } : { type: "string", title: "Color", oneOf: options },
+				question_0_custom: { type: "string", title: "Other", _meta: { _askUserQuestionCustomAnswer: { questionId: "question_0", isCustomAnswer: true } } },
+			} } };
+			const onResolveInput = vi.fn();
+			render(<ChatWorkspace snapshot={snapshot} onResolveInput={onResolveInput} />);
+			const box = screen.getByRole("combobox", { name: "Message the agent" });
+			await act(async () => box.focus());
+			const press = (key: string, init: KeyboardEventInit & { keyCode?: number } = {}) => fireEvent.keyDown(document.activeElement ?? box, { key, ...init });
+			return { box, press, onResolveInput, green: screen.getByRole(multi ? "checkbox" : "radio", { name: /Green/ }) };
+		}
+
+		it("picks that option without sending it, and Enter then sends", async () => {
+			const { press, green, onResolveInput } = await openQuestion();
+			expect(press("2")).toBe(false);
+			expect(green).toBeChecked();
+			expect(onResolveInput).not.toHaveBeenCalled();
+			press("Enter");
+			expect(onResolveInput).toHaveBeenCalledExactlyOnceWith("input-1", "accept", { question_0: "Green" });
+		});
+
+		it("toggles an option of a multiple choice once per press", async () => {
+			const { press, green, onResolveInput } = await openQuestion(true);
+			press("2");
+			expect(green).toBeChecked();
+			press("2", { repeat: true });
+			expect(green).toBeChecked();
+			press("2");
+			expect(green).not.toBeChecked();
+			expect(onResolveInput).not.toHaveBeenCalled();
+		});
+
+		it("moves to the written answer with 0, where numbers are typed", async () => {
+			const { press, green } = await openQuestion();
+			expect(press("0")).toBe(false);
+			expect(screen.getByLabelText("Other")).toHaveFocus();
+			expect(press("2")).toBe(true);
+			expect(green).not.toBeChecked();
+		});
+
+		it.each([
+			["a number no option has", "7", {}],
+			["Command held", "2", { metaKey: true }],
+			["Control held", "2", { ctrlKey: true }],
+			["Option held", "2", { altKey: true }],
+			["a held key repeating", "2", { repeat: true }],
+			["an input method composing", "2", { isComposing: true }],
+			["an input method's key code", "2", { keyCode: 229 }],
+		])("leaves %s to the message box", async (_name, key, init) => {
+			const { box, press, green } = await openQuestion();
+			expect(press(key, init)).toBe(true);
+			expect(green).not.toBeChecked();
+			expect(box).toHaveFocus();
+		});
+
+		it.each(["Version ", "/", " "])("types into a message that already holds %j", async (draft) => {
+			const { box, press, green } = await openQuestion();
+			await typeInLexicalEditor(box, draft);
+			expect(press("2")).toBe(true);
+			expect(green).not.toBeChecked();
+			expect(box).toHaveFocus();
+		});
+	});
+
 	it("answers a Codex structured question through the real elicitation dock instead of an empty command approval", async () => {
 		const user = userEvent.setup();
 		const onResolveInput = vi.fn();

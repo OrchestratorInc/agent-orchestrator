@@ -113,6 +113,7 @@ import { messageTokenScope, recordSentComposerTokens, sessionTokenScope } from "
 import { composerModelPicker, openComposerModelPicker } from "../../lib/composer-shortcuts";
 import { ComposerSessionSource, type ComposerChatPlace } from "./ComposerSessionSource";
 import { MAX_SUGGESTIONS, moveHighlight, rankFiles, rankSessions, withReferences, type ComposerReferenceSource, type ComposerSessionCandidate, type MenuLevel, type Suggestion } from "./composerSuggest";
+import { answerQuestionByNumber } from "./questionKeys";
 import { composerFeatures } from "./composerFeatures";
 import {
 	FILES_GROUP,
@@ -3902,6 +3903,8 @@ export const ChatComposer = memo(function ChatComposer({
 	function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
 		plainPasteShortcut.current = isPlainPasteShortcut(event);
 		if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+		const empty = !hasDraft && !editingQueuedTurnId && !hasPendingWork() && pendingArtifactReads.current.size === 0 && editor.current?.getSnapshot().text === "";
+		if (empty && answerQuestionByNumber(event, questionDock.current)) return;
 		// Typing takes over from dictation, so the next transcript update cannot overwrite it.
 		const typing = !event.metaKey && !event.ctrlKey && (event.key.length === 1 || event.key === "Backspace" || event.key === "Delete");
 		if (dictating && typing) {
@@ -4338,8 +4341,13 @@ export const ChatComposer = memo(function ChatComposer({
 	const elicitationKey = elicitation ? String((isValidElement(elicitation) && elicitation.key) || "elicitation") : null;
 	const elicitationEnters = useDockEntrance(elicitationKey);
 	const questionHadFocus = useRef(false);
-	const attachQuestion = useCallback((dock: HTMLDivElement) => () => {
-		questionHadFocus.current = dock.contains(document.activeElement);
+	const questionDock = useRef<HTMLDivElement>(null);
+	const attachQuestion = useCallback((dock: HTMLDivElement) => {
+		questionDock.current = dock;
+		return () => {
+			questionDock.current = null;
+			questionHadFocus.current = dock.contains(document.activeElement);
+		};
 	}, []);
 	useEffect(() => {
 		if (questionHadFocus.current) editor.current?.focus();
