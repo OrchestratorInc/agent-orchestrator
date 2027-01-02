@@ -77,7 +77,13 @@ func (c *conversation) RequestPermission(
 	}
 	c.mu.Lock()
 	policy, mode, noFileEdits, writableDir, workDir := c.permissionFor, c.permissionMode, c.noFileEdits, c.writableDir, c.workDir
-	params.ToolCall = mergePermissionToolCall(c.tools[string(params.ToolCall.ToolCallId)], params.ToolCall)
+	stored := c.tools[string(params.ToolCall.ToolCallId)]
+	if stored == nil {
+		if _, tool := c.announcedToolLocked(string(params.SessionId), string(params.ToolCall.ToolCallId)); tool != nil {
+			stored = &toolState{content: tool.content}
+		}
+	}
+	params.ToolCall = mergePermissionToolCall(stored, params.ToolCall)
 	c.mu.Unlock()
 	if isQwenUserQuestion(params.ToolCall) {
 		return c.handleQwenUserQuestion(ctx, params)
@@ -1033,7 +1039,7 @@ func (c *conversation) SessionUpdate(_ context.Context, params acpsdk.SessionNot
 	if c.spawnedSubagents != nil && c.routeSpawnedChild(params) {
 		return nil
 	}
-	if c.announcedSubagents != nil && c.routeAnnouncedChild(params) {
+	if c.announcedSubagents != nil && (c.routeAnnouncedApprovalDiff(params) || c.routeAnnouncedChild(params)) {
 		return nil
 	}
 	if c.rewriteUpdate == nil {

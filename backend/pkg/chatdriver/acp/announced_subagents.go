@@ -51,6 +51,12 @@ import (
 // conversation while Grok and its children keep running. The persistent host
 // keeps the children for it (rememberAnnouncedSubagents), so their later frames
 // still file under their launches, and a run still open reads as running again.
+//
+// Before unified Grok (captured on 2.0.31) asks to approve a child's edit, it
+// sends the edit's diff to the session that launched the child: a
+// tool_call_update with only content, for a tool call that session never
+// started. routeAnnouncedApprovalDiff files it on the child's own tool call.
+// Once the launching turn has ended, Grok sends both on the child's session.
 
 // AnnouncedSubagents is a binding's knowledge of subagents its agent announces
 // over ACP. Launch is required.
@@ -503,6 +509,65 @@ func announcedEndStatus(status string) domain.ActivityStatus {
 	return domain.ActivityStatusFailed
 }
 
+// announcedToolLocked finds the open tool call id of the child on session, or
+// of a child that session launched. It returns nil when none or more than one
+// launched child has it. The caller holds mu.
+func (c *conversation) announcedToolLocked(session, id string) (string, *toolState) {
+	if child := c.announced[session]; child != nil && child.tools[id] != nil {
+		return session, child.tools[id]
+	}
+	parent := session
+	if session == c.sessionID {
+		parent = ""
+	}
+	owner, found := "", (*toolState)(nil)
+	for childSession, child := range c.announced {
+		tool := child.tools[id]
+		if tool == nil || child.parent != parent {
+			continue
+		}
+		if found != nil {
+			return "", nil
+		}
+		owner, found = childSession, tool
+	}
+	return owner, found
+}
+
+// routeAnnouncedApprovalDiff files the diff of a child's edit awaiting approval
+// on the child's tool call, and reports whether the frame was one. An update
+// that says anything else, or whose owner is not known, is left to show.
+func (c *conversation) routeAnnouncedApprovalDiff(params acpsdk.SessionNotification) bool {
+	update := params.Update.ToolCallUpdate
+	if update == nil || !onlyDiffs(update) {
+		return false
+	}
+	session, id := string(params.SessionId), string(update.ToolCallId)
+	c.mu.Lock()
+	owner, tool := c.announcedToolLocked(session, id)
+	if tool == nil || owner == session || (session == c.sessionID && c.tools[id] != nil) {
+		c.mu.Unlock()
+		return false
+	}
+	applyToolUpdate(tool, update)
+	child, snapshot := c.announced[owner], *tool
+	event := c.announcedToolEventLocked(child, owner, &snapshot, false)
+	turn := child.turn
+	c.mu.Unlock()
+	if turn != "" {
+		c.emit(event)
+	}
+	return true
+}
+
+func onlyDiffs(update *acpsdk.SessionToolCallUpdate) bool {
+	if update.Title != nil || update.Kind != nil || update.Status != nil || update.Locations != nil ||
+		update.RawInput != nil || update.RawOutput != nil || len(update.Content) == 0 {
+		return false
+	}
+	return !slices.ContainsFunc(update.Content, func(item acpsdk.ToolCallContent) bool { return item.Diff == nil })
+}
+
 // routeAnnouncedChild files a frame from an announced child's session under
 // its launch, and reports whether it was one. Only the child's tool calls and
 // messages show; its prompt, reasoning and the rest stay out of the parent's
@@ -520,6 +585,7 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 		c.backgroundObserved.Update(ports.ChatBackgroundTask{ID: announcedTaskID(session), RunID: child.run, State: "running"}, time.Now())
 	}
 	var event *ports.ChatEvent
+	var edited []acpsdk.ToolCallContent
 	update := params.Update
 	switch {
 	case update.ToolCall != nil, update.ToolCallUpdate != nil:
@@ -549,6 +615,10 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 		snapshot := *tool
 		toolEvent := c.announcedToolEventLocked(child, session, &snapshot, terminal)
 		event = &toolEvent
+		if tool.status == acpsdk.ToolCallStatusCompleted && (child.turn == c.activeTurn || child.turn == c.turnModelID) {
+			// Only the newest turn's diff is still kept, so later edits add to it.
+			edited = tool.content
+		}
 	case update.AgentMessageChunk != nil:
 		chunk := update.AgentMessageChunk
 		id := ""
@@ -589,6 +659,7 @@ func (c *conversation) routeAnnouncedChild(params acpsdk.SessionNotification) bo
 	c.mu.Unlock()
 	if event != nil && turn != "" {
 		c.emit(*event)
+		c.emitDiffs(turn, event.ProviderItemID, edited, c.emit)
 	}
 	return true
 }

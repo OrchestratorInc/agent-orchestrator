@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -444,6 +445,228 @@ func TestGrokFinishSettlesToolsTheChildLeftOpen(t *testing.T) {
 	}
 	if conv.announced["child"].tools != nil {
 		t.Fatal("the run's tools must be cleared")
+	}
+}
+
+// What unified Grok 2.0.31 sends when a subagent's edit needs approval, captured
+// against a local fake model: the call on the child's session, then its diff
+// alone and the request on the session that launched the child.
+func childEditFrames(child, id, path string) []acpsdk.SessionNotification {
+	title, kind := "Edit `"+path+"`", acpsdk.ToolKindEdit
+	return []acpsdk.SessionNotification{
+		{SessionId: acpsdk.SessionId(child), Update: acpsdk.StartToolCall(acpsdk.ToolCallId(id), "search_replace")},
+		{SessionId: acpsdk.SessionId(child), Update: acpsdk.UpdateToolCall(acpsdk.ToolCallId(id),
+			acpsdk.WithUpdateTitle(title), acpsdk.WithUpdateKind(kind))},
+	}
+}
+
+func bareDiff(session, id, path string) acpsdk.SessionNotification {
+	return acpsdk.SessionNotification{SessionId: acpsdk.SessionId(session), Update: acpsdk.UpdateToolCall(acpsdk.ToolCallId(id),
+		acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{acpsdk.ToolDiffContent(path, "hello\n", "hi\n")}))}
+}
+
+func childEditEnd(child, id, path string, status acpsdk.ToolCallStatus) acpsdk.SessionNotification {
+	content := acpsdk.ToolDiffContent(path, "hello\n", "hi\n")
+	if status != acpsdk.ToolCallStatusCompleted {
+		content = acpsdk.ToolContent(acpsdk.TextBlock("The user rejected the edit."))
+	}
+	return acpsdk.SessionNotification{SessionId: acpsdk.SessionId(child), Update: acpsdk.UpdateToolCall(acpsdk.ToolCallId(id),
+		acpsdk.WithUpdateStatus(status), acpsdk.WithUpdateContent([]acpsdk.ToolCallContent{content}))}
+}
+
+func childEditConversation() *conversation {
+	conv := announcedTestConversation("turn-1", 64)
+	conv.messages, conv.thoughts = map[string]string{}, map[string]string{}
+	conv.announced = map[string]*announcedChild{
+		"child":      {launch: "call_x", turn: "turn-1", run: "at1.child"},
+		"sibling":    {launch: "call_y", turn: "turn-1", run: "at1.sibling"},
+		"grandchild": {launch: "call_x", parent: "child", turn: "turn-1", run: "at1.grandchild"},
+	}
+	return conv
+}
+
+// sendAll returns what the frames showed: the text, the tool rows and whose they
+// are, and the files the turn has changed.
+func sendAll(t *testing.T, conv *conversation, frames ...acpsdk.SessionNotification) []string {
+	t.Helper()
+	for _, frame := range frames {
+		if err := conv.SessionUpdate(context.Background(), frame); err != nil {
+			t.Fatalf("SessionUpdate: %v", err)
+		}
+	}
+	var shown []string
+	for _, e := range drainEvents(conv) {
+		switch e.Kind {
+		case ports.ChatEventMessageDelta:
+			shown = append(shown, "text "+e.Delta)
+		case ports.ChatEventMessageCompleted:
+			shown = append(shown, "message ends "+e.Text)
+		case ports.ChatEventTurnDiff:
+			for _, file := range e.Diff.Files {
+				shown = append(shown, "turn changed "+file.Path)
+			}
+		case ports.ChatEventActivityStarted, ports.ChatEventActivityCompleted:
+			var detail map[string]any
+			_ = json.Unmarshal(e.Detail, &detail)
+			row := "own row"
+			if parent, _ := detail["parentProviderItemId"].(string); parent != "" {
+				row = "row under " + parent
+			}
+			row += " " + string(e.ActivityStatus)
+			if strings.Contains(string(e.Detail), "hello") {
+				row += " with diff"
+			}
+			shown = append(shown, row)
+		}
+	}
+	return shown
+}
+
+func assertShown(t *testing.T, got []string, want ...string) {
+	t.Helper()
+	if !slices.Equal(got, want) {
+		t.Fatalf("shown:\n  %s\nwant:\n  %s", strings.Join(got, "\n  "), strings.Join(want, "\n  "))
+	}
+}
+
+// askFor requests approval of an edit as Grok does, naming only its file, and
+// returns what the approval policy was given.
+func askFor(t *testing.T, conv *conversation, session, id, path string) acpsdk.ToolCallUpdate {
+	t.Helper()
+	var asked acpsdk.ToolCallUpdate
+	conv.permissionFor = func(_ ports.PermissionMode, params acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+		asked = params.ToolCall
+		return "allow_once", true
+	}
+	if _, err := conv.RequestPermission(context.Background(), acpsdk.RequestPermissionRequest{
+		SessionId: acpsdk.SessionId(session),
+		ToolCall:  acpsdk.ToolCallUpdate{ToolCallId: acpsdk.ToolCallId(id), RawInput: map[string]any{"file_path": path}},
+		Options:   offered(acpsdk.PermissionOptionKindAllowOnce, acpsdk.PermissionOptionKindRejectOnce),
+	}); err != nil {
+		t.Fatalf("RequestPermission: %v", err)
+	}
+	return asked
+}
+
+func TestGrokSubagentApprovalDiffStaysOnItsEdit(t *testing.T) {
+	say := func(text string) acpsdk.SessionNotification {
+		return acpsdk.SessionNotification{SessionId: "parent", Update: acpsdk.UpdateAgentMessageText(text)}
+	}
+	conv := childEditConversation()
+	launch := conv.providerItemID("call_x")
+	assertShown(t, sendAll(t, conv, append(append([]acpsdk.SessionNotification{say("While the subagent ")},
+		childEditFrames("child", "edit-1", "a.txt")...), bareDiff("parent", "edit-1", "a.txt"), say("works."))...),
+		"text While the subagent ",
+		"row under "+launch+" running", "row under "+launch+" running",
+		"row under "+launch+" running with diff",
+		"text works.",
+	)
+	asked := askFor(t, conv, "parent", "edit-1", "a.txt")
+	if len(asked.Content) != 1 || asked.Content[0].Diff == nil || asked.Content[0].Diff.NewText != "hello\n" {
+		t.Fatalf("approval content = %+v, want the edit's diff", asked.Content)
+	}
+	if asked.Title != nil || asked.Kind != nil {
+		t.Fatalf("approval = %+v, want only the diff added to what Grok asked", asked)
+	}
+	// Grok asks again on the child's session once the turn that launched it ends.
+	if again := askFor(t, conv, "child", "edit-1", "a.txt"); len(again.Content) != 1 || again.Content[0].Diff == nil {
+		t.Fatalf("approval on the child's session = %+v, want the edit's diff", again.Content)
+	}
+	assertShown(t, sendAll(t, conv, childEditEnd("child", "edit-1", "a.txt", acpsdk.ToolCallStatusCompleted)),
+		"row under "+launch+" completed with diff", "turn changed a.txt")
+}
+
+func TestGrokSubagentApprovalDiffCases(t *testing.T) {
+	completed, failed := acpsdk.ToolCallStatusCompleted, acpsdk.ToolCallStatusFailed
+	x, y := "row under "+newTestConversation().providerItemID("call_x"), "row under "+newTestConversation().providerItemID("call_y")
+	tests := []struct {
+		name   string
+		setup  func(*conversation)
+		open   []string
+		frames []acpsdk.SessionNotification
+		want   []string
+	}{
+		{
+			name: "a denied edit is not a changed file", open: []string{"child"},
+			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt"), childEditEnd("child", "edit-1", "a.txt", failed)},
+			want:   []string{x + " running with diff", x + " failed"},
+		},
+		{
+			name: "edits of two children stay apart", open: []string{"child"},
+			frames: append(childEditFrames("sibling", "edit-2", "b.txt"),
+				bareDiff("parent", "edit-1", "a.txt"), bareDiff("parent", "edit-2", "b.txt"),
+				childEditEnd("sibling", "edit-2", "b.txt", completed), childEditEnd("child", "edit-1", "a.txt", completed)),
+			want: []string{y + " running", y + " running", x + " running with diff", y + " running with diff",
+				y + " completed with diff", "turn changed b.txt",
+				x + " completed with diff", "turn changed b.txt", "turn changed a.txt"},
+		},
+		{
+			name: "a nested child's diff comes on the child that launched it", open: []string{"grandchild"},
+			frames: []acpsdk.SessionNotification{bareDiff("child", "edit-1", "a.txt")},
+			want:   []string{x + " running with diff"},
+		},
+		{
+			// Grok 2.0.31 announces a nested child as the root session's, which
+			// matches no launch, so this row is all that shows its edit.
+			name: "a diff from a nested child that is not followed shows on the child", open: nil,
+			frames: []acpsdk.SessionNotification{bareDiff("child", "edit-1", "a.txt")},
+			want:   []string{x + " running with diff"},
+		},
+		{
+			name: "a diff nobody owns keeps its own row", open: nil,
+			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt")},
+			want:   []string{"own row running with diff", "turn changed a.txt"},
+		},
+		{
+			name: "a diff two children could own keeps its own row", open: []string{"child", "sibling"},
+			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt")},
+			want:   []string{"own row running with diff", "turn changed a.txt"},
+		},
+		{
+			name: "the session's own call keeps its diff", open: []string{"child"},
+			setup: func(conv *conversation) {
+				conv.tools["edit-1"] = &toolState{id: "edit-1", title: "Edit", kind: acpsdk.ToolKindEdit, status: acpsdk.ToolCallStatusPending}
+			},
+			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt")},
+			want:   []string{"own row pending with diff", "turn changed a.txt"},
+		},
+		{
+			name: "an update that says more than a diff shows", open: []string{"child"},
+			frames: []acpsdk.SessionNotification{childEditEnd("parent", "edit-1", "a.txt", completed)},
+			want:   []string{"own row completed with diff", "turn changed a.txt"},
+		},
+		{
+			name: "an edit approved after the turn ended is still its changed file", open: []string{"child"},
+			setup: func(conv *conversation) { conv.activeTurn, conv.turnModelID = "", "turn-1" },
+			frames: []acpsdk.SessionNotification{bareDiff("child", "edit-1", "a.txt"),
+				childEditEnd("child", "edit-1", "a.txt", completed)},
+			want: []string{x + " running with diff", x + " completed with diff", "turn changed a.txt"},
+		},
+		{
+			name: "an edit approved in a later turn leaves that turn's files alone", open: []string{"child"},
+			setup: func(conv *conversation) { conv.activeTurn, conv.turnModelID = "turn-2", "turn-2" },
+			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt"),
+				childEditEnd("child", "edit-1", "a.txt", completed)},
+			want: []string{x + " running with diff", x + " completed with diff"},
+		},
+		{
+			name: "after a cancelled turn", open: []string{"child"},
+			setup:  func(conv *conversation) { conv.activeTurn = "" },
+			frames: []acpsdk.SessionNotification{bareDiff("parent", "edit-1", "a.txt"), childEditEnd("child", "edit-1", "a.txt", failed)},
+			want:   []string{x + " running with diff", x + " failed"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			conv := childEditConversation()
+			for _, child := range tt.open {
+				sendAll(t, conv, childEditFrames(child, "edit-1", "a.txt")...)
+			}
+			if tt.setup != nil {
+				tt.setup(conv)
+			}
+			assertShown(t, sendAll(t, conv, tt.frames...), tt.want...)
+		})
 	}
 }
 
