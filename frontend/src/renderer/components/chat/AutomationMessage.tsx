@@ -1011,7 +1011,7 @@ const PULL_REQUEST_STATE_STYLE = {
 
 // Trans gives its component the sentence's words as children, which would take the chip's place.
 function FeedbackPullRequest({ number, url }: { number: number; url: string }) {
-	return <span className="relative z-[1]"><SessionLabelLink href={url} labelText={`#${number}`}>#{number}</SessionLabelLink></span>;
+	return <span className="relative"><SessionLabelLink href={url} labelText={`#${number}`}>#{number}</SessionLabelLink></span>;
 }
 
 /**
