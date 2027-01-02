@@ -5,6 +5,7 @@ import { prCanMerge, prHasNoChecks, prMergeRoute, prRepositoryFromUrl, prReposit
 import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { cn } from "../lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "./ui/dropdown-menu";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { Pressable } from "./ui/pressable";
 
 /** A PR state's icon and colour, shared by the pills and the PR card. */
@@ -54,7 +55,8 @@ export function prStatusDot(pr: SessionPRSummary): { className: string; labelKey
  * on screen is pressed, and the PR the branch updates carries a branch mark.
  * Picking a pill shows that PR.
  */
-export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
+export function PRPills({ branchPR, focused, onFocus, prs, session, showRepository }: {
+	session?: { id: string; hostId?: string };
 	/** The PR the branch updates; its pill carries a branch mark. */
 	branchPR?: SessionPRSummary;
 	focused: SessionPRSummary;
@@ -85,6 +87,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 				const fullRepository = showRepository ? pr.repo || prRepositoryFromUrl(pr.htmlUrl || pr.url) : undefined;
 				const repository = fullRepository ? repositoryLabels.get(fullRepository) ?? fullRepository : undefined;
 				return (
+					<PullRequestContextMenu hostId={session?.hostId} key={prFocusKey(pr)} onOpen={() => onFocus(pr)} sessionId={session?.id} url={pr.url}>
 					<Pressable
 						aria-pressed={pressed}
 						className={cn(
@@ -94,7 +97,6 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 								? "border-foreground/70 bg-background text-foreground"
 								: "border-(--color-border-settings-input) bg-(--color-bg-settings-input) text-muted-foreground hover:border-border-strong hover:text-foreground",
 						)}
-						key={prFocusKey(pr)}
 						onClick={() => onFocus(pr)}
 						title={`${fullRepository ? `${fullRepository} · ` : ""}${pr.title} · ${status}${branch ? ` · ${t("pr.others.checkedOut")}` : ""}`}
 						type="button"
@@ -106,6 +108,7 @@ export function PRPills({ branchPR, focused, onFocus, prs, showRepository }: {
 						{branch ? <GitBranch aria-hidden="true" className="size-icon-xs shrink-0 text-passive" /> : null}
 						<span className="sr-only">{pr.title ? `, ${pr.title}` : ""}, {status}{branch ? `, ${t("pr.others.checkedOut")}` : ""}</span>
 					</Pressable>
+					</PullRequestContextMenu>
 				);
 			})}
 			{folded.length > 0 ? (

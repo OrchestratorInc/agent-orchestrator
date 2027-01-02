@@ -304,3 +304,34 @@ func TestClaudeLatestTurnForkStopsAtThatTurn(t *testing.T) {
 		t.Fatalf("copy cut at %q, want the forked turn's last reply", driver.gotUpTo)
 	}
 }
+
+type forkResetStore struct{ Store }
+
+func (forkResetStore) ConversationForSession(context.Context, domain.SessionID) (domain.ConversationRecord, error) {
+	return domain.ConversationRecord{ID: "conversation"}, nil
+}
+
+func (forkResetStore) ListTerminalTurns(context.Context, domain.SessionID) ([]domain.HandoffTurn, error) {
+	return nil, nil
+}
+
+func TestHistoricalForkIncludesItsReleaseReset(t *testing.T) {
+	now := time.Now()
+	selected := domain.ConversationTurn{ID: "selected", State: domain.TurnStateRecovered, RequestedAt: now, ReleasedAfterSequence: 3}
+	rows := ConversationRows{
+		Turns: []domain.ConversationTurn{{ID: "old", State: domain.TurnStateRecovered}, selected},
+		Messages: []domain.ConversationMessage{
+			{TurnID: "old", Sequence: 1, Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "cleared", CreatedAt: now},
+			{TurnID: "selected", Sequence: 2, Role: domain.MessageRoleUser, Origin: domain.MessageOriginHuman, Text: "keep", CreatedAt: now},
+		},
+		Activities: []domain.ConversationActivity{
+			{Sequence: 3, Kind: domain.ActivityKindSystem, CreatedAt: now.Add(time.Second), Detail: []byte(`{"event":"context_reset"}`)},
+			{Sequence: 4, Kind: domain.ActivityKindSystem, CreatedAt: now.Add(2 * time.Second), Detail: []byte(`{"event":"context_reset"}`)},
+		},
+	}
+	s := &Service{store: forkResetStore{}, reader: SnapshotReaderFunc(func(context.Context, string) (ConversationRows, error) { return rows, nil })}
+	turns, reset, err := s.sessionTurns(context.Background(), "source", true, now, &selected)
+	if err != nil || !reset || len(turns) != 1 || turns[0].UserRequest != "keep" {
+		t.Fatalf("turns=%+v reset=%v err=%v", turns, reset, err)
+	}
+}

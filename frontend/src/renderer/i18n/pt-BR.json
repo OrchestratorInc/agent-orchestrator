@@ -2221,6 +2221,7 @@
 	"pr.state.action.reopen": "Reabrir PR",
 	"pr.actions.menu": "Mais ações para a PR #{{number}}",
 	"pr.actions.branch": "Branch",
+	"pr.actions.copyNumber": "Copiar número",
 	"pr.actions.close": "Fechar pull request",
 	"pr.actions.blockedDraft": "Marque como pronta para revisão para mesclar.",
 	"pr.actions.blockedConflict": "Será possível mesclar quando o conflito com a branch base for resolvido.",

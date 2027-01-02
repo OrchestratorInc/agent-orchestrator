@@ -1,4 +1,4 @@
-import { useContext, useMemo, type ContextType } from "react";
+import { useContext, useMemo, type ContextType, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { Check, CircleDashed, X } from "@/components/app-icons";
 import { useLinkPreview } from "../../hooks/useLinkPreview";
@@ -7,9 +7,9 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../../hooks/useWorkspace
 import { openLinkInSystemBrowser } from "../../lib/external-link-policy";
 import { labelForHost } from "../../lib/host-clients";
 import { sessionUiKey } from "../../lib/hosts";
-import { pullRequestUrl } from "../../lib/link-preload";
 import { useNavigateToSession } from "../../lib/navigate-to-session";
 import { focusShownSessionPane } from "../../lib/session-pane-target";
+import { readPullRequestLink } from "../../lib/pull-request-link";
 import { getSessionRowIndicator } from "../../lib/session-presentation";
 import { formatRelativeTime } from "../../lib/usage-format";
 import { cn } from "../../lib/utils";
@@ -19,17 +19,10 @@ import { LinkPreviewCardLoading, LinkPreviewHoverCard } from "../LinkPreviewCard
 import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "../NavRowHighlight";
 import { PreviewCard, PreviewCardContent } from "../PreviewCard";
 import { prStateIcon } from "../PRPills";
+import { PullRequestContextMenu } from "../PullRequestContextMenu";
 import { SessionStatusDot } from "../SessionRowStatus";
 import { Badge } from "../ui/badge";
 import { Pressable } from "../ui/pressable";
-
-/** The github.com pull request a link points into: its plain URL, owner/name and number. */
-export function parsePullRequestLink(href: string): { url: string; repo: string; number: number } | undefined {
-	const url = pullRequestUrl(href);
-	if (!url) return undefined;
-	const [owner, name, , number] = new URL(url).pathname.split("/").filter(Boolean);
-	return { url, repo: `${owner}/${name}`, number: Number(number) };
-}
 
 /**
  * What a pull request link's chip says, when its text only names the PR: the
@@ -38,7 +31,7 @@ export function parsePullRequestLink(href: string): { url: string; repo: string;
  * it, or named another PR than the one the link opens.
  */
 export function pullRequestChipLabel(href: string, text: string): { repo?: string; number: number } | undefined {
-	const link = parsePullRequestLink(href);
+	const link = readPullRequestLink(href);
 	if (!link) return undefined;
 	const label = text.trim();
 	if (label.replace(/\/$/, "") === href.replace(/\/$/, "")) return { number: link.number };
@@ -82,7 +75,7 @@ export const PULL_REQUEST_CHIP_CLASS = "inline-flex h-5 items-baseline gap-1 rou
  * until the state is known (or when it cannot be read). Reads only what the
  * on-screen preload or a hover card put in the cache.
  */
-export function PullRequestChipContent({ href, repo, number }: { href: string; repo?: string; number: number }) {
+export function PullRequestChipContent({ href, repo, number, children }: { href: string; repo?: string; number: number; /** The writer's own words, in place of the number. */ children?: ReactNode }) {
 	const { t } = useTranslation();
 	const { data } = usePullRequestPreview(href, false);
 	const state = data ? chatPrState(data.state) : undefined;
@@ -91,7 +84,7 @@ export function PullRequestChipContent({ href, repo, number }: { href: string; r
 		<>
 			{Icon ? <Icon aria-hidden="true" className={cn("size-icon-sm shrink-0 self-center", state.className)} /> : <GitHubMark className="size-icon-sm shrink-0 self-center text-foreground" />}
 			{repo ? <span className="font-normal text-muted-foreground">{repo}</span> : null}
-			<span>#{number}</span>
+			{children ? <span className="min-w-0 truncate" data-link-words="">{children}</span> : <span>#{number}</span>}
 			{data ? <span className="sr-only">, {t(`pr.state.${data.state}`)}</span> : null}
 		</>
 	);
@@ -172,6 +165,8 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 	const hasBranches = Boolean(preview.sourceBranch && preview.targetBranch);
 	const showDiff = preview.additions > 0 || preview.deletions > 0 || preview.changedFiles > 0;
 	return (
+		<PullRequestContextMenu hostId={owners?.hostId} sessionId={owners?.sessionId} url={url}>
+		<div className="contents">
 		<PreviewCard
 			data-testid="pr-preview-card"
 			icon={<StateIcon aria-hidden="true" className={state.className} />}
@@ -208,6 +203,8 @@ function PullRequestCard({ url, preview, onBrowserOpen }: { url: string; preview
 			) : null}
 			{owners ? <PullRequestClaimants url={url} claimantsOf={owners.claimantsOf} /> : null}
 		</PreviewCard>
+		</div>
+		</PullRequestContextMenu>
 	);
 }
 

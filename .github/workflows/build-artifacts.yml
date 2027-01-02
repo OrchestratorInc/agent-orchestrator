@@ -594,6 +594,8 @@ jobs:
           # maker-rpm output: out/make/rpm/x64/<name>-<version>-<revision>.x86_64.rpm
           src="$(find out/make -name '*.rpm' | head -n1)"
           if [ -z "$src" ]; then echo "no .rpm output found" >&2; exit 1; fi
+          files="$(rpm -qlp "$src")"
+          if grep -F /usr/lib/.build-id <<<"$files"; then echo ".rpm ships build-id links that conflict with other Electron apps" >&2; exit 1; fi
           name="agent-orchestrator-linux-x64.rpm"
           cp "$src" "dist-rpm/$name"
           hash="$(openssl dgst -sha256 "dist-rpm/$name" | awk '{print $NF}')"

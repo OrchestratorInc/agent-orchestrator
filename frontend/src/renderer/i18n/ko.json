@@ -2181,6 +2181,7 @@
 	"pr.state.action.reopen": "PR 다시 열기",
 	"pr.actions.menu": "PR #{{number}} 추가 작업",
 	"pr.actions.branch": "브랜치",
+	"pr.actions.copyNumber": "번호 복사",
 	"pr.actions.close": "풀 리퀘스트 닫기",
 	"pr.actions.blockedDraft": "병합하려면 리뷰 준비 완료로 표시하세요.",
 	"pr.actions.blockedConflict": "기본 브랜치와의 충돌이 해결되면 병합할 수 있습니다.",

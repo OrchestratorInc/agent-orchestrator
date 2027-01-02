@@ -19,7 +19,7 @@ import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } f
 import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover";
 import type { ArtifactRow } from "./artifacts";
 import { composerReferenceTargetFor, type ComposerDropTarget } from "./composer-drop-targets";
-import { isPullRequestLink } from "./link-preload";
+import { isPullRequestLink } from "./pull-request-link";
 import { hidePaneDrop, showPaneDrop, type PaneDropResolution } from "./pane-drag";
 import { sessionPaneTargetFor } from "./session-pane-target";
 import { artifactLink, parseSessionLink, sessionLink } from "./session-links";

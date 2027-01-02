@@ -2178,6 +2178,7 @@
 	"pr.state.action.reopen": "Reopen pull request",
 	"pr.actions.menu": "More actions for PR #{{number}}",
 	"pr.actions.branch": "Branch",
+	"pr.actions.copyNumber": "Copy number",
 	"pr.actions.close": "Close pull request",
 	"pr.actions.blockedDraft": "Mark it ready for review to merge.",
 	"pr.actions.blockedConflict": "Merging opens once the conflict with the base branch is resolved.",

@@ -96,6 +96,7 @@ import { ResumeAgentControl } from "./ResumeAgentControl";
 import { SessionBranchSummary, useOtherPRConflictStep, type BranchWork } from "./SessionBranchSummary";
 import { SessionAccountSummary } from "./SessionAccountSummary";
 import { CloudPRGitStepButton, PRActionButton, PRMaintainerMergeNotice, PRMergeOutsideAO } from "./PRActions";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { PRPills, prFocusKey, prStateIcon, sortSessionPRs } from "./PRPills";
 import { listedChecks, PRChecksGroups, PRConflictFiles, PRLabels } from "./PRCardDetails";
 import {
@@ -1766,6 +1767,7 @@ const SummaryView = memo(function SummaryView({
 												focused={focusedPR}
 												onFocus={focusPR}
 												prs={prSummaries}
+												session={{ id: session.id, hostId }}
 												showRepository={prsSpanRepositories(prSummaries)}
 											/>
 										</div>
@@ -2433,6 +2435,7 @@ export function PRSummaryCard({
 	return (
 		<section className="flex min-w-0 flex-col py-1" data-testid="pr-focus">
 			{/* The title opens the PR's tab, where its description already is. Dragged onto a chat, it is the PR's chip. */}
+			<PullRequestContextMenu hostId={hostId} onOpen={opensTab ? () => openPR(sessionUiKey(sessionId, hostId), pr.url) : undefined} sessionId={sessionId} url={pr.url}>
 			<div className="min-w-0" {...(pr.url ? pullRequestDragProps(pr.url) : {})}>
 				{opensTab ? (
 					<InfoRowLabelButton
@@ -2451,6 +2454,7 @@ export function PRSummaryCard({
 					<InfoRow action={action} icon={state.icon} iconClassName={state.className} label={titleLabel} title={pr.title} />
 				)}
 			</div>
+			</PullRequestContextMenu>
 			{cardView}
 			{work?.hasRows ? (
 				<div className="flex min-w-0 flex-col border-t border-(--color-border-settings-input) pt-2 pb-1">{work.content}</div>

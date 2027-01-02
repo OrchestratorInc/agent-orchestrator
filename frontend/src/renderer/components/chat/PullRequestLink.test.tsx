@@ -82,7 +82,7 @@ describe("pull request links in chat", () => {
 	const text = `Reviewed ${PR}, which builds on [acme/api#9](https://github.com/acme/api/pull/9), and [the share fix](https://github.com/acme/api/pull/14).`;
 
 	it.each([false, true])("draws PR references as chips, and a worded link as a chip with its words (streaming: %s)", (streaming) => {
-		render(<ChatMarkdown streaming={streaming} text={text} />);
+		render(<ChatMarkdown streaming={streaming} text={text} />, { wrapper: Wrapper });
 		const bare = screen.getByRole("link", { name: "#12" });
 		expect(bare).toHaveAttribute("href", PR);
 		expect(bare.className).toContain("bg-interactive-active");
@@ -102,7 +102,7 @@ describe("pull request links in chat", () => {
 		seed(PR, { state: "merged" });
 		const onPullRequestOpen = vi.fn(() => true);
 		const onLinkOpen = vi.fn();
-		render(<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}><ChatMarkdown text={`See ${PR}${page}`} /></ChatLinkProvider>);
+		render(<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}><ChatMarkdown text={`See ${PR}${page}`} /></ChatLinkProvider>, { wrapper: Wrapper });
 		const chip = screen.getByRole("link", { name: "#12, merged" });
 		expect(chip).toHaveAttribute("title", `${PR}${page}`);
 		await userEvent.click(chip);
@@ -112,19 +112,19 @@ describe("pull request links in chat", () => {
 
 	it("colours a chip by its PR's state once read", () => {
 		seed(PR, { state: "merged" });
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		const chip = screen.getByRole("link", { name: "#12, merged" });
 		expect(chip.querySelector("svg")?.getAttribute("class")).toContain("text-status-merged");
 	});
 
 	it("marks a chip, so a bubble can colour it for its own fill", () => {
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		expect(screen.getByRole("link", { name: "#12" })).toHaveAttribute("data-pr-chip");
 	});
 
 	it("keeps a draft's icon in the muted text colour", () => {
 		seed(PR, { state: "draft" });
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		const chip = screen.getByRole("link", { name: "#12, draft" });
 		expect(chip.querySelector("svg")?.getAttribute("class")).toContain("text-muted-foreground");
 	});
@@ -134,7 +134,7 @@ describe("pull request links in chat", () => {
 			state: "merged", checks: "passing", sourceBranch: "fix/share", targetBranch: "main",
 			additions: 42, deletions: 8, changedFiles: 3, stateChangedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
 		});
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		expect(within(card).getByText("acme/api")).toBeInTheDocument();
@@ -178,7 +178,7 @@ describe("pull request links in chat", () => {
 		getMock.mockReturnValue(pending.promise);
 		render(<Chat sessions={[merged]} text={`${PR} and [checkout](https://github.com:443/Acme/API/pull/0012#discussion)`} />, { wrapper: Wrapper });
 		const user = userEvent.setup();
-		const link = screen.getByRole("link", { name: "checkout" });
+		const link = screen.getByRole("link", { name: "checkout, merged" });
 		expect(getMock).not.toHaveBeenCalled();
 		await user.hover(link);
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
@@ -292,7 +292,7 @@ describe("pull request links in chat", () => {
 		// No GitHub provider: the daemon answers 501.
 		getMock.mockResolvedValue({ data: undefined, error: { error: { code: "NOT_IMPLEMENTED", message: "Not implemented" } } });
 		queryClient.setQueryData(linkPreviewQueryKey(PR), { url: PR, title: "Fix the share menu by mira" });
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12" }));
 		expect(await screen.findByTestId("link-preview-card", undefined, { timeout: 3_000 })).toHaveTextContent("Fix the share menu by mira");
 		expect(screen.queryByTestId("pr-preview-card")).not.toBeInTheDocument();
