@@ -335,6 +335,13 @@ type sessionLifecycle interface {
 	ActiveWorkerIDs(ctx context.Context) ([]domain.SessionID, error)
 	ForceStopWorkersForShutdown(ctx context.Context, dataDir string, hostRoot func(domain.SessionID) (ports.ProcessRoot, bool)) ([]sessionmanager.TerminationReceipt, error)
 	Kill(ctx context.Context, id domain.SessionID) (bool, error)
+	// ResumeAgentWithMode starts a session's exited agent again; the PR
+	// follow-up sweep uses it so a reminder about left PR work has an agent to
+	// reach.
+	ResumeAgentWithMode(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
+	// ResumeAgentAutomatically is the PR follow-up sweep's resume: it leaves a
+	// session whose move to AO Cloud is pending alone.
+	ResumeAgentAutomatically(ctx context.Context, id domain.SessionID) (sessionmanager.RestoreResult, error)
 	KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error)
 	HoldsArchive(ctx context.Context, id domain.SessionID) bool
 	StopTUITurn(ctx context.Context, id domain.SessionID) error

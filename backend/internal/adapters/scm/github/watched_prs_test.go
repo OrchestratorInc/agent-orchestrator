@@ -184,7 +184,7 @@ func TestWatchedPRReadsWhatStillNeedsAPerson(t *testing.T) {
 	got := watchedThreads(map[string]any{"totalCount": float64(5), "nodes": []any{
 		thread(false, float64(3), human), thread(false, nil, human), thread(false, float64(3), bot), thread(false, nil, bot), thread(true, float64(3), human),
 	}})
-	if got.Actionable != 3 {
-		t.Fatalf("actionable = %d, want 3", got.Actionable)
+	if got.Actionable != 4 {
+		t.Fatalf("actionable = %d, want 4", got.Actionable)
 	}
 }

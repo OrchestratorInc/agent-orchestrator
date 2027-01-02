@@ -474,11 +474,12 @@ describe("orchestrator worker updates", () => {
 		["activity waiting input", { activity: { state: "waiting_input" } }, "Needs input", false],
 		["activity blocked", { activity: { state: "blocked" } }, "Needs input", false],
 		["checking", { statusReadiness: "checking" }, "Checking", false],
-		["PR in review", { status: "idle", activity: { state: "idle" }, kanbanColumn: "needs_review", displayStatus: "Needs human review" }, "In review", false],
+		["PR needing approval", { status: "idle", activity: { state: "idle" }, kanbanColumn: "ready", displayStatus: "Needs approval" }, "Needs approval", false],
+		["PR needing attention", { status: "idle", activity: { state: "idle" }, kanbanColumn: "needs_attention", displayStatus: "Merge conflicts" }, "Merge conflicts", false],
 		["PR ready", { status: "idle", activity: { state: "idle" }, kanbanColumn: "ready", displayStatus: "Mergeable" }, "Ready to merge", false],
-		["PR merged", { status: "idle", activity: { state: "idle" }, kanbanColumn: "ready", displayStatus: "Merged" }, "Merged", false],
+		["PR merged", { status: "idle", activity: { state: "idle" }, kanbanColumn: "finished", displayStatus: "Merged" }, "Merged", false],
 		["PR with failing CI", { status: "idle", activity: { state: "idle" }, displayStatus: "CI failing" }, "CI failing", false],
-		["working with a PR", { status: "working", activity: { state: "active" }, kanbanColumn: "needs_review", displayStatus: "Needs human review" }, "Working", true],
+		["working with a PR", { status: "working", activity: { state: "active" }, kanbanColumn: "ready", displayStatus: "Needs approval" }, "Working", true],
 		["unavailable", { statusReadiness: "unavailable" }, "Status unavailable", false],
 		["missing", null, "Status unavailable", false],
 	] as const)("shows %s child state without a false spinner", (_case, child, label, spinning) => {
@@ -2610,6 +2611,7 @@ describe("Orchestrator V2 chat", () => {
 			});
 
 			it.each([["bubbles", true], ["plain", false]])("changes nothing in a turn the answer did not make the user's (%s)", (_name, bubbles) => {
+				const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at(59)));
 				const own = question("t3", 45, "accept");
 				let rendered = 0;
 				const told: ConversationActivity = { kind: "activity", id: "t3-told", turnId: "t3", sequence: 42, revision: 0, activityKind: "system", status: "completed", summary: "CI is green.", createdAt: at(4), detail: { event: "orchestrator_message", orchestratorMessage: { kind: "tell", text: "CI is green." } } };
@@ -2633,6 +2635,7 @@ describe("Orchestrator V2 chat", () => {
 					for (const state of ["completed", "interrupted", "running"] as const) expect(drawn([...before, answered(50), ...after], state, [...before, ...after])).toBe(drawn([...before, ...after], state));
 				}
 				for (const state of ["completed", "interrupted"] as const) expect(drawn([...chat, told, answered(50)], state, [...chat, told])).toBe(drawn([...chat, told], state));
+				clock.mockRestore();
 			});
 
 			it("keeps a wake that several answers joined in one piece, and says it is working after each", () => {

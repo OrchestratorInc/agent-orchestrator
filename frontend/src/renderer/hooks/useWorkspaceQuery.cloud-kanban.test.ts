@@ -31,11 +31,11 @@ const map = (session: CloudCpSession) => toCloudWorkspaceSession(session, { id: 
 
 describe("cloud session Kanban placement", () => {
 	it("places the session in the lane and with the phrase the control plane derived", () => {
-		// Working on a PR that waits for a person's review: the status alone
-		// would put it in Building, the control plane's lane keeps it In review.
-		const mapped = map(cloudSession({ kanbanColumn: "needs_review", displayStatus: "Needs human review" }));
-		expect(mapped).toMatchObject({ kanbanColumn: "needs_review", displayStatus: "Needs human review" });
-		expect(toKanbanColumn(mapped.kanbanColumn, mapped.status)).toBe("needs_review");
+		// Working on a PR that waits for its review: the status alone would put
+		// it in Working, the control plane's lane keeps it in Validating.
+		const mapped = map(cloudSession({ kanbanColumn: "validating", displayStatus: "Awaiting review" }));
+		expect(mapped).toMatchObject({ kanbanColumn: "validating", displayStatus: "Awaiting review" });
+		expect(toKanbanColumn(mapped.kanbanColumn, mapped.status)).toBe("validating");
 	});
 
 	it("falls back to the status lane when the control plane sends none", () => {
