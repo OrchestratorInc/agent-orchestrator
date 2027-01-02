@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -130,11 +131,23 @@ func kimiInstructionsPath(workspacePath string) string {
 	return filepath.Join(workspacePath, kimiInstructionsDirName, kimiInstructionsFileName)
 }
 
+// kimiConfigMu keeps launches from interleaving their updates of the one Kimi
+// home they share.
+var kimiConfigMu sync.Mutex
+
 func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	home, ok := kimiCodeHomeFromEnv(cfg.Env)
 	if !ok {
 		return errors.New("kimi: Orchestrator-managed Kimi Code home is unavailable")
 	}
+	return refreshKimiHome(home)
+}
+
+// refreshKimiHome brings AO's Kimi home up to date with the user's own login
+// and config, and installs AO's hooks in it.
+func refreshKimiHome(home string) error {
+	kimiConfigMu.Lock()
+	defer kimiConfigMu.Unlock()
 	if err := seedKimiCredentials(home); err != nil {
 		return err
 	}
@@ -143,10 +156,20 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return errors.Errorf("read %s: %w", path, err)
 	}
+	source, err := kimiSourceConfig(path)
+	if err != nil {
+		return err
+	}
+	copied, err := loadKimiCopiedCredentials(home)
+	if err != nil {
+		return err
+	}
 	if seeded, ok, err := kimiSeedConfig(path, data); err != nil {
 		return err
 	} else if ok {
-		data = seeded
+		data, source = seeded, seeded
+	} else if data, err = followKimiCredentials(data, source, copied); err != nil {
+		return errors.Errorf("update %s: %w", path, err)
 	}
 	body := mergeKimiHooksConfig(string(data))
 	if toml.Unmarshal([]byte(body), &map[string]any{}) != nil {
@@ -170,19 +193,17 @@ func installKimiConfigHooks(cfg ports.WorkspaceHookConfig) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
 		return errors.Errorf("create Kimi config dir: %w", err)
 	}
-	if err := hookutil.AtomicWriteFile(path, []byte(body), 0o600); err != nil {
-		return errors.Errorf("write %s: %w", path, err)
-	}
-	return nil
+	return writeKimiConfig(path, []byte(body), source, copied)
 }
 
 // ShareCredentials gives the Kimi home AO runs Kimi chats in the user's own
-// Kimi login, as a terminal session's hooks do.
+// Kimi login and config, as a terminal session's hooks do. A resumed chat
+// installs no hooks, so this is where it learns of a change.
 func ShareCredentials(dataDir string) error {
 	if strings.TrimSpace(dataDir) == "" {
 		return nil
 	}
-	return seedKimiCredentials(kimiCodeHomeDir(dataDir))
+	return refreshKimiHome(kimiCodeHomeDir(dataDir))
 }
 
 func seedKimiCredentials(targetHome string) error {

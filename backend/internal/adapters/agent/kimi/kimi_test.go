@@ -3,6 +3,7 @@ package kimi
 import (
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -873,6 +874,117 @@ func TestGetAgentHooksReseedsAOManagedConfigWithoutAuth(t *testing.T) {
 	}
 	if strings.Count(text, kimiHooksSentinelStart) != 1 {
 		t.Fatalf("managed hook block duplicated:\n%s", text)
+	}
+}
+
+// A key removed or replaced in the user's Kimi config must not live on in AO's
+// copy. A key entered only in AO's Kimi home is the user's and stays.
+func TestGetAgentHooksFollowsCredentialsInUserConfig(t *testing.T) {
+	const (
+		moonshot = "[providers.moonshot]\nbase_url = \"https://old.invalid\"\napi_key = \"first-key\"\n[models.m]\nprovider = \"moonshot\"\n"
+		other    = "[providers.other]\napi_key = \"other-key\"\n[models.n]\nprovider = \"other\"\n"
+		service  = "[services.moonshot_search]\napi_key = \"search-key\"\n"
+		before   = "default_model = \"m\"\n" + moonshot + other + service
+		own      = "\n[providers.own]\napi_key = \"ao-only-key\"\n[[hooks]]\nevent = \"Stop\"\ncommand = \"my-hook\"\n"
+		account  = "[providers.account]\ntype = \"kimi\"\n[providers.account.oauth]\nkey = \"oauth/kimi-code\"\n[models.a]\nprovider = \"account\"\n"
+	)
+	moved := strings.NewReplacer("first-key", "second-key", "old.invalid", "new.invalid").Replace(before)
+	kept := map[string]string{"own": "ao-only-key"}
+	for _, tt := range []struct {
+		name, addToCopy string
+		after           []string
+		want            map[string]string
+		wantModel       any
+	}{
+		{"all removed", own, []string{""}, kept, nil},
+		{"one removed", own, []string{other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, nil},
+		{"key emptied", own, []string{"[providers.moonshot]\napi_key = \"\"\n"}, map[string]string{"own": "ao-only-key", "moonshot": ""}, nil},
+		{"key emptied and filled in again", own, []string{"[providers.moonshot]\napi_key = \"\"\n", moved}, map[string]string{"own": "ao-only-key", "moonshot": "second-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"default provider removed", own, []string{"default_model = \"n\"\n" + other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, "n"},
+		{"models replaced", own, []string{"default_model = \"new\"\n" + strings.NewReplacer("first-key", "second-key", "old.invalid", "new.invalid", "models.m", "models.new").Replace(moonshot)}, map[string]string{"own": "ao-only-key", "moonshot": "second-key"}, "new"},
+		{"key and address replaced", own, []string{moved}, map[string]string{"own": "ao-only-key", "moonshot": "second-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"keys swapped", own, []string{strings.NewReplacer("first-key", "other-key", "other-key", "first-key").Replace(before)}, map[string]string{"own": "ao-only-key", "moonshot": "other-key", "other": "first-key", "moonshot_search": "search-key"}, "m"},
+		{"removed and added back", own, []string{"", before}, map[string]string{"own": "ao-only-key", "moonshot": "first-key", "other": "other-key", "moonshot_search": "search-key"}, "m"},
+		{"key variable added and removed", own, []string{before + "[providers.v]\napi_key_env = \"V\"\n", other}, map[string]string{"own": "ao-only-key", "other": "other-key"}, nil},
+		{"own sign-in kept", "\n[providers.account.oauth]\nkey = \"own\"\n[[hooks]]\ncommand = \"my-hook\"\n", []string{"[providers.account]\napi_key = \"user-key\"\n"}, map[string]string{"account": ""}, nil},
+		{"model moved to another provider", own, []string{"default_model = \"m\"\n[providers.fresh]\napi_key = \"fresh-key\"\n[models.m]\nprovider = \"fresh\"\n"}, map[string]string{"own": "ao-only-key", "fresh": "fresh-key"}, "m"},
+		{"model moved to an unchanged provider", own, []string{"default_model = \"m\"\n" + other + "[models.m]\nprovider = \"other\"\n"}, map[string]string{"own": "ao-only-key", "other": "other-key"}, "m"},
+		{"new default on an unchanged provider", own, []string{"default_model = \"fresh\"\n" + other + "[models.fresh]\nprovider = \"other\"\n"}, map[string]string{"own": "ao-only-key", "other": "other-key"}, "fresh"},
+		{"own model kept", own + "[models.x]\nprovider = \"own\"\n", []string{"[providers.q]\napi_key = \"q-key\"\n[models.x]\nprovider = \"q\"\n", ""}, kept, nil},
+		{"replaced by an account", own, []string{"default_model = \"a\"\n" + account}, map[string]string{"own": "ao-only-key", "account": ""}, "a"},
+		{"same key under another name", "\n[providers]\nown = { api_key = \"ao-only-key\" }\n[[hooks]]\ncommand = \"my-hook\"\n", []string{strings.ReplaceAll(other, "other-key", "ao-only-key"), ""}, kept, nil},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			userHome, aoHome := t.TempDir(), t.TempDir()
+			t.Setenv(kimiCodeHomeEnv, userHome)
+			source, target := filepath.Join(userHome, "config.toml"), filepath.Join(aoHome, "config.toml")
+			write := func(path, data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			run := func() string {
+				t.Helper()
+				if err := (&Plugin{}).GetAgentHooks(context.Background(), ports.WorkspaceHookConfig{
+					WorkspacePath: t.TempDir(),
+					Env:           map[string]string{kimiCodeHomeEnv: aoHome},
+				}); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(target)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(data)
+			}
+			write(source, before)
+			write(target, run()+tt.addToCopy)
+			var got string
+			for _, after := range tt.after {
+				write(source, after)
+				got = run()
+			}
+			var config struct {
+				DefaultModel any `toml:"default_model"`
+				Providers    map[string]struct {
+					APIKey  string `toml:"api_key"`
+					BaseURL string `toml:"base_url"`
+				}
+				Services map[string]struct {
+					APIKey string `toml:"api_key"`
+				}
+				Models map[string]struct{ Provider string }
+			}
+			if err := toml.Unmarshal([]byte(got), &config); err != nil {
+				t.Fatal(err)
+			}
+			keys := map[string]string{}
+			for name, provider := range config.Providers {
+				keys[name] = provider.APIKey
+				if provider.APIKey == "second-key" && provider.BaseURL != "https://new.invalid" {
+					t.Fatalf("new key kept the old address %q", provider.BaseURL)
+				}
+			}
+			if strings.Contains(tt.addToCopy, "[models.x]") && config.Models["x"].Provider != "own" {
+				t.Fatalf("own model was lost:\n%s", got)
+			}
+			for name, service := range config.Services {
+				keys[name] = service.APIKey
+			}
+			if !maps.Equal(keys, tt.want) || config.DefaultModel != tt.wantModel {
+				t.Fatalf("keys = %v, default model %v, want %v, %v", keys, config.DefaultModel, tt.want, tt.wantModel)
+			}
+			for _, want := range []string{"my-hook", "ao hooks kimi session-start"} {
+				if !strings.Contains(got, want) {
+					t.Fatalf("config lost %q:\n%s", want, got)
+				}
+			}
+			record, err := os.ReadFile(filepath.Join(aoHome, kimiCopiedRecordName))
+			if err != nil || strings.Contains(string(record), "-key") {
+				t.Fatalf("record = %q, err %v", record, err)
+			}
+		})
 	}
 }
 

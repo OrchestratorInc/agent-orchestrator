@@ -54,6 +54,36 @@ func TestDriverReusesKimiPluginAndDeclaresNativeFeatures(t *testing.T) {
 	}
 }
 
+// A resumed chat does not install hooks again, so configure itself must stop it
+// from starting on a key the user has removed.
+func TestConfigureDropsKeyRemovedSinceTheLastLaunch(t *testing.T) {
+	userHome, dataDir := t.TempDir(), t.TempDir()
+	t.Setenv("KIMI_CODE_HOME", userHome)
+	source := filepath.Join(userHome, "config.toml")
+	launch := func(config string) string {
+		t.Helper()
+		if err := os.WriteFile(source, []byte(config), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := configure(context.Background(), acpdriver.LaunchConfig{
+			WorkspacePath: t.TempDir(), DataDir: dataDir, Permissions: ports.PermissionModeDefault,
+		}); err != nil {
+			t.Fatalf("configure: %v", err)
+		}
+		copied, err := os.ReadFile(filepath.Join(dataDir, "kimi", "config.toml"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(copied)
+	}
+	if got := launch("[providers.moonshot]\napi_key = \"test-key\"\n"); !strings.Contains(got, "test-key") {
+		t.Fatalf("key was not copied:\n%s", got)
+	}
+	if got := launch(""); strings.Contains(got, "test-key") {
+		t.Fatalf("removed key is still used:\n%s", got)
+	}
+}
+
 func TestConfigureLaunchesNativeACPSubcommand(t *testing.T) {
 	workspace := t.TempDir()
 	args, env, err := configure(context.Background(), acpdriver.LaunchConfig{
