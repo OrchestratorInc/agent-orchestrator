@@ -10,7 +10,7 @@ export function FindBar({ label, rootRef, inputRef, inputProps, status, matches,
 	inputRef: Ref<HTMLInputElement>;
 	inputProps: InputHTMLAttributes<HTMLInputElement>;
 	status?: ReactNode;
-	matches?: { active: number; total: number };
+	matches?: { active: number; total: number; partial?: boolean };
 	error?: ReactNode;
 	disabled: boolean;
 	onPrevious: () => void;
@@ -24,8 +24,8 @@ export function FindBar({ label, rootRef, inputRef, inputProps, status, matches,
 			<div className="flex shrink-0 items-center">
 				<span role="status" aria-live="polite" className="mr-1 inline-flex whitespace-nowrap text-xs text-muted-foreground tabular-nums empty:mr-0">
 					{matches ? matches.total ? <>
-						<span aria-hidden="true">{matches.active}/{matches.total}</span>
-						<span className="sr-only">{t("browser.find.matchCount", matches)}</span>
+						<span aria-hidden="true">{matches.active}/{matches.total}{matches.partial ? "+" : ""}</span>
+						<span className="sr-only">{t("browser.find.matchCount", matches)}{matches.partial ? ` ${t("command.searching")}` : ""}</span>
 					</> : t("browser.find.noResults") : status}
 				</span>
 				{!disabled ? <>

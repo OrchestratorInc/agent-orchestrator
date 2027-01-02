@@ -1,10 +1,13 @@
 import { useRef } from "react";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { useChatFind } from "./useChatFind";
+import { useChatFind, type CloudFindHistory } from "./useChatFind";
 import type { ConversationMessage, ConversationSnapshot } from "../types/conversation";
+import { CloudChatFind } from "./cloud-chat-find";
+import { useUiStore } from "../stores/ui-store";
 import { useKeybindingsStore } from "../stores/keybindings-store";
 import { aoBridge } from "../lib/bridge";
+import { FromCommentThreadCard } from "../components/chat/ChatTimelineItems";
 import { ChatMarkdown } from "../components/chat/ChatMarkdown";
 
 const get = vi.hoisted(() => vi.fn());
@@ -22,11 +25,11 @@ const source: ConversationSnapshot = {
 const hits = [{ messageId: "m", revision: 1, sequence: 10, block: 0, start: 0, end: 5 }, { messageId: "m", revision: 1, sequence: 10, block: 0, start: 6, end: 11 }];
 const reveal = vi.fn(), pause = vi.fn(), send = vi.fn(), interrupt = vi.fn();
 
-function Harness({ snapshot = source, markdown = false }: { snapshot?: ConversationSnapshot; markdown?: boolean }) {
+function Harness({ snapshot = source, markdown = false, cloudFind }: { cloudFind?: CloudFindHistory; snapshot?: ConversationSnapshot; markdown?: boolean }) {
 	const root = useRef<HTMLDivElement>(null), viewport = useRef<HTMLDivElement>(null);
-	const find = useChatFind({ source: snapshot, root, viewport, reveal, pauseFollow: pause });
+	const find = useChatFind({ source: snapshot, cloudFind, root, viewport, reveal, pauseFollow: pause });
 	return <section data-chat-find-scope="" onKeyDown={(event) => { if (event.key === "Escape") interrupt(); }}>
-		<div ref={root} data-chat-find-surface="">{find.bar}<div ref={viewport} tabIndex={-1}>{find.snapshot.items.map((item) => <div key={item.id} data-find-message-id={item.id}>{markdown && item.kind === "message" && item.role === "assistant" ? <div data-chat-message-body=""><ChatMarkdown text={item.text} streaming={item.streaming} /></div> : <p data-chat-message-body="">{item.kind === "message" ? item.text : ""}</p>}</div>)}</div></div>
+		<div ref={root} data-chat-find-surface="">{find.bar}<div ref={viewport} tabIndex={-1}>{find.snapshot.items.map((item) => <div key={item.id} data-find-message-id={item.id}>{item.kind === "message" && item.fromAside ? <FromCommentThreadCard thread={item.fromAside} /> : markdown && item.kind === "message" && item.role === "assistant" ? <div data-chat-message-body=""><ChatMarkdown text={item.text} streaming={item.streaming} /></div> : <p data-chat-message-body="">{item.kind === "message" ? item.text : ""}</p>}</div>)}</div></div>
 		<textarea aria-label="Composer" defaultValue="draft" onKeyDown={(event) => { if (event.key === "Enter") send(); }} />
 	</section>;
 }
@@ -55,6 +58,162 @@ describe("find in chat interactions", () => {
 		useKeybindingsStore.setState({ overrides: {} });
 	});
 	afterEach(() => { cleanup(); vi.clearAllTimers(); vi.useRealTimers(); vi.restoreAllMocks(); });
+
+	function history(read: CloudFindHistory["read"]): CloudFindHistory {
+		return {
+			before: 10, read, reload: vi.fn(),
+			project: (events, partial) => ({
+				...source, hasMoreBefore: partial,
+				items: [...events.map(({ sequence, payload }) => ({
+					...source.items[0] as ConversationMessage, id: String(sequence), sequence, text: String((payload as { text: string }).text),
+				})), ...source.items],
+			}),
+		};
+	}
+	const page = (sequence: number, text: string, hasOlder = false) => ({
+		events: [{ sessionId: "s", sequence, type: "chat.user_message", createdAt: source.items[0].createdAt, payload: { text } }],
+		hasMore: false, nextAfter: sequence, hasOlder, nextBefore: sequence,
+	});
+
+	it("counts loaded Cloud matches immediately and steps across older pages as they arrive", async () => {
+		const middle = Promise.withResolvers<ReturnType<typeof page>>(), first = Promise.withResolvers<ReturnType<typeof page>>();
+		const read = vi.fn((before: number) => before === 10 ? middle.promise : first.promise);
+		render(<Harness cloudFind={history(read)} />);
+		await openAndSearch();
+		expect(screen.getByText("1/2+")).toBeInTheDocument();
+		expect(reveal).toHaveBeenLastCalledWith(hits[0]);
+		middle.resolve(page(5, "a **hello**", true)); await tick();
+		expect(screen.getByText("2/3+")).toBeInTheDocument();
+		fireEvent.click(screen.getByRole("button", { name: "Previous match" })); await tick();
+		expect(reveal).toHaveBeenLastCalledWith(expect.objectContaining({ messageId: "5", start: 2 }));
+		first.resolve(page(1, "hello there")); await tick();
+		expect(screen.getByText("2/4")).toBeInTheDocument();
+		fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter", shiftKey: true }); await tick();
+		expect(screen.getByText("hello there")).toBeInTheDocument();
+		expect(screen.getByText("1/4")).toBeInTheDocument();
+		fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Enter" }); await tick();
+		expect(screen.getByText("2/4")).toBeInTheDocument();
+		expect(get).not.toHaveBeenCalled();
+	});
+
+	it("keeps the active Cloud match when the timeline pages back", async () => {
+		const read = vi.fn().mockResolvedValueOnce(page(1, "hello there")).mockReturnValue(new Promise(() => {}));
+		const cloudFind = history(read);
+		const view = render(<Harness cloudFind={cloudFind} />);
+		await openAndSearch();
+		fireEvent.click(screen.getByRole("button", { name: "Previous match" })); await tick();
+		expect(screen.getByText("1/3")).toBeInTheDocument();
+		view.rerender(<Harness snapshot={{ ...source, oldestSequence: 5 }} cloudFind={{ ...cloudFind, before: 5 }} />);
+		await tick();
+		expect(screen.getByText("1/3")).toBeInTheDocument();
+		expect(read).toHaveBeenCalledTimes(1);
+	});
+
+	it("starts at the retained Cloud match when Find reopens before history arrives", async () => {
+		const read = vi.fn().mockResolvedValueOnce(page(1, "hello there")).mockReturnValue(new Promise(() => {}));
+		render(<Harness cloudFind={history(read)} />);
+		await openAndSearch();
+		fireEvent.click(screen.getByRole("button", { name: "Previous match" })); await tick();
+		fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" }); await tick();
+		reveal.mockClear();
+		fireEvent.keyDown(document.body, { key: "f", ctrlKey: true }); await tick();
+		expect(reveal).toHaveBeenCalledWith(expect.objectContaining({ messageId: "1" }));
+		expect(screen.getByText("1/3+")).toBeInTheDocument();
+	});
+
+	it("does not fetch an empty final Cloud page again when Find resumes", async () => {
+		const read = vi.fn().mockResolvedValue({ ...page(1, ""), events: [] });
+		const find = new CloudChatFind();
+		const cloudFind = history(read);
+		const signal = new AbortController().signal;
+		await find.load(cloudFind, signal, vi.fn());
+		await find.load(cloudFind, signal, vi.fn());
+		expect(read).toHaveBeenCalledTimes(1);
+	});
+
+	it("counts a retained Cloud reply only once when its live suffix starts later", async () => {
+		const find = new CloudChatFind();
+		const cloudFind = history(() => new Promise(() => {}));
+		const signal = new AbortController().signal;
+		void find.load(cloudFind, signal, vi.fn());
+		const retained = { ...source, items: [{ ...source.items[0] as ConversationMessage, sequence: 1, text: "earlier hello hello" }] };
+		const result = await find.search(cloudFind, source, "hello", signal, false, retained);
+		expect(result.occurrences).toEqual(hits);
+	});
+
+	it.each([true, false])("highlights Cloud text after inline math with renderMath=%s", async (renderMath) => {
+		const previous = useUiStore.getState().renderMath;
+		const registry = new Map<string, Set<Range>>();
+		vi.stubGlobal("CSS", { highlights: registry });
+		vi.stubGlobal("Highlight", class extends Set<Range> {});
+		try {
+			useUiStore.setState({ renderMath });
+			const message: ConversationMessage = { ...source.items[0] as ConversationMessage, role: "assistant", origin: "provider", text: "$x$ hello hello" };
+			render(<Harness markdown snapshot={{ ...source, items: [message] }} cloudFind={{ ...history(vi.fn()), before: undefined }} />);
+			await openAndSearch(); await tick();
+			expect(screen.getByText("1/2")).toBeInTheDocument();
+			expect([...registry.get("chat-find-active") ?? []].map((range) => range.toString())).toEqual(["hello"]);
+		} finally { cleanup(); useUiStore.setState({ renderMath: previous }); vi.unstubAllGlobals(); }
+	});
+
+	it("unclamps the active comment quote until Find closes", async () => {
+		const message: ConversationMessage = {
+			...source.items[0] as ConversationMessage,
+			fromAside: { asideId: "thread", framed: true, requestText: "Check", quote: "one\ntwo\nthree\nhello", comments: [] },
+		};
+		render(<Harness snapshot={{ ...source, items: [message] }} cloudFind={{ ...history(vi.fn()), before: undefined }} />);
+		const quote = screen.getByText(/one two three hello/);
+		expect(quote).toHaveClass("line-clamp-3");
+		await openAndSearch(); await tick();
+		expect(quote).not.toHaveClass("line-clamp-3");
+		fireEvent.keyDown(screen.getByRole("searchbox"), { key: "Escape" }); await tick();
+		expect(quote).toHaveClass("line-clamp-3");
+	});
+
+	it("highlights the displayed comment in a Cloud thread rather than its hidden prompt", async () => {
+		const registry = new Map<string, Set<Range>>();
+		vi.stubGlobal("CSS", { highlights: registry });
+		vi.stubGlobal("Highlight", class extends Set<Range> {});
+		try {
+			const message: ConversationMessage = {
+				...source.items[0] as ConversationMessage, text: "hello hello hidden",
+				fromAside: { asideId: "thread", framed: true, requestText: "", anchorExcerpt: "**Context**",
+					comments: ["One", "Two", "Three", "Say hello"].map((text) => ({ authorName: "Jo", text })) },
+			};
+			render(<Harness snapshot={{ ...source, items: [message] }} cloudFind={{ ...history(vi.fn()), before: undefined }} />);
+			await openAndSearch(); await tick();
+			expect(screen.getByText("1/1")).toBeInTheDocument();
+			expect([...registry.get("chat-find-active") ?? []].map((range) => range.toString())).toEqual(["hello"]);
+		} finally { vi.unstubAllGlobals(); }
+	});
+
+	it("searches late Cloud pages with the latest query and ignores a previous session's response", async () => {
+		const middle = Promise.withResolvers<ReturnType<typeof page>>(), first = Promise.withResolvers<ReturnType<typeof page>>();
+		const cloudFind = history((before) => before === 10 ? middle.promise : first.promise);
+		const view = render(<Harness cloudFind={cloudFind} />);
+		await openAndSearch();
+		fireEvent.change(screen.getByRole("searchbox"), { target: { value: "older" } }); await tick();
+		middle.resolve(page(5, "older only", true)); await tick();
+		expect(screen.getByText("1/1+")).toBeInTheDocument();
+		expect(screen.getByText("older only")).toBeInTheDocument();
+		view.rerender(<Harness snapshot={{ ...source, conversationId: "other", sessionId: "other" }} cloudFind={{ ...cloudFind, before: undefined }} />);
+		await openAndSearch();
+		first.resolve(page(1, "hello from another session")); await tick();
+		expect(screen.getByText("1/2")).toBeInTheDocument();
+		expect(screen.queryByText("hello from another session")).toBeNull();
+	});
+
+	it("reports incomplete Cloud history and retries the failed page without counting hidden messages", async () => {
+		const read = vi.fn().mockRejectedValueOnce(new Error("offline")).mockResolvedValue(page(1, "hello again"));
+		const message = source.items[0] as ConversationMessage;
+		const items: ConversationMessage[] = [message, { ...message, id: "a", origin: "automation" }, { ...message, id: "b", origin: "daemon" }, { ...message, id: "c", continuation: true }];
+		render(<Harness snapshot={{ ...source, items }} cloudFind={{ ...history(read), project: () => ({ ...source, items: [...items, { ...message, id: "d", text: "hello again" }] }) }} />);
+		await openAndSearch();
+		expect(screen.getByRole("alert")).toHaveTextContent("Complete history search is unavailable");
+		fireEvent.click(screen.getByText("Retry")); await tick();
+		expect(screen.getByText("1/3")).toBeInTheDocument();
+		expect(screen.queryByRole("alert")).toBeNull();
+	});
 
 	it("opens on the transcript paired with a focused split terminal, not an earlier visible chat", async () => {
 		render(<>

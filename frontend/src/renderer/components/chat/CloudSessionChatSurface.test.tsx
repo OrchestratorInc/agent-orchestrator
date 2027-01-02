@@ -4310,6 +4310,42 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.chatProps.mock.lastCall?.[0].resumingAgent).toBe(false);
 	});
 
+	it("keeps earlier terminal messages out of Find when an older page contains the move", async () => {
+		const recent = { sessionId: session.id, sequence: 10, type: "chat.user_message", payload: { text: "Recent", turnId: "new" }, createdAt: session.updatedAt };
+		cloudMocks.listChatEvents.mockResolvedValue({ events: [recent], hasMore: false, nextAfter: 10, hasOlder: true, nextBefore: 10 });
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "org-1" } }} movedAt={session.updatedAt} itemFilter={(items) => items} /></QueryClientProvider>);
+		const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(chat()?.cloudFind?.before).toBe(10));
+		const page = chat().cloudFind.project([
+			{ ...recent, sequence: 1, payload: { text: "Terminal", turnId: "old" } },
+			{ ...recent, sequence: 2, type: "chat.activity", payload: { activity: { id: "move", kind: "system", status: "completed", summary: "Moved", detail: { event: "orchestrator.v2" } } } },
+		], false);
+		expect(page.items).toEqual([expect.objectContaining({ text: "Recent" })]);
+	});
+
+	it("lets a shared viewer find older messages in the owner's session", async () => {
+		cloudLive.current = {
+			type: "session.live", viewers: [{ userId: "user-1", name: "Viewer", role: "viewer" }], chatSettings: {}, canConfigure: false,
+			composer: { holder: null, epoch: 0, waitlist: [] }, canTakeOver: false, you: "user-1",
+		};
+		const recent = { sessionId: session.id, sequence: 10, type: "chat.user_message", payload: { text: "Recent", turnId: "new" }, createdAt: session.updatedAt };
+		cloudMocks.listChatEvents.mockImplementation(async (org, id, query) => {
+			if (org !== "owner-org" || id !== session.id) throw new Error("Wrong session");
+			const older = query.before === 10 && !query.since;
+			return { events: older ? [{ ...recent, sequence: 1, payload: { text: "Original", turnId: "old" } }] : query.since ? [] : [recent],
+				hasMore: false, nextAfter: 10, hasOlder: !older, nextBefore: older ? 1 : 10 };
+		});
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={{ ...session, cloud: { orgId: "owner-org", shared: true } }} /></QueryClientProvider>);
+		const chat = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(chat()?.cloudFind?.before).toBe(10));
+		expect(chat().canAskAgent).toBe(false);
+		const find = chat().cloudFind;
+		const page = await find.read(find.before, new AbortController().signal);
+		expect(find.project(page.events, false).items).toEqual(expect.arrayContaining([expect.objectContaining({ text: "Original" })]));
+	});
+
 	it("leaves restoring a session shared from another organization to its owner", async () => {
 		cloudMocks.listChatEvents.mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
 		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
