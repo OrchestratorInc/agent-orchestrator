@@ -702,6 +702,12 @@ func TestRecheckSessionAccountSeesALoginThatDied(t *testing.T) {
 	if id, waiting := svc.LaunchLogin(ctx, "", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
 		t.Fatalf("fresh launch lost the saved account: %q, waiting %v", id, waiting)
 	}
+	if err := svc.BindSession(ctx, "fresh", domain.HarnessClaudeCode, start.OperationID); err != nil || store.bindings["fresh"] != start.OperationID {
+		t.Fatalf("custom endpoint did not bind the saved account: %v", err)
+	}
+	if err := svc.ValidateAccount(ctx, domain.HarnessClaudeCode, start.OperationID); !errors.Is(err, ports.ErrAgentAccountSignedOut) {
+		t.Fatalf("expected the account itself to remain signed out, got %v", err)
+	}
 	if id, waiting := svc.LaunchLogin(ctx, "s1", domain.HarnessClaudeCode, start.OperationID); waiting || id != start.OperationID {
 		t.Fatalf("endpoint change looked like an account move: %q, waiting %v", id, waiting)
 	}

@@ -1801,7 +1801,8 @@ func (s *Service) BindSession(ctx context.Context, id domain.SessionID, harness 
 		}
 		return s.store.BindSessionAgentAccount(ctx, id, p, account.ID, s.now())
 	}
-	account, err := s.pick(ctx, harness, accountID)
+	endpointAuth := harness == domain.HarnessClaudeCode && s.usesCustomEndpoint(p)
+	account, err := s.pick(ctx, harness, accountID, endpointAuth)
 	if err != nil {
 		return err
 	}
@@ -1831,14 +1832,13 @@ func (s *Service) CommitSession(ctx context.Context, id domain.SessionID, harnes
 
 // ValidateAccount checks that accountID can run harness now.
 func (s *Service) ValidateAccount(ctx context.Context, harness domain.AgentHarness, accountID string) error {
-	_, err := s.pick(ctx, harness, accountID)
+	_, err := s.pick(ctx, harness, accountID, false)
 	return err
 }
 
-// pick resolves an account chosen for harness. It must be of the harness's
-// provider and signed in as itself, or the agent would start signed out or as
-// someone else.
-func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, accountID string) (domain.AgentAccount, error) {
+// pick checks the selected account and prepares its folder. A custom endpoint
+// can supply authentication for a launch, but never for account validation.
+func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, accountID string, endpointAuth bool) (domain.AgentAccount, error) {
 	p, ok := domain.AgentAccountProviderFor(harness)
 	if !ok || s.providers[p] == nil {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
@@ -1853,7 +1853,7 @@ func (s *Service) pick(ctx context.Context, harness domain.AgentHarness, account
 	if account.Provider != p {
 		return domain.AgentAccount{}, ports.ErrAgentAccountProviderMismatch
 	}
-	if p == domain.AgentAccountProviderOpencode && account.Device() {
+	if endpointAuth || (p == domain.AgentAccountProviderOpencode && account.Device()) {
 		if err := s.prepare(s.providers[p], account.Home); err != nil {
 			return domain.AgentAccount{}, err
 		}
