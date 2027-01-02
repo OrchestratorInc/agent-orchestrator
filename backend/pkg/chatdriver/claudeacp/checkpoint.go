@@ -248,6 +248,25 @@ func claudeMCPServerStatusNotice(meta map[string]any) bool {
 	return kind == "mcpServerStatus"
 }
 
+func startsWithTerminalClear(chain []checkpointRecord) bool {
+	if len(chain) < 2 {
+		return false
+	}
+	caveat, command := chain[0], chain[1]
+	if caveat.ParentUUID != "" || caveat.Type != "user" || !caveat.Meta || caveat.PromptID != "" ||
+		command.Type != "user" || command.Meta || command.PromptID != "" {
+		return false
+	}
+	var note, text string
+	if json.Unmarshal(caveat.Message.Content, &note) != nil || json.Unmarshal(command.Message.Content, &text) != nil {
+		return false
+	}
+	return strings.HasPrefix(note, "<local-command-caveat>") && strings.HasSuffix(note, "</local-command-caveat>") &&
+		slices.Equal(strings.Fields(text), []string{
+			"<command-name>/clear</command-name>", "<command-message>clear</command-message>", "<command-args></command-args>",
+		})
+}
+
 // Native logs are append-only graphs, not a list of alternating text messages.
 // Follow the last main-chain leaf's parent UUIDs; never use a matching sidechain,
 // an earlier repeated answer, or file stability to discharge a hook witness.
@@ -342,6 +361,9 @@ func verifyCheckpointTranscript(ctx context.Context, input io.Reader, request po
 		leaf = record.ParentUUID
 	}
 	slices.Reverse(chain)
+	if startsWithTerminalClear(chain) {
+		chain = chain[2:]
+	}
 	var turns []checkpointTurn
 	submissions := make(map[string]int)
 	// Input sent while Claude is mid-turn is written as a queued_command

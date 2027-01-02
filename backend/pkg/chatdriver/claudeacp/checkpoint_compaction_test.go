@@ -472,6 +472,44 @@ func TestNativeCheckpointPromptTriggersCompactionKeepsSafetyChecks(t *testing.T)
 	}
 }
 
+func TestNativeCheckpointAfterTerminalClear(t *testing.T) {
+	const clearCommand = "<command-name>/clear</command-name>\n    <command-message>clear</command-message>\n    <command-args></command-args>"
+	header := func(meta bool, command string) string {
+		return compactionLines(t,
+			map[string]any{"type": "user", "uuid": "caveat", "isMeta": meta,
+				"message": map[string]any{"content": "<local-command-caveat>Local command</local-command-caveat>"}},
+			map[string]any{"type": "user", "uuid": "clear", "parentUuid": "caveat",
+				"message": map[string]any{"content": command}},
+		)
+	}
+	start := header(true, clearCommand)
+	model := compactionLines(t, map[string]any{"type": "user", "uuid": "model", "parentUuid": "clear", "promptId": "model-id",
+		"message": map[string]any{"content": "<command-name>/model</command-name>\n<command-message>model</command-message>\n<command-args>sonnet</command-args>"}})
+	prompt := compactionPrompt(0, "model", "Hello")
+	reply := compactionAnswer("answer", "submission-attachment-0", "Hi", "end_turn")
+	tail := model + compactionLines(t, prompt[0], prompt[1], reply)
+	submit, stop := submitObservation(0, "Hello"), stopObservation(0, "Hi")
+	got, err := verifyCompacted(start+tail, submit, stop)
+	if err != nil || got.UserMessageID != "user-0" || got.UserText != "Hello" || got.AssistantText != "Hi" || got.Interrupted {
+		t.Errorf("boundary=%+v error=%v", got, err)
+	}
+
+	delete(prompt[0], "promptId")
+	for name, invalid := range map[string]string{
+		"clear alone cannot prove a turn": start,
+		"missing prompt ID":               start + model + compactionLines(t, prompt[0], prompt[1], reply),
+		"quoted command":                  header(true, clearCommand+" explain this") + tail,
+		"unmarked caveat":                 header(false, clearCommand) + tail,
+		"another command":                 header(true, strings.ReplaceAll(clearCommand, "clear", "review")) + tail,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := verifyCompacted(invalid, submit, stop); !errors.Is(err, ports.ErrChatHistoryUnsettled) {
+				t.Fatalf("error=%v", err)
+			}
+		})
+	}
+}
+
 // A local command typed before a prompt is written ahead of it under the same
 // prompt ID: the meta caveat, the command and its output. Replay skips them,
 // so the prompt after them is that cycle's user boundary.
