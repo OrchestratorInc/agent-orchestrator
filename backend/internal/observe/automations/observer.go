@@ -5,17 +5,20 @@ package automations
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/observe"
 )
 
 // DefaultTickInterval is the scheduler polling cadence used when Config.Tick is unset.
 const DefaultTickInterval = 15 * time.Second
 
-// Poller advances durable automation scheduling at a point in time.
+// Poller advances durable automation scheduling at a point in time. wait
+// blocks until the launches that pass started have settled.
 type Poller interface {
-	Tick(context.Context, time.Time) error
+	StartTick(context.Context, time.Time) (wait func() error, err error)
 }
 
 // Config controls the automation observer's cadence, clock, and logging.
@@ -33,6 +36,8 @@ type Observer struct {
 	clock   func() time.Time
 	logger  *slog.Logger
 	trigger <-chan struct{}
+
+	launches sync.WaitGroup
 }
 
 // New constructs an automation observer with defaults for omitted configuration.
@@ -50,12 +55,21 @@ func New(poller Poller, cfg Config) *Observer {
 	return o
 }
 
-// Start runs the polling loop until ctx is canceled and returns its completion channel.
+// Start runs the polling loop until ctx is canceled. The returned channel
+// closes once the loop and every launch it started have finished.
 func (o *Observer) Start(ctx context.Context) <-chan struct{} {
-	return observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, o.Poll, o.logger, "automations")
+	loop := observe.StartTriggeredPollLoop(ctx, o.tick, o.trigger, o.Poll, o.logger, "automations")
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		<-loop
+		o.launches.Wait()
+	}()
+	return done
 }
 
-// Poll processes automation work due at the observer's current time.
+// Poll processes automation work due at the observer's current time. It does
+// not wait for launches, so a slow one never delays the next poll.
 func (o *Observer) Poll(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -63,5 +77,11 @@ func (o *Observer) Poll(ctx context.Context) error {
 	if o.poller == nil {
 		return nil
 	}
-	return o.poller.Tick(ctx, o.clock().UTC())
+	wait, err := o.poller.StartTick(ctx, o.clock().UTC())
+	o.launches.Go(func() {
+		if err := wait(); err != nil && !errors.Is(err, context.Canceled) {
+			o.logger.Error("automations: launch failed", "err", err)
+		}
+	})
+	return err
 }
