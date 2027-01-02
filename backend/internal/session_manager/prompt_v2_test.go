@@ -245,5 +245,10 @@ func TestWorkerPromptWaitsOnPRsByBackgroundCISetting(t *testing.T) {
 		if strings.Contains(on, waiting) != v2 {
 			t.Errorf("v2=%v: only a V2 worker reports --waiting before it ends its turn on a watch", v2)
 		}
+		for _, prompt := range []string{build(false), on} {
+			if !strings.Contains(prompt, "address all pending review comments, push once") || strings.Count(prompt, "push a batch of fixes once") != 1 {
+				t.Errorf("v2=%v: a worker must batch its pushes with Background CI on or off", v2)
+			}
+		}
 	}
 }
