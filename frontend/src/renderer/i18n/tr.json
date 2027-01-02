@@ -5086,6 +5086,7 @@
 	"chat.draft.acceptedMessage": "İleti kabul edildi, ancak yerel taslağının temizlenmesi gerekiyor.",
 	"chat.draft.steerNoAnswer": "Ajan bu yönlendirmeye zamanında yanıt vermedi. Yeniden gönderebilirsiniz.",
 	"chat.draft.steerRefused": "Ajan bu yönlendirmeyi almadı. Yeniden gönderebilirsiniz.",
+	"chat.question.answered": "Yanıtlandı: {{answer}}",
 	"chat.steer.delete": "Sıradaki mesajı sil",
 	"chat.steer.deleteFailed": "Mesaj silinemedi.",
 	"chat.draft.steerWaiting": "İletilmeyen önceki bir yönlendirme kaydedildi. Geri almak için kutudakini veya gönderilmemiş mesajı gönderin ya da temizleyin.",

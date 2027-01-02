@@ -5292,6 +5292,7 @@
 	"chat.draft.acceptedMessage": "El contenido se aceptó, pero aún hay que borrar su borrador local.",
 	"chat.draft.steerNoAnswer": "El agente no respondió a tiempo a esta indicación. Puedes volver a enviarla.",
 	"chat.draft.steerRefused": "El agente no aceptó esta indicación. Puedes volver a enviarla.",
+	"chat.question.answered": "Respondido: {{answer}}",
 	"chat.steer.delete": "Eliminar mensaje en cola",
 	"chat.steer.deleteFailed": "No se pudo eliminar el mensaje.",
 	"chat.draft.steerWaiting": "Hay guardada una indicación anterior que no se entregó. Envía o borra lo que hay en el cuadro, o el mensaje sin enviar, para recuperarla.",

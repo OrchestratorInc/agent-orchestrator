@@ -5126,6 +5126,7 @@
 	"chat.draft.acceptedMessage": "内容已被接受，但仍需清除本地草稿。",
 	"chat.draft.steerNoAnswer": "智能体未及时回应这条引导。你可以重新发送。",
 	"chat.draft.steerRefused": "智能体没有接收这条引导。你可以重新发送。",
+	"chat.question.answered": "已回答：{{answer}}",
 	"chat.steer.delete": "删除排队的消息",
 	"chat.steer.deleteFailed": "无法删除该消息。",
 	"chat.draft.steerWaiting": "之前一条未送达的引导已保存。发送或清除输入框中的内容或未发送的消息，即可将其取回。",

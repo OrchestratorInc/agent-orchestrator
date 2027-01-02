@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"strings"
 
+	acpsdk "github.com/coder/acp-go-sdk"
+
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -149,6 +151,44 @@ func selectedOptionIDs(value any) []string {
 	}
 }
 
+const (
+	maxShownPlanBytes = 16 * 1024
+	planCutNotice     = "\n\n… The rest of this plan is too long to show here."
+)
+
+func planApprovalDetail(params createPlanRequest) []byte {
+	parts := make([]string, 0, 2)
+	for _, part := range []string{params.Overview, params.Plan} {
+		if part = strings.TrimSpace(part); part != "" {
+			parts = append(parts, part)
+		}
+	}
+	text := strings.Join(parts, "\n\n")
+	if text == "" {
+		steps := make([]string, 0, len(params.Todos))
+		for _, todo := range params.Todos {
+			steps = append(steps, "- "+todo.Content)
+		}
+		text = strings.Join(steps, "\n")
+	}
+	if text == "" {
+		return nil
+	}
+	if len(text) > maxShownPlanBytes {
+		text = strings.ToValidUTF8(text[:maxShownPlanBytes], "") + planCutNotice
+	}
+	// The app draws a plan from a switch_mode request's input.
+	detail, err := json.Marshal(map[string]any{
+		"protocol": "acp", "toolKind": string(acpsdk.ToolKindSwitchMode),
+		"subjectKind": string(domain.ActivityKindPlan),
+		"input":       map[string]any{"plan": text},
+	})
+	if err != nil {
+		return nil
+	}
+	return detail
+}
+
 func handleCreatePlan(
 	ctx context.Context,
 	bridge acpdriver.ClientExtensionBridge,
@@ -177,6 +217,7 @@ func handleCreatePlan(
 	selected, err := bridge.RequestApproval(ctx, acpdriver.ClientApprovalRequest{
 		Summary:      "Approve Cursor plan: " + name,
 		ActivityKind: domain.ActivityKindPlan,
+		Detail:       planApprovalDetail(params),
 		Decisions: []ports.ChatDecisionOption{
 			{ID: "accept", Label: "Approve plan"},
 			{ID: "reject", Label: "Reject plan"},

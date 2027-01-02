@@ -316,6 +316,47 @@ func TestACPNoFileEditsRefusesWorkspaceEdits(t *testing.T) {
 	}
 }
 
+func TestACPAskPermissionReachesThePersonInBypass(t *testing.T) {
+	for _, noFileEdits := range []bool{false, true} {
+		conv := &conversation{
+			noFileEdits: noFileEdits, workDir: t.TempDir(), permissionMode: ports.PermissionModeBypassPermissions,
+			events: make(chan ports.ChatEvent, 4), pending: map[string]*parkedPermission{}, closing: make(chan struct{}),
+			permissionFor: func(ports.PermissionMode, acpsdk.RequestPermissionRequest) (acpsdk.PermissionOptionId, bool) {
+				return AskPermission, true
+			},
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan acpsdk.RequestPermissionResponse, 1)
+		go func() {
+			response, _ := conv.RequestPermission(ctx, acpsdk.RequestPermissionRequest{
+				ToolCall: acpsdk.ToolCallUpdate{ToolCallId: "ask-1", Kind: acpsdk.Ptr(acpsdk.ToolKindOther), Title: acpsdk.Ptr("Setup questions"),
+					Content: []acpsdk.ToolCallContent{acpsdk.ToolContent(acpsdk.TextBlock("Which database?"))}},
+				Options: []acpsdk.PermissionOption{
+					{OptionId: "postgres", Name: "Postgres", Kind: acpsdk.PermissionOptionKindAllowOnce},
+					{OptionId: "skip", Name: "Skip", Kind: acpsdk.PermissionOptionKindRejectOnce},
+				},
+			})
+			done <- response
+		}()
+		select {
+		case event := <-conv.events:
+			if event.Kind != ports.ChatEventApprovalRequested || event.Summary != "Which database?" || len(event.Decisions) != 2 {
+				t.Errorf("noFileEdits=%v: asked %+v", noFileEdits, event)
+			}
+			for _, decision := range event.Decisions {
+				if decision.Kind != "" {
+					t.Errorf("answer %q is called %q, which the app shows in its place", decision.Label, decision.Kind)
+				}
+			}
+		case response := <-done:
+			t.Errorf("noFileEdits=%v: answered without asking: %+v", noFileEdits, response.Outcome)
+		case <-time.After(5 * time.Second):
+			t.Fatal("no approval")
+		}
+		cancel()
+	}
+}
+
 func TestACPNoFileEditsEnforcesStoredEditKindWhenOmitted(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "artifacts", "ao-1")
 	inside := filepath.Join(dir, "report.html")

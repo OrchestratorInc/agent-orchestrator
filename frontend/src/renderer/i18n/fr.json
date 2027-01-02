@@ -5292,6 +5292,7 @@
 	"chat.draft.acceptedMessage": "Le contenu a été accepté, mais son brouillon local doit encore être effacé.",
 	"chat.draft.steerNoAnswer": "L’agent n’a pas répondu à temps à cette consigne. Vous pouvez la renvoyer.",
 	"chat.draft.steerRefused": "L’agent n’a pas pris en compte cette consigne. Vous pouvez la renvoyer.",
+	"chat.question.answered": "Répondu : {{answer}}",
 	"chat.steer.delete": "Supprimer le message en attente",
 	"chat.steer.deleteFailed": "Impossible de supprimer le message.",
 	"chat.draft.steerWaiting": "Une consigne précédente non remise est enregistrée. Envoyez ou effacez le contenu du champ, ou le message non envoyé, pour la récupérer.",

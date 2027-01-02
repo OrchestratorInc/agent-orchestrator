@@ -6313,6 +6313,12 @@ function approvalPlanText(activity: ConversationActivity): string | undefined {
 	return typeof plan === "string" && plan.trim() ? plan : undefined;
 }
 
+/** ACP permission options always have a kind; the driver drops it from a question's answers. */
+function isAgentQuestion(activity: ConversationActivity): boolean {
+	return Boolean(activity.detail?.toolKind) && activity.detail?.toolKind !== "switch_mode"
+		&& !activity.decisions?.some((decision) => decision.kind);
+}
+
 function approvalSubjectKind(activity: ConversationActivity): ActivityKind | undefined {
 	if (activity.detail?.subjectKind) return activity.detail.subjectKind;
 	if (activity.detail?.method === "item/fileChange/requestApproval") return "file_change";
@@ -6411,10 +6417,14 @@ function ResolvedApprovalRow({
 	activity: ConversationActivity;
 	command: string;
 }) {
+	const { t } = useTranslation();
 	const detail = activity.detail;
 	const decision = typeof detail?.decision === "string" ? detail.decision : undefined;
-	const decisionKind = activity.decisions?.find((option) => option.id === decision)?.kind;
-	const outcome = resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, decisionKind);
+	const chosen = activity.decisions?.find((option) => option.id === decision);
+	const answered = chosen !== undefined && (activity.status === "resolved" || activity.status === "completed") && isAgentQuestion(activity);
+	const outcome = answered
+		? { label: t("chat.question.answered", { answer: chosen.label }), success: true }
+		: resolvedApprovalOutcome(activity.status, decision, detail?.resolvedBy, chosen?.kind);
 
 	const Mark = outcome.success ? ShieldCheck : ShieldX;
 	// The row cuts a long command; its title has the whole of it, and where it ran.
@@ -6425,7 +6435,7 @@ function ResolvedApprovalRow({
 			<div className={cn(ACTIVITY_SUMMARY_BUTTON_CLASS, "w-auto min-w-0 flex-initial cursor-default")}>
 				<Mark aria-hidden="true" className="activity-row-icon size-icon-sm shrink-0 text-passive" />
 				<span className="flex min-w-0 items-baseline gap-2">
-					<span className="activity-row-label shrink-0 text-control text-muted-foreground">{outcome.label}</span>
+					<span className={cn("activity-row-label text-control text-muted-foreground", answered ? "min-w-0 truncate" : "shrink-0")} title={answered ? outcome.label : undefined}>{outcome.label}</span>
 					<span className="activity-row-target min-w-0 truncate font-mono text-xs text-muted-foreground" title={title}>{command}</span>
 				</span>
 			</div>

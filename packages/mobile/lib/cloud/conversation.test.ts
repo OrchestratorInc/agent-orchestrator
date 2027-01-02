@@ -311,6 +311,12 @@ describe("cloud conversation projection", () => {
 			event("chat.approval_requested", { turnId: "t1", requestId: "r1", subjectKind: "file_change", decisions: [{ id: "a", label: "Allow" }] }),
 			event("chat.approval_requested", { turnId: "t1", requestId: "r2", subjectKind: "nonsense", decisions: [] }),
 		]);
+		const planned = cloudConversationSnapshot(session(), [
+			event("chat.turn_started", { turnId: "t1" }),
+			event("chat.approval_requested", { turnId: "t1", requestId: "r3", summary: "Approve Cursor plan: Rename", toolKind: "switch_mode", input: { plan: "1. Rename README" }, decisions: [{ id: "accept", label: "Approve plan" }] }),
+		]);
+		expect(planned.items.find((item) => item.id === "cloud-approval-r3")).toMatchObject({ detail: { toolKind: "switch_mode", input: { plan: "1. Rename README" } } });
+		expect(requestDockModel(planned, { approval: false, input: false })).toMatchObject({ reason: "1. Rename README", pages: [{ question: "Approve Cursor plan: Rename" }] });
 		expect(snapshot.turns[0].plan).toEqual({ explanation: "Ship it", steps: [{ text: "Write", status: "completed" }, { text: "Test", status: "completed" }] });
 		expect(snapshot.usage).toMatchObject({ contextUsed: 50_000, contextWindow: 200_000, inputTokens: 900, cachedTokens: 0 });
 		expect(snapshot.items.find((item) => item.id.endsWith(":task-1"))).toMatchObject({ providerItemId: "task-1" });

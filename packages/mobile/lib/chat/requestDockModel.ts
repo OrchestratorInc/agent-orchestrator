@@ -171,7 +171,7 @@ const GENERIC_APPROVAL_SUMMARY = "Permission required";
 
 function approvalCopy(approval: ConversationActivity, options: RequestDockOption[]): Pick<RequestDockModel, "pages" | "reason" | "command"> {
 	const command = approval.detail?.command?.trim() || undefined;
-	const reason = approval.detail?.reason?.trim() || undefined;
+	const reason = approval.detail?.reason?.trim() || approvalPlan(approval);
 	const summary = approval.summary && approval.summary !== GENERIC_APPROVAL_SUMMARY ? approval.summary : undefined;
 	const subject = approval.detail?.subjectKind;
 	const question = command && (!subject || subject === "command") ? "Allow this command?"
@@ -181,6 +181,13 @@ function approvalCopy(approval: ConversationActivity, options: RequestDockOption
 		reason: reason === question ? undefined : reason,
 		command,
 	};
+}
+
+/** The plan an agent asks to carry out, sent as a switch_mode request's input. */
+function approvalPlan(approval: ConversationActivity): string | undefined {
+	if (approval.detail?.toolKind !== "switch_mode") return undefined;
+	const plan = (approval.detail.input as { plan?: unknown } | undefined)?.plan;
+	return typeof plan === "string" ? plan.trim() || undefined : undefined;
 }
 
 /**

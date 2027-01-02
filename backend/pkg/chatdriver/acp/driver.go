@@ -381,6 +381,11 @@ type PermissionPolicy func(
 // for a policy that must answer a request offering nothing it can select.
 const CancelPermission acpsdk.PermissionOptionId = ""
 
+// AskPermission is the PermissionPolicy selection for a request only a person
+// may answer, whatever the permission mode. Its options are answers, so they
+// reach the app without a permission's meaning and keep the provider's wording.
+const AskPermission acpsdk.PermissionOptionId = "ao:ask-the-person"
+
 // ReadOnlySession is how a binding runs a read-only launch: the provider mode it
 // pins, whatever AO approval the turn settings name, and the policy that answers
 // its permission requests in place of a human.
