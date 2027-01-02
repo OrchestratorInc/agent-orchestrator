@@ -14,7 +14,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { AgentAccountsPanel } from "../AgentAccountsSection";
 import { KeyWarning } from "../providerKeyUi";
 import { SettingsOptionMenu } from "../SettingsOptionMenu";
-import { installStage, showsInstallProgress, type HarnessDetails } from "./describe-harness";
+import { asksForInstallCheck, installStage, isFailedUpdate, isRetryableFailure, showsInstallProgress, type HarnessDetails } from "./describe-harness";
 import { GrokPlanLimits } from "./GrokPlanLimits";
 import { HarnessAuthTerminalPanel } from "./HarnessAuthTerminalPanel";
 import { HarnessInstallProgress, useInstallJustFinished } from "./HarnessInstallProgress";
@@ -96,7 +96,7 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 	const manualUpdate = showUpdate && !localUpdate && plan?.documentationUrl ? () => void aoBridge.app.openExternal(plan.documentationUrl) : undefined;
 	const updateButton = <Button type="button" data-harness-primary-action="" size="default" variant={updateBlocked ? "secondary" : undefined} className="min-w-20" onClick={onUpdate}>
 		{blockedBy ? t("settings.harness.viewSessions", { count: blockedBy.count })
-			: t(failed && details.currentOperation === "update" ? "settings.harness.retryUpdate" : "settings.harness.update")}
+			: t(failed && (details.currentOperation === "update" || (!details.currentOperation && isFailedUpdate(job))) ? "settings.harness.retryUpdate" : "settings.harness.update")}
 	</Button>;
 
 	const authBusyAction = <Button type="button" size="default" className="min-w-20" disabled
@@ -137,6 +137,11 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		) : localUpdate ? updateButton
 		: manualUpdate ? <Button type="button" data-harness-primary-action="" size="default" variant="secondary" className="min-w-20" onClick={manualUpdate}>{t("settings.harness.manualUpdate")}</Button>
 		: null;
+	const canRetry = operation.isInstalled ? localUpdate && !updateBlocked : !operation.installationPending && Boolean(installMethod);
+	const updateFailed = isFailedUpdate(job) || (operation.currentOperation === "update" && job?.status === "failed" && !asksForInstallCheck(job));
+	const updateStillNeeded = operation.isInstalled && operation.updateAvailable && updateFailed;
+	const canCheckInstall = canVerify && !authBusy && !updateStillNeeded && !(canRetry && isRetryableFailure(job));
+	const hasDetails = operation.hasDiagnostics || Boolean(updateError);
 	const canStartUnknownLogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && details.authStatus === "unknown");
 	const accountAction = authBusy ? authBusyAction
 		: operation.busy ? null
@@ -185,6 +190,29 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		{/* A harness with no installable method explains how it is maintained instead. */}
 		{isInstalled && details.manualOnly && plan?.reason && !(details.showUpdate && !details.canUpdate) ? <p className="-mt-3 text-xs text-settings-muted">{plan.reason}</p> : null}
 
+		{operation.installError || details.installWarning || hasDetails ? <div data-harness-install-result="" className="-mt-3 space-y-2">
+			{operation.installError ? <p role="alert" className="text-xs text-error">{operation.installError}</p> : null}
+			{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}
+			{canCheckInstall || hasDetails ? <div className="flex flex-wrap items-center gap-2">
+				{canCheckInstall ? <Button type="button" size="sm" variant="secondary" disabled={operation.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button> : null}
+				{hasDetails ? <Button type="button" aria-expanded={diagnosticsExpanded} size="sm" variant="ghost" onClick={onToggleDiagnostics}>
+					{t(diagnosticsExpanded ? "settings.harness.hideDiagnostics" : "settings.harness.showDiagnostics")}
+				</Button> : null}
+			</div> : null}
+			{hasDetails && diagnosticsExpanded ? <div data-harness-diagnostics="" className="rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) p-3 text-xs text-settings-muted">
+				{/* The notice's failure is a later attempt than any job here, so it replaces that job's output. */}
+				{updateError ? <p className="whitespace-pre-wrap break-words text-error">{updateError}</p> : <>
+					{job?.method ? <p><span className="font-medium text-settings-label">{t("settings.harness.method")}:</span> {job.method}</p> : null}
+					{job?.expectedDestination ? <p className="break-all"><span className="font-medium text-settings-label">{t("settings.harness.expectedDestination")}:</span> {job.expectedDestination}</p> : null}
+					{job?.error ? <p className="mt-2 whitespace-pre-wrap text-error">{job.error}</p> : null}
+					{diagnosticOutput ? <pre className="settings-thin-scrollbar mt-2 max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono">{diagnosticOutput}</pre> : null}
+				</>}
+				<Button type="button" data-harness-copy-diagnostics="" className="mt-2" size="sm" variant="secondary" onClick={() => onCopyDiagnostics(job)}>
+					{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.copied" : "settings.harness.copyDiagnostics")}
+				</Button>
+			</div> : null}
+		</div> : null}
+
 		{/* With accounts listed, the CLI's own login is a row there, not a card of its own. */}
 		{(isInstalled || rowAuthWorkflow) && !accountProvider ? <HarnessDetailGroup title={t("settings.harness.account")}>
 			{!loginPanel && <HarnessDetailRow
@@ -215,26 +243,6 @@ export function HarnessAccountTab({ details, upgrade, operation = details, hostI
 		{rowAuthWorkflow && !accountProvider ? authTerminal : null}
 		{keyWarning ? <div role="status"><KeyWarning>{keyWarning}</KeyWarning></div> : null}
 
-		{operation !== details && details.authState?.error ? <p role="alert" className="text-xs text-error">{details.authState.error}</p> : null}
-		{operation.rowError ? <p role="alert" className="text-xs text-error">{operation.rowError}</p> : null}
-		{details.installWarning ? <p role="status" className="text-xs text-settings-label">{details.installWarning}</p> : null}
-		{canVerify && !authBusy ? <div><Button type="button" size="sm" variant="secondary" disabled={operation.busy} onClick={onVerify}>{t("settings.harness.verifyAgain")}</Button></div> : null}
-		{operation.hasDiagnostics || updateError ? <div className="space-y-2">
-			<Button type="button" aria-expanded={diagnosticsExpanded} size="sm" variant="ghost" onClick={onToggleDiagnostics}>
-				{t(diagnosticsExpanded ? "settings.harness.hideDiagnostics" : "settings.harness.showDiagnostics")}
-			</Button>
-			{diagnosticsExpanded ? <div data-harness-diagnostics="" className="rounded-md border border-(--color-border-settings-input) bg-(--color-bg-settings-input) p-3 text-xs text-settings-muted">
-				{/* The notice's failure is a later attempt than any job here, so it replaces that job's output. */}
-				{updateError ? <p className="whitespace-pre-wrap break-words text-error">{updateError}</p> : <>
-					{job?.method ? <p><span className="font-medium text-settings-label">{t("settings.harness.method")}:</span> {job.method}</p> : null}
-					{job?.expectedDestination ? <p className="break-all"><span className="font-medium text-settings-label">{t("settings.harness.expectedDestination")}:</span> {job.expectedDestination}</p> : null}
-					{job?.error ? <p className="mt-2 whitespace-pre-wrap text-error">{job.error}</p> : null}
-					{diagnosticOutput ? <pre className="settings-thin-scrollbar mt-2 max-h-40 overflow-auto overscroll-contain whitespace-pre-wrap break-words font-mono">{diagnosticOutput}</pre> : null}
-				</>}
-				<Button type="button" data-harness-copy-diagnostics="" className="mt-2" size="sm" variant="secondary" onClick={() => onCopyDiagnostics(job)}>
-					{copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{t(copied ? "settings.harness.copied" : "settings.harness.copyDiagnostics")}
-				</Button>
-			</div> : null}
-		</div> : null}
+		{details.authError ? <p role="alert" className="text-xs text-error">{details.authError}</p> : null}
 	</div>;
 }

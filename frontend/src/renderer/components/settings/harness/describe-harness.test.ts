@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { InstallJob } from "../../../hooks/useHarnessUpdates";
 import type { AgentId } from "../../../lib/agent-options";
 import { agentReadiness } from "../../../test/agent-readiness-fixtures";
-import { describeHarness } from "./describe-harness";
+import { describeHarness, isFailedUpdate, isRetryableFailure } from "./describe-harness";
 
 describe("configured harness authentication summary", () => {
 	it.each([
@@ -92,17 +92,63 @@ describe("failed install summary", () => {
 		expect(failedInstall(method, failureCause).rowError).toBe(key);
 	});
 
+	it("tells a stopped update apart from a slow check of the installed copy", () => {
+		const stopped = failedInstall("npm", "timeout", "update timed out after 15m0s");
+		expect(stopped.rowError).toBe("settings.harness.installFailure.timeout");
+		expect(isRetryableFailure(stopped.job)).toBe(true);
+		const slow = failedInstall("npm", "timeout", "run goose version probe: timed out after 30s");
+		expect(slow.rowError).toBe("settings.harness.installFailure.slowStart");
+		expect(isRetryableFailure(slow.job)).toBe(false);
+	});
+
+	it.each([
+		["timeout", 'The update finished, but it still reports 1.2 (latest is 1.3). The updater said: "run goose version probe: timed out after 30s"'],
+		["network", "The update finished, but it still reports 1.2 (latest is 1.3)."],
+		["disk_full", "The update command failed, and the version is unchanged at 1.2."],
+	] as const)("keeps the daemon's update outcome over a %s cause", (failureCause, error) => {
+		const details = failedInstall("homebrew", failureCause, error);
+		expect(details.rowError).toBe(error);
+		expect(isFailedUpdate(details.job)).toBe(true);
+	});
+
+	it("keeps the daemon's explanation over a guessed permission cause, but still names a full disk", () => {
+		const error = "Could not create the install folder.";
+		expect(failedInstall("npm", "permission_denied", error).rowError).toBe(error);
+		expect(failedInstall("npm", "disk_full", error).rowError).toBe("settings.harness.installFailure.diskFull");
+	});
+
+	it("keeps the installation check when a non-npm network cause is only a guess", () => {
+		expect(isRetryableFailure(failedInstall("official-installer", "network").job)).toBe(false);
+		expect(isRetryableFailure(failedInstall("npm", "network").job)).toBe(true);
+		expect(isRetryableFailure(failedInstall("npm", "permission_denied", "exit status 243").job)).toBe(true);
+		const download = "Installer download failed after 1 attempt(s). The installer was not run. See diagnostics for details before trying again.";
+		expect(failedInstall("official-installer", "network", download).rowError).toBe(download);
+		expect(isRetryableFailure(failedInstall("official-installer", "network", download).job)).toBe(true);
+	});
+
+	it("explains a Windows npm failure that exits with a hex code", () => {
+		expect(failedInstall("npm", "permission_denied", "exit status 0xfffff030").rowError).toBe("settings.harness.installFailure.permissionDenied");
+	});
+
+	it("names an update only when the job's error proves it was one", () => {
+		expect(isFailedUpdate(failedInstall("npm", "timeout", "update timed out after 15m0s").job)).toBe(true);
+		expect(isFailedUpdate(failedInstall("npm", "timeout", "install timed out after 15m0s").job)).toBe(false);
+	});
+
+	it("calls a non-npm network cause a possible connection problem", () => {
+		expect(failedInstall("curl", "network").rowError).toBe("settings.harness.installFailure.download");
+	});
+
 	it.each([
 		["npm", "exit_nonzero"],
 		["npm", undefined],
-		["curl", "network"],
 	] as const)("keeps the job error for a %s install that failed with %s", (method, failureCause) => {
 		expect(failedInstall(method, failureCause).rowError).toBe("exit status 1");
 	});
 });
 
-function failedInstall(method: string, failureCause?: InstallJob["failureCause"]) {
-	const job = { agentId: "goose", status: "failed", method, error: "exit status 1", failureCause } as unknown as InstallJob;
+function failedInstall(method: string, failureCause?: InstallJob["failureCause"], error = "exit status 1") {
+	const job = { agentId: "goose", status: "failed", method, error, failureCause } as unknown as InstallJob;
 	return describeHarness({
 		agentId: "goose", job, t: ((key: string) => key) as TFunction, language: "en",
 		installed: false, pending: false, readinessPending: false, readinessFailed: false,

@@ -3250,7 +3250,7 @@ describe("HarnessSettingsSection", () => {
 				unmount();
 				const { page: reopened } = await openRemote();
 				await reopened.findByText("Patch failed");
-				await userEvent.click(reopened.getByRole("button", { name: "Verify again" }));
+				await userEvent.click(reopened.getByRole("button", { name: "Check installation" }));
 				expect(hostMocks.remotePOST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode" } } });
 				return;
 			}
@@ -3305,12 +3305,12 @@ describe("HarnessSettingsSection", () => {
 			expect(screen.getByText("Upgrade log")).toBeInTheDocument();
 			return;
 		}
-		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
+		await userEvent.click(screen.getByRole("button", { name: "Check installation" }));
 		await screen.findByText("Could not complete the check. Try again or copy diagnostics.");
 		expect(document.querySelector('div[data-agent="opencode"]')).toBeInTheDocument();
 		confirmUpgrade = true;
 		vi.mocked(apiClient.POST).mockClear();
-		await userEvent.click(screen.getByRole("button", { name: "Verify again" }));
+		await userEvent.click(screen.getByRole("button", { name: "Check installation" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "opencode-v2" } } });
 		expect(apiClient.POST).not.toHaveBeenCalledWith("/api/v1/agents/{agent}/install", expect.anything());
 		await waitFor(() => expect(document.querySelector('div[data-agent="opencode-v2"]')).toBeInTheDocument());
@@ -3714,7 +3714,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const row = await findAgentRow("codex");
 		await waitFor(() => expect(row).toHaveTextContent("Interrupted"));
-		await user.click(within(row).getByRole("button", { name: "Verify again" }));
+		await user.click(within(row).getByRole("button", { name: "Check installation" }));
 		expect(apiClient.POST).toHaveBeenCalledWith("/api/v1/agents/{agent}/verify", { params: { path: { agent: "codex" } } });
 		await waitFor(() => expect(row).toHaveTextContent("Verifying"));
 	});
@@ -3734,7 +3734,7 @@ describe("HarnessSettingsSection", () => {
 		const user = userEvent.setup();
 		renderSection();
 		const row = await findAgentRow("codex");
-		await user.click(await within(row).findByRole("button", { name: "Verify again" }));
+		await user.click(await within(row).findByRole("button", { name: "Check installation" }));
 
 		// The earlier snapshot already reads installed; that is not a confirmation.
 		await waitFor(() => expect(row).toHaveTextContent("Could not complete the check. Try again or copy diagnostics."));
@@ -3753,7 +3753,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		const row = await findAgentRow("autohand");
 		expect(await within(row).findByRole("status")).toHaveTextContent(warning);
-		expect(within(row).queryByRole("button", { name: "Verify again" })).not.toBeInTheDocument();
+		expect(within(row).queryByRole("button", { name: "Check installation" })).not.toBeInTheDocument();
 		await user.click(within(row).getByRole("button", { name: "Show diagnostics" }));
 		expect(within(row).getByRole("button", { name: "Copy diagnostics" })).toBeInTheDocument();
 		expect(row).toHaveTextContent("0.9.8");

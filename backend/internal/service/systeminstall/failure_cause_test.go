@@ -15,7 +15,7 @@ func TestClassifyFailure(t *testing.T) {
 	}{
 		{name: "install timeout", message: "install timed out after 15m0s", output: "npm error code ETIMEDOUT", want: FailureTimeout},
 		{name: "agent update timeout", message: "update timed out after 15m0s", want: FailureTimeout},
-		{name: "verify timeout", message: "run codex version probe: timed out after 30s (a newly installed CLI can be slow on its first launch; choose Verify again): context deadline exceeded", want: FailureTimeout},
+		{name: "verify timeout", message: "run codex version probe: timed out after 30s (a newly installed CLI can be slow on its first launch; check the installation again): context deadline exceeded", want: FailureTimeout},
 		{name: "system binary not on PATH", message: "install command finished but gh is still not in PATH", output: "==> Pouring gh--2.63.0.arm64_sonoma.bottle.tar.gz", want: FailureNotFoundAfterInstall},
 		{name: "adapter cannot resolve", message: `resolve installed codex binary: exec: "codex": executable file not found in $PATH`, want: FailureNotFoundAfterInstall},
 		{name: "managed binary missing", message: "Installed, but Claude Code was not found.", want: FailureNotFoundAfterInstall},

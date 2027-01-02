@@ -164,7 +164,9 @@ export function describeHarness(input: HarnessDescribeInput) {
 		: stage === "installing" ? (percent === undefined ? t("settings.harness.installing") : t("settings.harness.progress.installingPercent", { percent }))
 		: currentOperation === "update" ? t("settings.harness.updating")
 		: currentOperation === "install" ? t("settings.harness.installing") : t("settings.harness.working");
-	const rowError = actionError ?? authState?.error ?? (jobFailed ? installFailureSummary(job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
+	const installError = actionError ?? (jobFailed ? installFailureSummary(agentId, job, t) ?? job?.error ?? t("settings.harness.installFailed") : undefined);
+	const authError = authState?.error ?? undefined;
+	const rowError = actionError ?? authError ?? installError;
 	const listTone: HarnessTone = !isInstalled || isUnusedBuiltIn ? (rowError ? "error" : "off")
 		: rowError || (needsLogin && !cannotStart) || perplexityNotConnected ? "error" : "ok";
 	const authProgress = rowAuthWorkflow?.phase === "verifying" ? t(rowAuthWorkflow.action === "logout" ? "settings.harness.checkingLogout" : "settings.harness.checkingLogin")
@@ -184,6 +186,7 @@ export function describeHarness(input: HarnessDescribeInput) {
 	const canRelogin = Boolean(authPlan?.available && authPlan.action !== "instructions" && (authStatus === "authorized" || authStatus === "configured"));
 	return {
 		cannotStart,
+		installError, authError,
 		agentId, plan, job, isInstalled, isBuiltIn, isUnusedBuiltIn, availableMethods, installMethod, methodId, maintenanceMethod, canUpdate, manualOnly, updateReason,
 		advisoryQuery, advisory, updateUnknown, updateAvailable, currentVersion, busy, failed, jobFailed, currentOperation, readinessAgent,
 		authPlan, authState, authStatus, authSummary, authTone, renewsOnRun, loginUnconfirmed, perplexityNotConnected, perplexityFolderMissing, canConnect, unverifiedProvider, accountDescription, perplexityUsage, rowAuthWorkflow, authBusy, needsLogin, showSetup, isSetupAction, isDocumentationAction, canRelogin,
@@ -197,12 +200,46 @@ export function reportsAuthDiagnostic(agent: { authentication: { diagnostics?: {
 
 export type HarnessDetails = ReturnType<typeof describeHarness>;
 
-function installFailureSummary(job: InstallJob | undefined, t: TFunction): string | undefined {
-	if (job?.failureCause === "disk_full") return t("settings.harness.installFailure.diskFull");
-	if (job?.method !== "npm") return undefined;
+function operationTimedOut(job: InstallJob | undefined): boolean {
+	return job?.failureCause === "timeout" && /^(install|reinstall|update) timed out after /.test(job.error ?? "");
+}
+
+function startCheckTimedOut(job: InstallJob): boolean {
+	return job.failureCause === "timeout" && /^(run \S+ version probe:|\S+ binary identity check) timed out after /.test(job.error ?? "");
+}
+
+function hasUpdateOutcome(job: InstallJob | undefined): boolean {
+	return /^The update (finished, but|command failed, and) /.test(job?.error ?? "");
+}
+
+export function isFailedUpdate(job: InstallJob | undefined): boolean {
+	return job?.status === "failed" && (hasUpdateOutcome(job) || /^update timed out after /.test(job.error ?? ""));
+}
+
+export function asksForInstallCheck(job: InstallJob | undefined): boolean {
+	return /check the installation again|choose Verify again/.test(job?.error ?? "");
+}
+
+function hasUnexplainedExit(job: InstallJob | undefined): boolean {
+	return /^(exit status (\d+|0x[0-9a-f]+)|The install command failed\.)$/.test(job?.error?.trim() ?? "");
+}
+
+export function isRetryableFailure(job: InstallJob | undefined): boolean {
+	if (job?.status !== "failed") return false;
+	return operationTimedOut(job) || isFailedUpdate(job) || /^Installer download failed after /.test(job.error ?? "")
+		|| job.failureCause === "disk_full"
+		|| (hasUnexplainedExit(job) && job.method === "npm" && (job.failureCause === "network" || job.failureCause === "permission_denied"));
+}
+
+function installFailureSummary(agentId: AgentId, job: InstallJob | undefined, t: TFunction): string | undefined {
+	if (!job) return undefined;
+	if (operationTimedOut(job)) return t("settings.harness.installFailure.timeout");
+	if (startCheckTimedOut(job)) return t("settings.harness.installFailure.slowStart", { agent: agentLabel(agentId) });
+	if (job.failureCause === "disk_full" && !hasUpdateOutcome(job)) return t("settings.harness.installFailure.diskFull");
+	if (!hasUnexplainedExit(job)) return undefined;
 	switch (job.failureCause) {
-		case "network": return t("settings.harness.installFailure.network");
-		case "permission_denied": return t("settings.harness.installFailure.permissionDenied");
+		case "network": return t(job.method === "npm" ? "settings.harness.installFailure.network" : "settings.harness.installFailure.download");
+		case "permission_denied": return job.method === "npm" ? t("settings.harness.installFailure.permissionDenied") : undefined;
 		default: return undefined;
 	}
 }
