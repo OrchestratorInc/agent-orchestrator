@@ -399,6 +399,11 @@ if (!app.isPackaged && process.platform === "darwin") {
 	app.commandLine.appendSwitch("use-mock-keychain");
 }
 
+// VideoToolbox fails full-range VP9 with a decode error instead of falling back; decode VP9 in software.
+if (process.platform === "darwin") {
+	app.commandLine.appendSwitch("disable_accelerated_vp9_decode");
+}
+
 selectLinuxKeyring(process.env);
 
 // Windows shows native toasts only when the app declares an AppUserModelID that

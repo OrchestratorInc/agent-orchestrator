@@ -3,6 +3,7 @@ import { Activity, Profiler } from "react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MainViewVisibleContext } from "../lib/main-view-visibility";
+import { forgetMediaPlayback } from "../lib/media-playback";
 import { formatMediaTime, VideoPlayer, WAITING_SPINNER_DELAY_MS } from "./VideoPlayer";
 
 function renderPlayer(props: Partial<Parameters<typeof VideoPlayer>[0]> = {}) {
@@ -35,6 +36,7 @@ describe("VideoPlayer", () => {
 	let play: ReturnType<typeof vi.spyOn>;
 	let pause: ReturnType<typeof vi.spyOn>;
 	beforeEach(() => {
+		forgetMediaPlayback();
 		play = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function (this: HTMLMediaElement) {
 			this.dispatchEvent(new Event("play"));
 			return Promise.resolve();
@@ -439,7 +441,7 @@ describe("VideoPlayer", () => {
 		expect(video.currentTime).toBe(0);
 	});
 
-	it("marks a paused video in the middle of the frame, and a stall while playing", () => {
+	it("marks a video that has not played yet in the middle of the frame, and a stall while playing", () => {
 		vi.useFakeTimers();
 		const video = renderPlayer({ autoPlay: false });
 		// Not autoplaying: paused from the start.
@@ -460,9 +462,9 @@ describe("VideoPlayer", () => {
 		expect(document.querySelector('[data-video-status="waiting"]')).toBeInTheDocument();
 		fireEvent.playing(video);
 		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
-		// Paused again by the person: marked again.
+		// Paused by the person: the frame stays clear to look at.
 		fireEvent.pause(video);
-		expect(document.querySelector('[data-video-status="paused"]')).toBeInTheDocument();
+		expect(document.querySelector("[data-video-status]")).not.toBeInTheDocument();
 	});
 
 	it("covers the frame with its poster until playback starts, and shimmers until a frame or poster is in", () => {

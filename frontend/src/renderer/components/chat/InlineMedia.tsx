@@ -287,10 +287,9 @@ export function InlineMedia({ media }: { media: MediaRef }) {
 						preload={videoPreload}
 						src={src}
 						aspectRatio={videoFrame?.aspectRatio}
+						inline
 						className="h-auto [&:fullscreen]:h-full [&:fullscreen_video]:max-h-none"
-						// The picture runs to the frame's top and sides; only the controls under it are inset.
 						videoClassName="max-h-[28rem] rounded-none bg-black focus-visible:-outline-offset-2 [:fullscreen_&]:rounded-md"
-						controlsClassName="px-2 pb-2 [:fullscreen_&]:p-0 [:fullscreen_&]:pt-2"
 					/>
 					{actionBar}
 				</div>

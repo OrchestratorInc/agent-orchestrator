@@ -21,7 +21,7 @@ type Preview = {
  * A video's seek bar: a native range input for keyboard, pointer and screen
  * reader behavior, laid invisibly over a drawn track. Dragging scrubs (the
  * caller coalesces the seeks). Hovering, or dragging, shows where the pointer
- * is: a tick and a lighter fill up to it on the track, and above it that
+ * is: a lighter fill up to it on the track, and above it that
  * moment's time over a preview of its frame, read from a second, muted copy of
  * the file so the playing video is left alone. All of that is written straight
  * to the DOM: moving the pointer never re-renders the player.
@@ -231,7 +231,6 @@ export function VideoSeekBar({ buffered, className, crossOrigin, disabled, durat
 				{/* Up to the pointer: lighter than what has played, so both read at once. */}
 				<div className="absolute inset-y-0 left-0 w-(--seek-hover) rounded-full bg-foreground/25 opacity-0 group-data-[hovering]/seek:opacity-100" />
 				<div className="absolute inset-y-0 left-0 w-(--slider-value) rounded-full bg-foreground" />
-				<div className="absolute top-1/2 left-(--seek-hover) h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-0 group-data-[hovering]/seek:opacity-100" />
 				<div className="absolute top-1/2 left-(--slider-value) size-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-foreground opacity-[var(--slider-thumb,0)] shadow-sm transition-opacity duration-(--duration-fast) motion-reduce:transition-none" />
 			</div>
 			<input

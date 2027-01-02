@@ -1,20 +1,20 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Check, LoaderCircle, Maximize2, Minimize2, Pause, Play, Repeat, Volume2, VolumeX } from "@/components/app-icons";
+import { LoaderCircle, Play } from "@/components/app-icons";
 import { useMainViewVisible } from "../lib/main-view-visibility";
+import { DEFAULT_VOLUME, setMediaSound, useMediaSound } from "../lib/media-playback";
 import { cn } from "../lib/utils";
 import { bufferedRanges, FRAME_STEP_SECONDS, holdSeek, releaseDetachedVideo, repaintPausedFrame, sameRanges, seekTarget, seekVideo, trackPercent, type BufferedRange } from "../lib/video-playback";
-import { Button } from "./ui/button";
-import { OptionMenu, OptionMenuContent, OptionMenuItem, OptionMenuTrigger } from "./ui/option-menu";
+import { FloatingVideoControls, VideoFrame, type PlaybackPress } from "./FloatingVideoControls";
+import { Button, type ButtonProps } from "./ui/button";
 import { Skeleton } from "./ui/skeleton";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "./ui/tooltip";
+import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { VideoSeekBar } from "./VideoSeekBar";
 
 export const PLAYBACK_SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2] as const;
 export const SKIP_SECONDS = 5;
 export const VOLUME_STEP = 0.05;
-/** Videos start at half volume, so one with loud audio does not blast when it autoplays. */
-export const DEFAULT_VOLUME = 0.5;
+export { DEFAULT_VOLUME };
 /**
  * How long playback may wait for data before the spinner shows. Resuming after
  * a pause, or a seek, often waits a moment while the decoder catches up from
@@ -55,6 +55,8 @@ export function handleSeekKey(key: string, video: HTMLVideoElement, duration: nu
 	return true;
 }
 
+export const STAGE_MARK_CLASS = "flex size-14 items-center justify-center rounded-full text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]";
+
 /**
  * Drawn over the middle of the frame: a play mark while the video is paused,
  * and a spinner while it loads or playback waits for data.
@@ -68,18 +70,18 @@ export function VideoStageStatus({ loadingLabel, paused, waiting }: { loadingLab
 			<div
 				aria-hidden={waiting ? undefined : true}
 				aria-label={waiting ? loadingLabel : undefined}
-				className="flex size-control-lg items-center justify-center rounded-(--radius-control) text-foreground [background-color:color-mix(in_oklch,var(--solid-secondary,var(--secondary))_75%,transparent)]"
+				className={STAGE_MARK_CLASS}
 				data-video-status={waiting ? "waiting" : "paused"}
 				role={waiting ? "status" : undefined}
 			>
-				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-lg animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-lg" />}
+				{waiting ? <LoaderCircle aria-hidden="true" className="size-icon-display animate-spin motion-reduce:animate-none" /> : <Play className="size-icon-display" />}
 			</div>
 		</div>
 	);
 }
 
 /** Plays a video with the app's own controls instead of Chromium's. */
-export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, aspectRatio, controlsClassName, poster, placeholder = false, preload = "metadata" }: {
+export function VideoPlayer({ active = true, autoPlay = true, src, label, crossOrigin, onError, className, videoClassName, aspectRatio, inline = false, poster, placeholder = false, preload = "metadata" }: {
 	/**
 	 * False while the player is mounted in a hidden pane, such as an inactive file
 	 * tab. It then does not autoplay, and pauses if it was playing.
@@ -96,6 +98,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	videoClassName?: string;
 	/** The frame's aspect ratio (CSS `aspect-ratio`, such as "1280 / 800"), which holds its shape before the file loads. */
 	aspectRatio?: string;
+	/** In a page's flow, such as a chat or a comment: as wide as its column and as tall as its picture, rather than fitted to a pane. */
+	inline?: boolean;
 	/**
 	 * The video's first frame as an image, drawn over the frame until playback
 	 * starts or the person seeks. A <video> that has just mounted, or that a
@@ -105,8 +109,6 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	poster?: string;
 	/** Shows the loading shimmer over the frame until its first frame or poster is in. */
 	placeholder?: boolean;
-	/** Extra classes for the seek bar and buttons under the video, such as an inset when the video runs edge to edge. */
-	controlsClassName?: string;
 	/**
 	 * "auto" for a file on this machine or the daemon, which loads fast and then
 	 * plays and seeks without waiting; chat threads keep "metadata" for large or
@@ -115,6 +117,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	preload?: "auto" | "metadata";
 }) {
 	const { t } = useTranslation();
+	const [press, setPress] = useState<PlaybackPress | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
 	const seekTrackRef = useRef<HTMLDivElement>(null);
@@ -126,9 +129,9 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	const [waiting, setWaiting] = useState(false);
 	const [time, setTime] = useState(0);
 	const [duration, setDuration] = useState(0);
+	const [ratio, setRatio] = useState(16 / 9);
 	const [buffered, setBuffered] = useState<readonly BufferedRange[]>([]);
-	const [muted, setMuted] = useState(false);
-	const [volume, setVolume] = useState(DEFAULT_VOLUME);
+	const { muted, volume } = useMediaSound();
 	const [loop, setLoop] = useState(false);
 	const [speed, setSpeed] = useState(1);
 	const [fullscreen, setFullscreen] = useState(false);
@@ -249,6 +252,8 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 	const togglePlay = useCallback(() => {
 		const video = videoRef.current;
 		if (!video) return;
+		const play = video.paused || video.ended;
+		setPress((last) => ({ id: (last?.id ?? 0) + 1, play }));
 		// play() rejects when a pause or new source interrupts it; that is not an error.
 		if (video.paused || video.ended) void Promise.resolve(video.play()).catch(() => {});
 		else video.pause();
@@ -314,14 +319,30 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 
 	const level = muted ? 0 : volume;
 	const timeText = t("files.video.time", { current: formatMediaTime(time), duration: formatMediaTime(duration) });
+	const seekBar = (
+		<VideoSeekBar
+			buffered={buffered}
+			crossOrigin={crossOrigin}
+			disabled={!seekable}
+			duration={seekable ? duration : 0}
+			formatTime={formatMediaTime}
+			label={t("files.video.seek")}
+			onSeek={seek}
+			src={src}
+			trackRef={seekTrackRef}
+			value={seekable ? Math.min(time, duration) : 0}
+			valueText={timeText}
+		/>
+	);
 	return (
 		<div
 			ref={rootRef}
 			data-video-player=""
 			onKeyDown={onKeyDown}
-			className={cn("@container flex size-full min-h-0 min-w-0 flex-col [&:fullscreen]:bg-background [&:fullscreen]:p-3", className)}
+			className={cn("@container relative flex size-full min-h-0 min-w-0 flex-col [&:fullscreen]:bg-black", className)}
 		>
-			<div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
+			<VideoFrame fit={fullscreen || !inline} ratio={ratio}>
+			<div className={cn("relative flex min-h-0 min-w-0 flex-col", fullscreen || !inline ? "aspect-(--video-ratio)" : "flex-1", ratio < 1 && "bg-black")}>
 				<video
 					ref={videoRef}
 					aria-label={label}
@@ -347,7 +368,11 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					}}
 					onError={onError}
 					onLoadedData={() => setFrameReady(true)}
-					onLoadedMetadata={(event) => setDuration(event.currentTarget.duration)}
+					onLoadedMetadata={(event) => {
+						const video = event.currentTarget;
+						setDuration(video.duration);
+						if (video.videoHeight > 0) setRatio(video.videoWidth / video.videoHeight);
+					}}
 					onPause={(event) => {
 						// The element a new file version replaced can still report its pause.
 						if (!isCurrent(event.currentTarget)) return;
@@ -377,8 +402,7 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 						syncBuffered(event.currentTarget);
 					}}
 					onVolumeChange={(event) => {
-						setMuted(event.currentTarget.muted);
-						setVolume(event.currentTarget.volume);
+						setMediaSound({ muted: event.currentTarget.muted, volume: event.currentTarget.volume });
 					}}
 					onWaiting={(event) => {
 						if (!event.currentTarget.paused) setWaiting(true);
@@ -396,79 +420,35 @@ export function VideoPlayer({ active = true, autoPlay = true, src, label, crossO
 					<Skeleton aria-hidden="true" className="pointer-events-none absolute inset-0 rounded-none motion-reduce:animate-none" data-media-loading="" />
 				) : null}
 				{/* A video about to autoplay shows no mark before it starts. */}
-				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && (started || !(visible && autoplay))} waiting={waiting && waitShown} />
+				<VideoStageStatus loadingLabel={t("common.loading")} paused={!playing && !started && !(visible && autoplay)} waiting={waiting && waitShown} />
 			</div>
-			<TooltipProvider>
-				<div className={cn("flex shrink-0 flex-col pt-1.5", controlsClassName)}>
-					<VideoSeekBar
-						buffered={buffered}
-						crossOrigin={crossOrigin}
-						disabled={!seekable}
-						duration={seekable ? duration : 0}
-						formatTime={formatMediaTime}
-						label={t("files.video.seek")}
-						onSeek={seek}
-						src={src}
-						trackRef={seekTrackRef}
-						value={seekable ? Math.min(time, duration) : 0}
-						valueText={timeText}
-					/>
-					{/* Narrow previews, such as a 300 px inspector, drop the volume
-					    slider (mute still covers it); the row wraps rather than clip if it
-					    is narrower still. ←/→ skip 5 s and , . step a frame; there are no
-					    skip buttons. */}
-					<div className="flex min-w-0 flex-wrap items-center gap-1 @max-[22rem]:gap-0">
-						<ControlButton label={playing ? t("files.video.pause") : t("files.video.play")} onClick={togglePlay} portal={portal} shortcut="K">
-							{playing ? <Pause className="size-icon-lg" /> : <Play className="size-icon-lg" />}
-						</ControlButton>
-						<ControlButton label={level === 0 ? t("files.video.unmute") : t("files.video.mute")} onClick={toggleMute} portal={portal} shortcut="M">
-							{level === 0 ? <VolumeX className="size-icon-lg" /> : <Volume2 className="size-icon-lg" />}
-						</ControlButton>
-						<MediaSlider
-							className={cn("w-20 shrink-0", COMPACT_HIDDEN)}
-							label={t("files.video.volume")}
-							max={1}
-							onChange={setLevel}
-							step={VOLUME_STEP}
-							value={level}
-							valueText={`${Math.round(level * 100)}%`}
-							volume
-						/>
-						<span className="mr-auto min-w-0 truncate px-2 text-label text-muted-foreground tabular-nums @max-[22rem]:px-1 @max-[22rem]:text-caption">{timeText}</span>
-						<OptionMenu>
-							<OptionMenuTrigger
-								aria-label={t("files.video.speed")}
-								className="h-control-form min-w-control-form shrink-0 gap-1 rounded-md px-2 font-medium text-muted-foreground tabular-nums hover:text-foreground data-[state=open]:text-foreground @max-[20rem]:[&_[data-option-caret]]:hidden"
-								variant="ghost"
-							>
-								{t("files.video.speedValue", { speed })}
-							</OptionMenuTrigger>
-							<OptionMenuContent align="end" className="min-w-0 w-28" container={portal} side="top">
-								{PLAYBACK_SPEEDS.map((choice) => (
-									<OptionMenuItem active={choice === speed} key={choice} onSelect={() => setSpeed(choice)} radio>
-										<span className="flex-1 tabular-nums">{t("files.video.speedValue", { speed: choice })}</span>
-										<Check aria-hidden="true" className={cn("size-icon-xs shrink-0", choice !== speed && "invisible")} />
-									</OptionMenuItem>
-								))}
-							</OptionMenuContent>
-						</OptionMenu>
-						<ControlButton label={t("files.video.loop")} onClick={() => setLoop((on) => !on)} portal={portal} pressed={loop}>
-							<Repeat className="size-icon-lg" />
-						</ControlButton>
-						{fullscreenAvailable ? (
-							<ControlButton label={fullscreen ? t("files.video.exitFullscreen") : t("files.video.fullscreen")} onClick={toggleFullscreen} portal={portal} shortcut="F">
-								{fullscreen ? <Minimize2 className="size-icon-lg" /> : <Maximize2 className="size-icon-lg" />}
-							</ControlButton>
-						) : null}
-					</div>
-				</div>
-			</TooltipProvider>
+			<FloatingVideoControls
+				docked={inline && !fullscreen}
+				fullscreen={fullscreen}
+				held={waiting}
+				level={level}
+				loop={loop}
+				onFullscreen={fullscreenAvailable ? toggleFullscreen : undefined}
+				onLevel={setLevel}
+				onLoop={() => setLoop((on) => !on)}
+				onMute={toggleMute}
+				onPlay={togglePlay}
+				onSpeed={setSpeed}
+				playing={playing}
+				portal={portal}
+				press={press}
+				rootRef={rootRef}
+				seekBar={seekBar}
+				speed={speed}
+				timeText={timeText}
+			/>
+			</VideoFrame>
 		</div>
 	);
 }
 
 /** An icon button of the player's controls row, with its label as a tooltip. Shared with the artifact comments player. */
-export function ControlButton({ children, className, disabled, label, onClick, portal, pressed, shortcut }: {
+export function ControlButton({ children, className, disabled, label, onClick, portal, pressed, shortcut, size = "icon", variant = "ghost" }: {
 	children: ReactNode;
 	className?: string;
 	disabled?: boolean;
@@ -477,11 +457,13 @@ export function ControlButton({ children, className, disabled, label, onClick, p
 	portal: HTMLElement | null | undefined;
 	pressed?: boolean;
 	shortcut?: "K" | "M" | "F";
+	size?: ButtonProps["size"];
+	variant?: ButtonProps["variant"];
 }) {
 	return (
 		<Tooltip>
 			<TooltipTrigger asChild>
-				<Button aria-keyshortcuts={shortcut} aria-label={label} aria-pressed={pressed} className={className} disabled={disabled} onClick={onClick} size="icon" variant="ghost">
+				<Button aria-keyshortcuts={shortcut} aria-label={label} aria-pressed={pressed} className={className} disabled={disabled} onClick={onClick} size={size} variant={variant}>
 					{children}
 				</Button>
 			</TooltipTrigger>
