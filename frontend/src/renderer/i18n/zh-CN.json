@@ -7741,7 +7741,7 @@
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
 	"dictation.removeFillers": "去除语气词",
-	"dictation.removeFillersDescription": "听写结束时去除“um”等语气词，并将说出的“new line”转换为换行。仅支持英语。",
+	"dictation.removeFillersDescription": "听写结束时去除“uh”等语气声。英语听写还会去除“um”，并将说出的“new line”转换为换行。",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

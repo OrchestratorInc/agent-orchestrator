@@ -8030,7 +8030,7 @@
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
 	"dictation.removeFillers": "Quitar muletillas",
-	"dictation.removeFillersDescription": "Al terminar, quita palabras como «um» y convierte «new line» en un salto de línea. Solo en inglés.",
+	"dictation.removeFillersDescription": "Al terminar, quita sonidos como «uh». En inglés, también quita «um» y convierte «new line» en un salto de línea.",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

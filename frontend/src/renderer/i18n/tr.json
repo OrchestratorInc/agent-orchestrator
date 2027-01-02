@@ -7739,7 +7739,7 @@
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
 	"dictation.removeFillers": "Dolgu sözcüklerini kaldır",
-	"dictation.removeFillersDescription": "Bitirdiğinizde “um” gibi sözcükleri kaldırır ve söylenen “new line” ifadesini satır sonuna çevirir. Yalnızca İngilizce.",
+	"dictation.removeFillersDescription": "Bitirdiğinizde “uh” gibi sesleri kaldırır. İngilizcede “um” sözcüğünü de kaldırır ve söylenen “new line” ifadesini satır sonuna çevirir.",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

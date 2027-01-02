@@ -7759,7 +7759,7 @@
 	"dictation.streaming": "Show words while speaking",
 	"dictation.streamingDescription": "Stream partial words into the composer, replacing them with the final text.",
 	"dictation.removeFillers": "つなぎ言葉を取り除く",
-	"dictation.removeFillersDescription": "終了時に「um」などの言葉を取り除き、「new line」と言うと改行にします。英語のみ対応。",
+	"dictation.removeFillersDescription": "終了時に「uh」などの音を取り除きます。英語では「um」も取り除き、「new line」と言うと改行にします。",
 	"sideChat.dictate": "Dictate",
 	"sideChat.stopDictation": "Stop dictation",
 	"dictation.microphoneNative": "macOS dictation uses the system microphone.",

@@ -319,8 +319,19 @@ func TestSessionReportsTheLanguageOfTheOpenedModel(t *testing.T) {
 		}
 		s.Close()
 	}
-	if got := knownLanguage(modelSpec{languages: []string{"en", "de"}}, "de"); got != "de" {
-		t.Errorf("forced language = %q, want de", got)
+	for id, want := range map[string]string{
+		"handy-computer/whisper-small-gguf":            "en",
+		"handy-computer/parakeet-unified-en-0.6b-gguf": "en",
+		"handy-computer/parakeet-tdt-0.6b-v3-gguf":     "",
+		"handy-computer/parakeet-ultra-gguf":           "",
+	} {
+		m, ok := findModel(id)
+		if !ok {
+			t.Fatalf("model %s is not in the catalog", id)
+		}
+		if got := knownLanguage(m, "en"); got != want {
+			t.Errorf("%s forced to English = %q, want %q", id, got, want)
+		}
 	}
 }
 

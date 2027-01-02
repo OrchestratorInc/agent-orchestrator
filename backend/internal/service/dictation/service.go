@@ -626,10 +626,14 @@ func languageSupported(m modelSpec, language string) error {
 	return nil
 }
 
-// knownLanguage is the forced language, or the only one a single-language model has.
+// knownLanguage is the only language a single-language model has, or the forced one.
+// Multilingual Parakeet models always detect the language themselves, so forcing one proves nothing.
 func knownLanguage(m modelSpec, forced string) string {
-	if forced == "" && len(m.languages) == 1 {
+	if len(m.languages) == 1 {
 		return m.languages[0]
+	}
+	if strings.Contains(m.id, "/parakeet-") {
+		return ""
 	}
 	return forced
 }
