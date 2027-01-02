@@ -3,13 +3,18 @@
 package conpty
 
 import (
+	"context"
 	"os"
+	"path/filepath"
+	"strconv"
 	"sync"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 
 	gopty "github.com/aymanbagabas/go-pty"
 	"golang.org/x/sys/windows"
+
+	aoprocess "github.com/aoagents/agent-orchestrator/backend/internal/process"
 )
 
 // conptyConn is the real ptyConn implementation backed by go-pty's ConPty
@@ -17,6 +22,9 @@ import (
 type conptyConn struct {
 	pty gopty.ConPty
 	cmd *gopty.Cmd
+	// pin is an open handle to the child: Windows cannot reuse its PID until
+	// the handle closes.
+	pin windows.Handle
 
 	doneOnce      sync.Once
 	doneC         chan struct{}
@@ -64,6 +72,13 @@ func newConPTY(cwd, shellCmd string, shellArgs []string, cols, rows uint16) (pty
 		doneC: make(chan struct{}),
 	}
 
+	c.pin, err = windows.OpenProcess(windows.SYNCHRONIZE, false, uint32(cmd.Process.Pid))
+	if err != nil {
+		_ = cmd.Process.Kill()
+		_ = cp.Close()
+		return nil, errors.Errorf("conpty: open child process: %w", err)
+	}
+
 	go c.wait()
 	return c, nil
 }
@@ -90,11 +105,18 @@ func (c *conptyConn) wait() {
 func (c *conptyConn) Read(b []byte) (int, error)  { return c.pty.Read(b) }
 func (c *conptyConn) Write(b []byte) (int, error) { return c.pty.Write(b) }
 func (c *conptyConn) Close() error {
+	// Kill the whole tree first, while the parent links taskkill walks are
+	// still intact. The ConPTY's direct child is the "ao agent-process
+	// supervise" wrapper; TerminateProcess on it alone orphans the real agent
+	// (claude.exe, codex.exe), which keeps its cwd inside the session worktree
+	// and makes a later force-remove fail with "file in use".
+	c.killTree()
 	c.closeConsole()
 	c.disposeOnce.Do(func() {
 		c.disposeErr = errors.Join(
 			c.pty.InputPipe().Close(),
 			c.pty.OutputPipe().Close(),
+			windows.CloseHandle(c.pin),
 		)
 	})
 	// Best-effort kill: a child that ignores ConPTY EOF still gets terminated
@@ -103,6 +125,29 @@ func (c *conptyConn) Close() error {
 		_ = c.cmd.Process.Kill()
 	}
 	return c.disposeErr
+}
+
+// killTree terminates the child and every descendant with taskkill /T /F,
+// the same pattern acp's chat driver uses. It names taskkill by its system
+// path because the session controls this process's PATH.
+func (c *conptyConn) killTree() {
+	if c.cmd.Process == nil {
+		return
+	}
+	c.exitMu.Lock()
+	exited := c.exited
+	c.exitMu.Unlock()
+	if exited {
+		return
+	}
+	systemDir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), windowsTreeKillLimit)
+	defer cancel()
+	kill := aoprocess.CommandContext(ctx, filepath.Join(systemDir, "taskkill.exe"), "/PID", strconv.Itoa(c.cmd.Process.Pid), "/T", "/F")
+	_ = kill.Run()
 }
 
 func (c *conptyConn) closeConsole() {

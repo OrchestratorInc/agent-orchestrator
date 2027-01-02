@@ -2564,7 +2564,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 		if s.stopProviderHost != nil {
 			stopErr = s.stopProviderHost(ctx, id)
 		}
-		return errors.Join(stopErr, s.clearHibernation(ctx, id))
+		return chatStopResult(stopErr, s.clearHibernation(ctx, id))
 	}
 	controller.mu.Lock()
 	preserved := controller.preserveProviderOnStop
@@ -2577,6 +2577,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 		hostErr = s.stopProviderHost(ctx, id)
 	}
 	err := errors.Join(hostErr, controller.Terminate(ctx))
+	var bookkeepingErr error
 	if preserved && !hibernating && s.stopProviderHost != nil {
 		// Close may already have retired this handle (for example after a failed
 		// projection). Explicit Stop targets current session ownership under the
@@ -2592,7 +2593,7 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 	case <-controller.stopped:
 		if hibernating {
 			// Explicit Kill consumes the queue that idle shutdown preserved.
-			err = errors.Join(err, controller.cleanupOwnedControllerWork(ctx, s.now()))
+			bookkeepingErr = controller.cleanupOwnedControllerWork(ctx, s.now())
 		}
 		s.mu.Lock()
 		if current, found := s.controllers[id]; found && current == controller {
@@ -2602,7 +2603,15 @@ func (s *Service) Stop(ctx context.Context, id domain.SessionID) error {
 		s.mu.Unlock()
 	default:
 	}
-	return errors.Join(err, s.clearHibernation(ctx, id))
+	return chatStopResult(err, errors.Join(bookkeepingErr, s.clearHibernation(ctx, id)))
+}
+
+// chatStopResult marks an error that came only after the provider stopped.
+func chatStopResult(stopErr, bookkeepingErr error) error {
+	if stopErr == nil && bookkeepingErr != nil {
+		return errors.Join(ports.ErrChatStopBookkeeping, bookkeepingErr)
+	}
+	return errors.Join(stopErr, bookkeepingErr)
 }
 
 // StopForOwner closes a typed-owner controller without touching its parent
