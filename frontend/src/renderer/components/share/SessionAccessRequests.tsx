@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Users } from "@/components/app-icons";
+import { useRestoreFocusOnClose } from "../../hooks/useRestoreFocusOnClose";
 import { isInboxClosed, useSessionAccessInbox } from "../../hooks/useSessionAccessInbox";
 import { invalidateTeamsAndShares } from "../../hooks/useTeams";
 import { CloudCpError, type CloudCpSessionAccessDecision } from "../../lib/cloud-cp";
@@ -27,6 +28,7 @@ export function SessionAccessRequests({ orgId, sessionId, elsewhere = false }: {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const [open, setOpen] = useState(false);
+	const restoreFocusOnClose = useRestoreFocusOnClose(open);
 	const [selected, select] = useState("");
 	const [askedId, setAskedId] = useState<string | null>(null);
 	const [level, setLevel] = useState<"read" | "write">("read");
@@ -70,7 +72,7 @@ export function SessionAccessRequests({ orgId, sessionId, elsewhere = false }: {
 				<Users className="size-icon-md" aria-hidden="true" />
 				{count > 0 && <span aria-hidden="true" className="absolute -right-1 -top-1 min-w-4 rounded-full bg-primary px-1 text-center text-caption font-medium leading-4 text-primary-foreground">{count}</span>}
 			</Button></DialogTrigger>}
-			<DialogContent className="max-w-lg">
+			<DialogContent className="max-w-lg" onCloseAutoFocus={elsewhere ? restoreFocusOnClose : undefined}>
 				<DialogHeader className="mr-8">
 					<DialogTitle>{title}</DialogTitle>
 					<DialogDescription>{t("sessionAccess.scope")}</DialogDescription>

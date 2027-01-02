@@ -7,6 +7,7 @@ import { useNotificationPreferencesStore } from "../stores/notification-preferen
 import { useAccessRequestStore } from "../stores/access-request-store";
 import { useUiStore } from "../stores/ui-store";
 import { NotificationCenter, NotificationRuntime } from "./NotificationCenter";
+import { SharedWithYouNotifier } from "./teams/SharedWithYouNotifier";
 import { TooltipProvider } from "./ui/tooltip";
 
 const notifications: NotificationDTO[] = [
@@ -48,7 +49,7 @@ const { setBadge, show, clickListeners, navigateToSession, retainLinkedCloudSess
 	navigateToSession: vi.fn(),
 	retainLinkedCloudSession: vi.fn(),
 	// The Cloud inbox CloudNotificationRuntime keeps live; absent until a test loads one.
-	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, orgId: "org-1" },
+	cloud: { data: undefined as { items: CloudCpNotification[]; unreadCount: number } | undefined, orgId: "org-1", teams: false, ready: false },
 }));
 
 // Reporting attention to daemons is covered by desktop-attention-reporter.test.ts.
@@ -61,9 +62,9 @@ vi.mock("../hooks/useCloudNotifications", () => ({
 // The whole shape: the runtime also mounts CloudMentionRuntime, which reads the
 // base URL and client. Not ready, so it loads no notification settings.
 vi.mock("../hooks/useCloudCp", () => ({
-	useCloudCp: () => ({ userId: "user-1", baseUrl: "https://cloud.test", ready: false, client: {} }),
+	useCloudCp: () => ({ userId: "user-1", baseUrl: "https://cloud.test", ready: cloud.ready, client: {} }),
 }));
-vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => false }));
+vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => cloud.teams }));
 vi.mock("../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: cloud.orgId } }) }));
 
 vi.mock("../hooks/useWorkspaceQuery", async (importOriginal) => ({ ...((await importOriginal()) as object), retainLinkedCloudSession }));
@@ -264,9 +265,11 @@ describe("NotificationRuntime Cloud notifications", () => {
 				opened(item, () => { for (const listener of clickListeners) listener(`cloud-notification:${item.id}`); });
 				await waitFor(() => expect(popup(item.title)).toBeDefined());
 				opened(item, () => popup(item.title)!.onOpen!());
-				fireEvent.click(screen.getByRole("button", { name: /notifications/i }));
+				const bell = screen.getByRole("button", { name: /notifications/i });
+				fireEvent.click(bell);
 				const row = await screen.findByText(item.title);
 				opened(item, () => { fireEvent.click(row); });
+				if (item.id === "requested") expect(bell).toHaveFocus();
 			}
 			view.unmount();
 		} finally {
@@ -274,6 +277,39 @@ describe("NotificationRuntime Cloud notifications", () => {
 			useUiStore.getState().clearGlobalToast();
 			useUiStore.setState({ developerMode: false, notificationsRevamp: false });
 			cloud.data = undefined;
+		}
+	});
+
+	it("leaves a grant to the share message with Teams on, and pops it up when the shared list never says it", async () => {
+		useUiStore.setState({ developerMode: true, notificationsRevamp: true });
+		Object.assign(cloud, { teams: true, ready: true, data: { items: [], unreadCount: 0 } });
+		const queryKey = ["cloud-shared-workspaces", "https://cloud.test", "user-1"];
+		const shared = vi.fn(async (): Promise<unknown[]> => []);
+		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const tree = () => <QueryClientProvider client={queryClient}><SharedWithYouNotifier /><NotificationRuntime /></QueryClientProvider>;
+		const view = render(tree());
+		const grant = (id: string) => {
+			const item = cloudNotification(id, { sessionId: id, type: "session_access_granted" });
+			cloud.data = { items: [item, ...cloud.data!.items], unreadCount: 1 };
+			view.rerender(tree());
+		};
+		const titles = () => useUiStore.getState().globalToasts.map((toast) => toast.title);
+		try {
+			await act(() => queryClient.prefetchQuery({ queryKey, queryFn: shared }));
+			const source = { source: "direct", grantId: "g1", byName: "Alice" };
+			shared.mockResolvedValue([{ id: "cloud-proj", name: "web", sessions: [{ id: "told", title: "Fix auth" }], shared: { sessions: { told: source } } }]);
+			grant("told");
+			await waitFor(() => expect(titles()).toEqual([expect.stringContaining("Fix auth")]));
+			shared.mockRejectedValue(new Error("offline"));
+			grant("untold");
+			await waitFor(() => expect(titles()).toContain("Cloud untold"));
+			expect(titles()).not.toContain("Cloud told");
+			view.unmount();
+		} finally {
+			useUiStore.getState().clearGlobalToast();
+			useUiStore.setState({ developerMode: false, notificationsRevamp: false });
+			Object.assign(cloud, { teams: false, ready: false, data: undefined });
+			window.localStorage.clear();
 		}
 	});
 

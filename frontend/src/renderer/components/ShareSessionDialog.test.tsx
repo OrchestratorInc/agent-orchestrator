@@ -287,10 +287,14 @@ describe("general access", () => {
 		mocks.client.listSessionAccessRequests.mockResolvedValue({ maxMode: "trusted", requests: [request] });
 		mocks.client.decideSessionAccessRequest.mockResolvedValue({ maxMode: "trusted", requests: [] });
 		const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
-		render(<QueryClientProvider client={queryClient}><SessionAccessRequestsElsewhere /></QueryClientProvider>);
+		render(<QueryClientProvider client={queryClient}><button type="button">Bell</button><SessionAccessRequestsElsewhere /></QueryClientProvider>);
+		const bell = screen.getByRole("button", { name: "Bell" });
+		bell.focus();
 		act(() => useAccessRequestStore.getState().show("s2", LINK_A, "org-2"));
 		await userEvent.click(within(await screen.findByRole("group", { name: "alex@example.test" })).getByRole("button", { name: "Reject" }));
 		await waitFor(() => expect(mocks.client.decideSessionAccessRequest).toHaveBeenCalledWith("org-2", "s2", { requestId: LINK_A, decision: "reject" }));
+		await userEvent.keyboard("{Escape}");
+		await waitFor(() => expect(bell).toHaveFocus());
 		mocks.client.listSessionAccessRequests.mockRejectedValue(new CloudCpError("forbidden", { status: 403 }));
 		act(() => useAccessRequestStore.getState().show("s3", LINK_B, "org-3"));
 		expect(await screen.findByText(/belongs to another organization\. Sign in to that organization/)).toBeInTheDocument();

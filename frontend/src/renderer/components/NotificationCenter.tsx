@@ -66,6 +66,7 @@ import {
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
 import { SessionAccessRequestsElsewhere } from "./share/SessionAccessRequests";
+import { shareJustAnnounced } from "./teams/SharedWithYouNotifier";
 import { useAccessRequestStore } from "../stores/access-request-store";
 import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
@@ -629,8 +630,8 @@ export function NotificationRuntime() {
 			// settings allow, and opens them at the message; one alert each.
 			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
 			if (!shouldAlert(notification.type, "cloud")) continue;
-			// In the app, SharedWithYouNotifier says who let them in; only the OS alert is left.
-			const toldInApp = notification.type === SESSION_ACCESS_GRANTED && teamsRef.current;
+			// In the app, SharedWithYouNotifier says who let them in once the shared list has it; the popup is for when it did not.
+			const saidByShare = notification.type === SESSION_ACCESS_GRANTED && teamsRef.current;
 			const id = `${CLOUD_NOTIFICATION_PREFIX}${notification.id}`;
 			shownCloudNotifications.current.set(id, notification);
 			if (shownCloudNotifications.current.size > 256) {
@@ -653,18 +654,23 @@ export function NotificationRuntime() {
 					navigateToSessionRef.current(cloudProjectId, cloudSessionId);
 				} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
 			};
+			const popUp = () => {
+				if (watched) return;
+				if (!saidByShare) return showPopup();
+				void queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey }).then(() => {
+					if (!shareJustAnnounced(cloudProjectId ?? "", cloudSessionId ?? "")) showPopup();
+				});
+			};
 			void aoBridge.notifications.show({
 				id,
 				title: notification.title,
 				body: notification.body || undefined,
 				type: notification.type,
 				watched,
-				alertWhenFocused: !toldInApp && notificationsRevampEnabled(useUiStore.getState()),
+				alertWhenFocused: !saidByShare && notificationsRevampEnabled(useUiStore.getState()),
 			}).then((shown) => {
-				if (!watched && !toldInApp && !shown?.toasted) showPopup();
-			}, () => {
-				if (!watched && !toldInApp) showPopup();
-			});
+				if (!shown?.toasted) popUp();
+			}, popUp);
 		}
 	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
 
@@ -998,7 +1004,9 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 		markNotificationPick();
 		if ("target" in notification) {
 			openSession(notification, place);
-		} else if (!openAccessNotification(notification)) {
+		} else if (openAccessNotification(notification)) {
+			anchorRef.current?.querySelector("button")?.focus();
+		} else {
 			const mention = mentionOpenTarget(notification);
 			if (!mention || !openMention(mention, place)) openCloudSession(place, notification.sessionId ?? "");
 		}
