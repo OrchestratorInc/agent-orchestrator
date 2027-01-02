@@ -4008,6 +4008,7 @@
 	"settings.harness.remoteBrowserAuthNote": "브라우저 로그인에는 호스트의 브라우저 또는 콜백 포트 전달이 필요할 수 있습니다.",
 	"settings.harness.availableWith": "Available via {{method}}",
 	"settings.harness.update": "업데이트",
+	"settings.harness.upgrade": "업그레이드",
 	"settings.harness.updateAll": "모두 업데이트",
 	"settings.harness.startingAllUpdates": "업데이트 시작 중…",
 	"settings.harness.updateAvailable": "업데이트 가능",
