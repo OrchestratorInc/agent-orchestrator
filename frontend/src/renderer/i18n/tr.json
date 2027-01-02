@@ -2768,6 +2768,7 @@
 	"settings.harness.perplexityUsage.pool": "Kuruluş havuzu",
 	"settings.harness.perplexityUsage.poolNoCap": "Üye başına sınır yok",
 	"settings.harness.perplexityUsage.poolCap": "Kuruluşunuzun belirlediği üye başına sınır",
+	"settings.harness.perplexityUsage.poolCapReached": "Kuruluş havuzundaki sınırınıza ulaştınız. Yöneticinizden sınırı yükseltmesini isteyin.",
 	"settings.harness.perplexityUsage.poolDepleted": "Kuruluş havuzunda kredi kalmadı. Yöneticinizden kredi eklemesini isteyin.",
 	"settings.harness.perplexityUsage.credits": "Kredi bakiyesi",
 	"settings.harness.perplexityUsage.creditsMax": "Plan kredileri her ay fatura tarihinizde yenilenir",

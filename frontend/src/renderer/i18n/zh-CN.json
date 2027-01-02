@@ -4134,6 +4134,7 @@
 	"settings.harness.perplexityUsage.pool": "组织积分池",
 	"settings.harness.perplexityUsage.poolNoCap": "无每位成员限额",
 	"settings.harness.perplexityUsage.poolCap": "由组织设置的每位成员限额",
+	"settings.harness.perplexityUsage.poolCapReached": "你已达到组织积分池的个人限额。请让管理员提高限额。",
 	"settings.harness.perplexityUsage.poolDepleted": "组织积分池已用完。请让管理员添加更多积分。",
 	"settings.harness.perplexityUsage.credits": "积分余额",
 	"settings.harness.perplexityUsage.creditsMax": "套餐积分每月在你的账单日刷新",

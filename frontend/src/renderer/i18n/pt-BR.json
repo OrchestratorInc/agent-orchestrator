@@ -4184,6 +4184,7 @@
 	"settings.harness.perplexityUsage.pool": "Pool da organização",
 	"settings.harness.perplexityUsage.poolNoCap": "Sem limite por membro",
 	"settings.harness.perplexityUsage.poolCap": "Limite por membro definido pela sua organização",
+	"settings.harness.perplexityUsage.poolCapReached": "Você atingiu seu limite no pool da organização. Peça ao administrador para aumentá-lo.",
 	"settings.harness.perplexityUsage.poolDepleted": "O pool da organização está sem créditos. Peça ao administrador para adicionar mais.",
 	"settings.harness.perplexityUsage.credits": "Saldo de créditos",
 	"settings.harness.perplexityUsage.creditsMax": "Os créditos do plano são renovados todo mês na sua data de cobrança",

@@ -595,6 +595,7 @@ func TestLaunchEnvironmentKeepsUserSwitches(t *testing.T) {
 }
 
 func TestAuthStatus(t *testing.T) {
+	t.Setenv("LC_ALL", "de_DE.UTF-8")
 	p, dir := fakePlugin(t, "")
 	status, identity, _, err := p.AuthStatusWithDiagnostics(context.Background())
 	if err != nil || status != ports.AgentAuthStatusAuthorized || identity.Email != "dev@example.test" || identity.Plan != "pro" || identity.Usage != "This seat: 1.00 credit used of 5.00 credits · Organization pool: 0.00 credits used" {

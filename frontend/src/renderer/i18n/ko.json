@@ -4084,6 +4084,7 @@
 	"settings.harness.perplexityUsage.pool": "조직 풀",
 	"settings.harness.perplexityUsage.poolNoCap": "구성원별 한도 없음",
 	"settings.harness.perplexityUsage.poolCap": "조직에서 설정한 구성원별 한도",
+	"settings.harness.perplexityUsage.poolCapReached": "조직 풀 사용 한도에 도달했습니다. 관리자에게 한도 상향을 요청하세요.",
 	"settings.harness.perplexityUsage.poolDepleted": "조직 풀의 크레딧이 모두 소진되었습니다. 관리자에게 추가를 요청하세요.",
 	"settings.harness.perplexityUsage.credits": "크레딧 잔액",
 	"settings.harness.perplexityUsage.creditsMax": "요금제 크레딧은 매월 결제일에 갱신됩니다",

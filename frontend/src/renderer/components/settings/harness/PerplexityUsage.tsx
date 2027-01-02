@@ -111,11 +111,12 @@ function usageRows(usage: Usage, plan: string | undefined, t: TFunction, locale:
 				: empty ? undefined : t("settings.harness.perplexityUsage.seatRefresh"),
 		});
 	}
+	const limitReached = pool?.cap != null && pool.used >= pool.cap && (!seat || seat.used >= seat.total);
 	if (pool) rows.push({
 		id: "pool", label: t("settings.harness.perplexityUsage.pool"),
 		...(pool.cap == null ? { value: t("settings.harness.perplexityUsage.creditsUsed", { value: formatCredits(pool.used, locale) }) } : amount(pool.used, pool.cap)),
-		note: t(pool.depleted ? "settings.harness.perplexityUsage.poolDepleted" : pool.cap == null ? "settings.harness.perplexityUsage.poolNoCap" : "settings.harness.perplexityUsage.poolCap"),
-		warning: pool.depleted,
+		note: t(pool.depleted ? "settings.harness.perplexityUsage.poolDepleted" : pool.cap == null ? "settings.harness.perplexityUsage.poolNoCap" : limitReached ? "settings.harness.perplexityUsage.poolCapReached" : "settings.harness.perplexityUsage.poolCap"),
+		warning: pool.depleted || limitReached,
 	});
 	if (credits != null) rows.push({
 		id: "credits", label: t("settings.harness.perplexityUsage.credits"),

@@ -67,6 +67,12 @@ describe("PerplexityUsage", () => {
 		renderUsage({ details: { seat: { used: 500, total: 500 }, pool: { used: 1000, cap: 1000 } } });
 		expect(row("seat")).not.toHaveTextContent("Usage now comes from the organization pool");
 		expect(meter("pool")).toHaveAttribute("aria-valuenow", "100");
+		expect(row("pool")).toHaveTextContent("You've reached your limit for the organization pool. Ask your admin to raise it.");
+	});
+
+	it("does not warn about a reached pool limit while seat credits are left", () => {
+		renderUsage({ details: { seat: { used: 100, total: 500 }, pool: { used: 1000, cap: 1000 } } });
+		expect(row("pool")).toHaveTextContent("Per-member limit set by your organization");
 	});
 
 	it("shows a Pro account's weekly usage and reset before its credits", () => {

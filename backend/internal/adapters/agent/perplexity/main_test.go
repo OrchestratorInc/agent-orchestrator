@@ -51,6 +51,10 @@ func runFakePerplexity(dir string, args []string) int {
 			fmt.Println(`{"balance":{"kind":"seat","seat_used":1.0,"seat_total":5.0,"pool_used":0.0,"pool_depleted":false,"pool_cap":null},"included":null}`)
 			return 0
 		}
+		if os.Getenv("LC_ALL") != "en_US.UTF-8" {
+			fmt.Println("Dieser Platz: 1,00 Credit von insgesamt 5,00 Credits verbraucht")
+			return 0
+		}
 		fmt.Println("This seat: 1.00 credit used of 5.00 credits\n- Organization pool: 0.00 credits used\n- Usage and billing: https://www.perplexity.ai/account/usage")
 	case call == "device status --json":
 		state, _ := os.ReadFile(filepath.Join(dir, "device-state")) //nolint:gosec // test-only path

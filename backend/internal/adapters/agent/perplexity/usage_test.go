@@ -27,7 +27,7 @@ func TestParseUsage(t *testing.T) {
 		// Shapes published in perplexityai/perplexity issues 4 and 7.
 		"weekly usage spent": {
 			output: `{"balance":{"kind":"credits","credits":0.0,"pool_depleted":false},"included":{"kind":"weekly","percent_used":100,"percent_left":0,"resets_at":"2026-12-27T14:52:31.780000Z"}}`,
-			text:   "Perplexity for Engineering: 29,884.53 credits used, 105,000.00 credits total\n",
+			text:   "Included weekly usage: 0% left (resets Dec 27, 2:52 PM)\nPerplexity for Engineering: 29,884.53 credits used, 105,000.00 credits total\nBalance: 0.00 credits\n",
 			want:   `{"included":[{"kind":"weekly","usedPercent":100,"resetsAt":"2026-12-27T14:52:31.78Z"}],"bonus":{"used":29884.53,"total":105000},"credits":0}`,
 		},
 		"weekly usage not started": {
@@ -54,9 +54,20 @@ func TestParseUsage(t *testing.T) {
 			text:   "Perplexity for Engineering: 5% used\n",
 			want:   `null`,
 		},
-		"nothing reported": {output: `{"balance":null,"included":null}`, want: `null`},
-		"not JSON":         {output: `usage`, want: `null`},
-		"no output":        {want: `null`},
+		"renamed bonus": {
+			output: `{"balance":{"kind":"credits","credits":0},"included":null}`,
+			text:   "Perplexity for Builders: 5.00 credits used, 10.00 credits total\nBalance: 0.00 credits\n",
+			want:   `null`,
+		},
+		"balance could not be read": {
+			output: `{"balance":null,"included":{"kind":"weekly","percent_used":5}}`,
+			text:   "Included weekly usage: 95% left\nBalance: couldn't be read. timed out\n",
+			want:   `null`,
+		},
+		"seat without its pool": {output: `{"balance":{"kind":"seat","seat_used":1,"seat_total":5},"included":null}`, want: `null`},
+		"nothing reported":      {output: `{"balance":null,"included":null}`, want: `null`},
+		"not JSON":              {output: `usage`, want: `null`},
+		"no output":             {want: `null`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, err := json.Marshal(parseUsage([]byte(tc.output), usageLines([]byte(tc.text))))

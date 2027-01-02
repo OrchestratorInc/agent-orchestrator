@@ -4084,6 +4084,7 @@
 	"settings.harness.perplexityUsage.pool": "組織のプール",
 	"settings.harness.perplexityUsage.poolNoCap": "メンバーごとの上限なし",
 	"settings.harness.perplexityUsage.poolCap": "組織が設定したメンバーごとの上限",
+	"settings.harness.perplexityUsage.poolCapReached": "組織のプールの利用上限に達しました。管理者に上限の引き上げを依頼してください。",
 	"settings.harness.perplexityUsage.poolDepleted": "組織のプールのクレジットがなくなりました。管理者に追加を依頼してください。",
 	"settings.harness.perplexityUsage.credits": "クレジット残高",
 	"settings.harness.perplexityUsage.creditsMax": "プランのクレジットは毎月の請求日に更新されます",

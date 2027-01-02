@@ -4084,6 +4084,7 @@
 	"settings.harness.perplexityUsage.pool": "Organisationspool",
 	"settings.harness.perplexityUsage.poolNoCap": "Kein Limit pro Mitglied",
 	"settings.harness.perplexityUsage.poolCap": "Von deiner Organisation festgelegtes Limit pro Mitglied",
+	"settings.harness.perplexityUsage.poolCapReached": "Du hast dein Limit für den Organisationspool erreicht. Bitte deinen Admin, es zu erhöhen.",
 	"settings.harness.perplexityUsage.poolDepleted": "Der Organisationspool hat keine Credits mehr. Bitte deinen Admin, weitere hinzuzufügen.",
 	"settings.harness.perplexityUsage.credits": "Credit-Guthaben",
 	"settings.harness.perplexityUsage.creditsMax": "Plan-Credits werden monatlich an deinem Abrechnungstag erneuert",

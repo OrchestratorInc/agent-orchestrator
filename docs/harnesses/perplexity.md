@@ -32,7 +32,8 @@ account, `seat` with the member's seat and pool for an organization) and the
 weekly `included` usage of paid Pro accounts, with its reset time. The Perplexity
 for Engineering bonus is only in the text output (2026.12.26). Settings shows
 one row per reported allowance, in the order Perplexity spends them. When AO does
-not recognize any part of the balance it shows the CLI's lines unchanged.
+not recognize any part of the balance, including a new or renamed line, it shows
+the CLI's lines unchanged. The CLI translates those lines, so AO asks for English.
 The CLI does not report when the bonus expires, when monthly credits refresh, or
 the size of the weekly allowance or organization pool, so AO does not either; the
 notes about refresh dates come from Perplexity's

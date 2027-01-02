@@ -2853,6 +2853,7 @@
 	"settings.harness.perplexityUsage.pool": "Пул организации",
 	"settings.harness.perplexityUsage.poolNoCap": "Без лимита на участника",
 	"settings.harness.perplexityUsage.poolCap": "Лимит на участника, заданный вашей организацией",
+	"settings.harness.perplexityUsage.poolCapReached": "Вы достигли своего лимита в пуле организации. Попросите администратора увеличить его.",
 	"settings.harness.perplexityUsage.poolDepleted": "В пуле организации закончились кредиты. Попросите администратора добавить ещё.",
 	"settings.harness.perplexityUsage.credits": "Баланс кредитов",
 	"settings.harness.perplexityUsage.creditsMax": "Кредиты тарифа обновляются ежемесячно в день выставления счёта",

@@ -3,6 +3,7 @@ package perplexity
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"regexp"
 	"strconv"
 	"strings"
@@ -50,6 +51,8 @@ func receiveUsage(ctx context.Context, output <-chan []byte) []byte {
 }
 func usageOutput(ctx context.Context, binary, format string) []byte {
 	cmd := process.CommandContext(ctx, binary, "computer", "usage", format)
+	// The CLI translates its text, and parseUsage reads the English.
+	cmd.Env = append(os.Environ(), "LC_ALL=en_US.UTF-8")
 	process.ConfigureTreeCancellation(cmd)
 	cmd.WaitDelay = 100 * time.Millisecond
 	output, err := cmd.Output()
@@ -82,9 +85,10 @@ func (r *includedReport) usage(kind domain.AgentIncludedUsageKind) (domain.Agent
 	return domain.AgentIncludedUsage{Kind: kind, UsedPercent: min(max(*r.PercentUsed, 0), 100), ResetsAt: r.ResetsAt}, true
 }
 
-const engineeringPrefix = "Perplexity for Engineering:"
+var engineeringLine = regexp.MustCompile(`^Perplexity for Engineering: ([\d,]+(?:\.\d+)?) credits? used, ([\d,]+(?:\.\d+)?) credits? total$`)
 
-var engineeringLine = regexp.MustCompile(`^` + engineeringPrefix + ` ([\d,]+(?:\.\d+)?) credits? used, ([\d,]+(?:\.\d+)?) credits? total$`)
+// coveredLine matches the lines whose amounts the JSON also has.
+var coveredLine = regexp.MustCompile(`^(?:This seat: |Organization pool: |Included weekly usage|Limit reached: |Nearing your limit: |Balance: -?[\d,]+(?:\.\d+)? credits?$)`)
 
 // parseUsage is nil when any part of the balance is not recognized, so that the
 // CLI's own words are shown instead of an incomplete breakdown.
@@ -115,11 +119,9 @@ func parseUsage(output []byte, lines []string) *domain.AgentAccountBalance {
 		switch {
 		case balance.Kind == "credits" && balance.Credits != nil:
 			usage.Credits = balance.Credits
-		case balance.Kind == "seat" && balance.SeatUsed != nil && balance.SeatTotal != nil:
+		case balance.Kind == "seat" && balance.SeatUsed != nil && balance.SeatTotal != nil && balance.PoolUsed != nil:
 			usage.Seat = &domain.AgentCreditAllowance{Used: *balance.SeatUsed, Total: *balance.SeatTotal}
-			if balance.PoolUsed != nil {
-				usage.Pool = &domain.AgentCreditPool{Used: *balance.PoolUsed, Cap: balance.PoolCap, Depleted: balance.PoolDepleted}
-			}
+			usage.Pool = &domain.AgentCreditPool{Used: *balance.PoolUsed, Cap: balance.PoolCap, Depleted: balance.PoolDepleted}
 		default:
 			return nil
 		}
@@ -146,7 +148,7 @@ func parseUsage(output []byte, lines []string) *domain.AgentAccountBalance {
 	}
 	usage.IncludedUnavailable = len(report.IncludedError) > 0 && string(report.IncludedError) != "null"
 	for _, line := range lines {
-		if !strings.HasPrefix(line, engineeringPrefix) {
+		if coveredLine.MatchString(line) {
 			continue
 		}
 		match := engineeringLine.FindStringSubmatch(line)

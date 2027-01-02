@@ -4184,6 +4184,7 @@
 	"settings.harness.perplexityUsage.pool": "Réserve de l’organisation",
 	"settings.harness.perplexityUsage.poolNoCap": "Aucune limite par membre",
 	"settings.harness.perplexityUsage.poolCap": "Limite par membre fixée par votre organisation",
+	"settings.harness.perplexityUsage.poolCapReached": "Vous avez atteint votre limite sur la réserve de l’organisation. Demandez à votre administrateur de l’augmenter.",
 	"settings.harness.perplexityUsage.poolDepleted": "La réserve de l’organisation n’a plus de crédits. Demandez à votre administrateur d’en ajouter.",
 	"settings.harness.perplexityUsage.credits": "Solde de crédits",
 	"settings.harness.perplexityUsage.creditsMax": "Les crédits du forfait sont renouvelés chaque mois à votre date de facturation",

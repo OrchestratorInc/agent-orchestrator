@@ -2843,6 +2843,7 @@
 	"settings.harness.perplexityUsage.pool": "Organization pool",
 	"settings.harness.perplexityUsage.poolNoCap": "No per-member limit",
 	"settings.harness.perplexityUsage.poolCap": "Per-member limit set by your organization",
+	"settings.harness.perplexityUsage.poolCapReached": "You've reached your limit for the organization pool. Ask your admin to raise it.",
 	"settings.harness.perplexityUsage.poolDepleted": "The organization pool is out of credits. Ask your admin to add more.",
 	"settings.harness.perplexityUsage.credits": "Credit balance",
 	"settings.harness.perplexityUsage.creditsMax": "Plan credits refresh monthly on your billing date",

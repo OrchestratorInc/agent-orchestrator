@@ -4184,6 +4184,7 @@
 	"settings.harness.perplexityUsage.pool": "Fondo de la organización",
 	"settings.harness.perplexityUsage.poolNoCap": "Sin límite por miembro",
 	"settings.harness.perplexityUsage.poolCap": "Límite por miembro fijado por tu organización",
+	"settings.harness.perplexityUsage.poolCapReached": "Has alcanzado tu límite del fondo de la organización. Pide a tu administrador que lo aumente.",
 	"settings.harness.perplexityUsage.poolDepleted": "El fondo de la organización se quedó sin créditos. Pide a tu administrador que añada más.",
 	"settings.harness.perplexityUsage.credits": "Saldo de créditos",
 	"settings.harness.perplexityUsage.creditsMax": "Los créditos del plan se renuevan cada mes en tu fecha de facturación",
