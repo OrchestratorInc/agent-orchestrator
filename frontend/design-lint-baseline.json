@@ -53,7 +53,7 @@
 		"src/renderer/components/BuildInfoTooltip.tsx": 2,
 		"src/renderer/components/CanvasDesignBar.tsx": 2,
 		"src/renderer/components/CenterPane.tsx": 3,
-		"src/renderer/components/ChangedFilesList.tsx": 3,
+		"src/renderer/components/ChangedFilesList.tsx": 2,
 		"src/renderer/components/CloneRepositoryDialog.tsx": 11,
 		"src/renderer/components/CloudLocalSignInDialog.tsx": 1,
 		"src/renderer/components/CloudProjectLayoutSettings.tsx": 2,

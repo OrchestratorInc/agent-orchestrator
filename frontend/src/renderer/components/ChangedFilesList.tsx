@@ -54,8 +54,8 @@ export function WorkspacePathSegments({ path, nameClassName }: { path: string; n
 	const prefix = firstSlash < 0 ? "" : path.slice(0, firstSlash + 1);
 	const dir = slash > firstSlash ? path.slice(firstSlash + 1, slash + 1) : "";
 	return <>
-		{prefix ? <span className="min-w-0 shrink-[100] truncate text-passive">{prefix}</span> : null}
-		{dir ? <span className="min-w-0 shrink-[1000] truncate text-passive">{dir}</span> : null}
+		{prefix ? <span className="min-w-0 shrink-100 truncate text-passive">{prefix}</span> : null}
+		{dir ? <span className="min-w-0 shrink-1000 truncate text-passive">{dir}</span> : null}
 		<span className={cn("min-w-0 flex-auto truncate text-foreground", nameClassName)}>{name}</span>
 	</>;
 }
