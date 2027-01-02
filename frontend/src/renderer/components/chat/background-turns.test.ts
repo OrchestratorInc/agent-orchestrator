@@ -253,6 +253,9 @@ describe("a wake's reply tags", () => {
 		expect(drawn("- One\n- Two", "One", "- Two\n\nNightly passed.")).toEqual(["- One\n- Two\n\nNightly passed."]);
 		expect(drawn("Still looking…\n\nMore soon.", "Still looking…", "More soon.")).toEqual(["Still looking…\n\nMore soon."]);
 		expect(drawn("Something else.", "One. Two.", "Three.")).toEqual(["One. Two.\n\nThree."]);
+		const later = say("r2", 6, "Four.");
+		const split = shownWakeItems([later, recorded("One. Two.", "Three.\n\nFour.\n\nNightly done.")], { state: "completed" }, new Set(["wake"]), false, undefined, [say("r1", 4, "One. Two. Three."), later]);
+		expect(split.map(drawnText)).toEqual(["One. Two. Three.\n\nFour.\n\nNightly done."]);
 	});
 
 	it("leave a question left open to its card, even once it is answered, and still show what the daemon told", () => {

@@ -332,10 +332,11 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * A reply tagged for the digest or as silent never shows, whoever opened its turn, nor does any tag.
  * A reply or tell that is only an ellipsis shows only as the whole answer in a turn the user wrote.
  * `answered`: the user answered a question while the turn ran, which the items may leave out.
+ * `turnReplies`: all the turn said, when `items` are only part of it, so a tell reads the same wherever it is rebuilt.
  */
-export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, facts?: TurnFacts): readonly ConversationItem[] {
+export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, facts?: TurnFacts, turnReplies: readonly ConversationItem[] = items): readonly ConversationItem[] {
 	const hidden = hidesReply(items, daemonTurns, facts);
-	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map((item) => withWholeText(withoutTag(item), items));
+	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map((item) => withWholeText(withoutTag(item), turnReplies));
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;

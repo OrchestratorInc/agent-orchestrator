@@ -6155,11 +6155,19 @@ export function Timeline({
 			return [chain.size > 1 ? snapshot.items.filter((item) => item.turnId && chain.has(item.turnId)) : withAnswers(group.items, since), Boolean(first && daemonTurns?.has(first))];
 		};
 		const facts = { ...turnFacts(snapshot.turns), open: running };
+		const repliesByTurn = new Map<string, ConversationItem[]>();
+		for (const item of snapshot.items) {
+			if (item.kind !== "message" || item.role !== "assistant" || !item.turnId) continue;
+			const replies = repliesByTurn.get(item.turnId);
+			if (replies) replies.push(item);
+			else repliesByTurn.set(item.turnId, [item]);
+		}
 		const wakeItems = (group: TimelineGroup, wakes: ReadonlySet<string>, answered: boolean) => {
+			const replies = group.turnId ? repliesByTurn.get(group.turnId) : undefined;
 			const reactions = joinedReactions.filter((item) => item.turnId === group.turnId && !group.items.some((other) => other.id === item.id));
-			if (!reactions.length) return shownWakeItems(group.items, group.outcome, wakes, answered, facts);
+			if (!reactions.length) return shownWakeItems(group.items, group.outcome, wakes, answered, facts, replies);
 			const items = [...group.items, ...reactions].sort((a, b) => a.sequence - b.sequence);
-			return shownWakeItems(items, group.outcome, wakes, answered, facts).filter((item) => !reactions.includes(item));
+			return shownWakeItems(items, group.outcome, wakes, answered, facts, replies).filter((item) => !reactions.includes(item));
 		};
 		const ruledItems = (group: TimelineGroup) => daemonTurns ? wakeItems(group, daemonTurns, given.some((item) => item.turnId === group.turnId)) : group.items;
 		const typesReply = (group: TimelineGroup) => { const tail = ruledItems(group).at(-1); return tail?.kind === "message" && tail.role === "assistant" && tail.streaming && tail.text.trim() !== ""; };
