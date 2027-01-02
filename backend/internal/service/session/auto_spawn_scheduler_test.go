@@ -37,7 +37,8 @@ func TestScheduledRunFailsOnceRealBreakerPauses(t *testing.T) {
 	}
 
 	for tick := 0; tick < 20; tick++ {
-		_ = scheduler.Tick(ctx, now)
+		wait, _ := scheduler.StartTick(ctx, now)
+		_ = wait()
 		now = now.Add(15 * time.Second)
 	}
 	if attempts != autoSpawnFailureLimit {
