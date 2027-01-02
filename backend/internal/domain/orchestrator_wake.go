@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"regexp"
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
@@ -113,17 +114,27 @@ const (
 )
 
 // OrchestratorMessage is a V2 orchestrator's message to the user, shown in its chat and as a notification.
+// Full is a tell as it was written, set only when Text and Detail do not read as it.
 type OrchestratorMessage struct {
 	// ID names the message in its chat, such as a digest batch; empty uses WakeKey or NotificationID.
 	ID             string                  `json:"id,omitempty"`
 	Kind           OrchestratorMessageKind `json:"kind"`
 	Text           string                  `json:"text"`
 	Detail         string                  `json:"detail,omitempty"`
+	Full           string                  `json:"full,omitempty"`
 	Items          []string                `json:"items,omitempty"`
 	WakeKey        string                  `json:"wakeKey,omitempty"`
 	NotificationID string                  `json:"notificationId,omitempty"`
 	// TurnID is the orchestrator turn the message came from, so the chat shows it on that turn; empty uses the turn in flight.
 	TurnID string `json:"-"`
+}
+
+var dotsInCode = regexp.MustCompile(`^(?:[ \t]*\r?\n)*(?: {4}|\t)[ \t]*((?:\.{3}|…)[.…]*)[ \t]*(\r?\n[ \t]*\r?\n|\s*$)`)
+
+// KeepDotsInCode marks an ellipsis that opens a reply as an indented code block as inline code, so trimming the
+// reply does not leave it looking like a placeholder.
+func KeepDotsInCode(reply string) string {
+	return dotsInCode.ReplaceAllString(reply, "`$1`$2")
 }
 
 // SplitTell keeps the first two sentences, up to MaxTellCharacters, as the tell and returns the rest as detail.

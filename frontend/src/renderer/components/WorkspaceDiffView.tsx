@@ -899,7 +899,7 @@ function FileFeedbackComposer({ annotation, autoFocus, returnFocus, target }: Fe
 						if (event.key === "Escape") {
 							event.preventDefault();
 							cancel();
-						} else if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.nativeEvent.isComposing) {
+						} else if (event.key === "Enter" && event.metaKey !== event.ctrlKey && !event.shiftKey && !event.altKey && !event.nativeEvent.isComposing) {
 							event.preventDefault();
 							submitAll();
 						} else if (event.key.toLowerCase() === "c" && (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) {

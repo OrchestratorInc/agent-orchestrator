@@ -16,6 +16,7 @@ import type { WorkspaceSession } from "../types/workspace";
 import { AppLink } from "./AppLink";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { prStateIcon } from "./PRPills";
+import { PullRequestContextMenu } from "./PullRequestContextMenu";
 import { ProductExternalLink } from "./ProductExternalLink";
 import { Button } from "./ui/button";
 import { Pressable } from "./ui/pressable";
@@ -77,7 +78,9 @@ function LayerRow({ current, hostId, layer, session }: { current: boolean; hostI
 			{current ? (
 				<span className="flex min-w-0 items-center gap-1.5 font-medium text-foreground"><LayerName layer={layer} /></span>
 			) : layer.sessionId ? (
-				<Pressable className={cn("text-center", linkClass)} onClick={open} type="button"><LayerName layer={layer} /></Pressable>
+				<PullRequestContextMenu hostId={hostId} onOpen={open} ownerId={layer.sessionId} sessionId={session.id} url={layer.url}>
+					<Pressable className={cn("text-center", linkClass)} onClick={open} type="button"><LayerName layer={layer} /></Pressable>
+				</PullRequestContextMenu>
 			) : layer.url ? (
 				<AppLink className={linkClass} href={layer.url} noHoverPreview rel="noopener noreferrer" target="_blank"><LayerName layer={layer} /></AppLink>
 			) : (

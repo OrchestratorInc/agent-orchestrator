@@ -15,8 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aoagents/agent-orchestrator/backend/internal/access"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/chatdriver/kimiacp"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
+	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/lifecycle"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
@@ -3241,8 +3243,17 @@ type harness struct {
 	reconciled   []domain.SessionID
 	reconcileErr error
 
+	interruptHookMu sync.Mutex
+	interruptHooks  []domain.SessionID
+
 	clockMu sync.Mutex
 	clock   time.Time
+}
+
+func (h *harness) interruptHookSessions() []domain.SessionID {
+	h.interruptHookMu.Lock()
+	defer h.interruptHookMu.Unlock()
+	return append([]domain.SessionID(nil), h.interruptHooks...)
 }
 
 // advance moves the injected clock. Needed where an ordering rule is expressed in
@@ -3351,6 +3362,7 @@ func newHarnessInWorkspace(
 		Reader:     fullSnapshotReader(st),
 		PageReader: boundedSnapshotReader(st),
 		Sessions:   st,
+		Reviews:    st,
 		StopProviderHost: func(context.Context, domain.SessionID) error {
 			h.hostStops.Add(1)
 			return nil
@@ -3363,6 +3375,11 @@ func newHarnessInWorkspace(
 		},
 		RecheckAccount: func(domain.SessionID, domain.AgentHarness) {
 			h.accountRechecks.Add(1)
+		},
+		OnInterrupt: func(id domain.SessionID) {
+			h.interruptHookMu.Lock()
+			h.interruptHooks = append(h.interruptHooks, id)
+			h.interruptHookMu.Unlock()
 		},
 		NewID: func() string {
 			counterMu.Lock()
@@ -7982,6 +7999,310 @@ func TestStartTurnsOpenCodeCompactionOffInThePreparedEnvironment(t *testing.T) {
 	}
 	if got, want := started.Env["OPENCODE_CONFIG_CONTENT"], `{"compaction":{"auto":false},"model":"a/b"}`; got != want {
 		t.Fatalf("OpenCode config = %s, want %s", got, want)
+	}
+}
+
+func TestAReviewQuestionIsAskedOnlyWhenTheUserReviewedMostRecentPRs(t *testing.T) {
+	const day = 24 * time.Hour
+	none, manual, auto, agent := domain.ReviewTriggerSource(""), domain.ReviewTriggerManual, domain.ReviewTriggerAuto, domain.ReviewTriggerAgent
+	for name, c := range map[string]struct {
+		earlier     []domain.ReviewTriggerSource
+		age         time.Duration
+		current     domain.ReviewTriggerSource
+		autoReview  bool
+		reviewsOff  bool
+		workersAsk  bool
+		reviewAsked bool
+		asked       bool
+	}{
+		"most reviewed by hand or Auto review": {earlier: []domain.ReviewTriggerSource{manual, auto, none}, age: day, asked: true},
+		"half reviewed":                        {earlier: []domain.ReviewTriggerSource{manual, none}, age: day},
+		"reviews agents started":               {earlier: []domain.ReviewTriggerSource{agent, agent, agent}, age: day},
+		"reviewed over 14 days ago":            {earlier: []domain.ReviewTriggerSource{manual, manual}, age: 15 * day},
+		"no earlier PR":                        {},
+		"this commit already reviewed":         {earlier: []domain.ReviewTriggerSource{manual}, age: day, current: agent},
+		"Auto review on":                       {earlier: []domain.ReviewTriggerSource{manual}, age: day, autoReview: true},
+		"a worker that reviews others' PRs":    {earlier: []domain.ReviewTriggerSource{manual}, age: day, reviewsOff: true},
+		"workers request their own reviews":    {earlier: []domain.ReviewTriggerSource{manual}, age: day, workersAsk: true},
+		"the user asked for the review":        {reviewAsked: true, asked: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newHarness(t)
+			ctx := context.Background()
+			worker, err := h.st.CreateSession(ctx, domain.SessionRecord{
+				ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex, AutoReviewEnabled: c.autoReview, AutoInjectCI: !c.reviewsOff, CreatedAt: h.now(), UpdatedAt: h.now(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if c.workersAsk {
+				if _, err := h.st.ReplaceProjectConfig(ctx, string(testProject), domain.ProjectConfig{WorkersRequestReview: true}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := h.st.UpsertReview(ctx, domain.Review{ID: "rev", SessionID: worker.ID, ProjectID: testProject, Harness: "codex", CreatedAt: h.now(), UpdatedAt: h.now()}); err != nil {
+				t.Fatal(err)
+			}
+			addPR := func(number int, at time.Time, source domain.ReviewTriggerSource) string {
+				url := fmt.Sprintf("https://github.com/acme/app/pull/%d", number)
+				if err := h.st.WriteSCMObservation(ctx, domain.PullRequest{
+					URL: url, SessionID: worker.ID, Number: number, Title: "Add a date filter", Additions: 48, Deletions: 6, HeadSHA: "head", CreatedAtProvider: at, UpdatedAt: h.now(), ObservedAt: h.now(),
+				}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+					t.Fatal(err)
+				}
+				if source != "" {
+					if err := h.st.InsertReviewRun(ctx, domain.ReviewRun{
+						ID: "run-" + url, ReviewID: "rev", SessionID: worker.ID, Harness: "codex", PRURL: url, TargetSHA: "head",
+						TriggerSource: source, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: at,
+					}); err != nil {
+						t.Fatal(err)
+					}
+				}
+				return url
+			}
+			for i, source := range c.earlier {
+				addPR(i+1, h.now().Add(-c.age), source)
+			}
+			pr := addPR(99, h.now(), c.current)
+
+			stopWaiting, cancel := context.WithCancel(ctx)
+			defer cancel()
+			answered := make(chan askuser.Response, 1)
+			go func() {
+				response, err := h.svc.AskQuestions(stopWaiting, testSession, []askuser.Question{{Question: "Want it reviewed?", ReviewPR: pr, ReviewAsked: c.reviewAsked}})
+				if err != nil {
+					t.Error(err)
+				}
+				answered <- response
+			}()
+			if !c.asked {
+				if got := <-answered; got.Status != askuser.StatusNotAsked {
+					t.Fatalf("response = %+v, want not asked", got)
+				}
+				return
+			}
+			shown := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 }).Activities[0]
+			want := offeredReview{PRs: []offeredReviewPR{{SessionID: string(worker.ID), URL: pr, Title: "Add a date filter", Number: 99, Additions: 48, Deletions: 6}}}
+			if offer := offeredReviewOf(t, shown); !reflect.DeepEqual(offer, want) {
+				t.Fatalf("the card offers %+v, want %+v", offer, want)
+			}
+			cancel()
+			if got := <-answered; got.Status != askuser.StatusPending {
+				t.Fatalf("response = %+v, want pending", got)
+			}
+		})
+	}
+}
+
+type offeredReviewPR struct {
+	SessionID, URL, Title        string
+	Number, Additions, Deletions int
+}
+
+type offeredReview struct {
+	Remember        bool
+	ReviewerHarness string
+	ReviewerConfig  struct{ Model string }
+	PRs             []offeredReviewPR
+}
+
+func offeredReviewOf(t *testing.T, activity domain.ConversationActivity) offeredReview {
+	t.Helper()
+	var detail struct {
+		Schema struct {
+			Meta map[string]offeredReview `json:"_meta"`
+		} `json:"schema"`
+	}
+	if err := json.Unmarshal(activity.Detail, &detail); err != nil {
+		t.Fatal(err)
+	}
+	return detail.Schema.Meta["ao/review"]
+}
+
+func TestReadyPRsShareOneReviewQuestionThatIsRememberedOrTurnedOff(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	addWorker := func(number int, reviewsOthers bool) (domain.SessionID, string) {
+		worker, err := h.st.CreateSession(ctx, domain.SessionRecord{
+			ProjectID: testProject, Kind: domain.KindWorker, Harness: domain.HarnessCodex,
+			AutoInjectCI: !reviewsOthers, AutoInjectReview: !reviewsOthers, CreatedAt: h.now(), UpdatedAt: h.now(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		url := fmt.Sprintf("https://github.com/acme/app/pull/%d", number)
+		if err := h.st.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: worker.ID, Number: number, HeadSHA: "head", CreatedAtProvider: h.now(), UpdatedAt: h.now(), ObservedAt: h.now(),
+		}, nil, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatal(err)
+		}
+		return worker.ID, url
+	}
+	reviewed, reviewedPR := addWorker(1, false)
+	if err := h.st.UpsertReview(ctx, domain.Review{ID: "rev", SessionID: reviewed, ProjectID: testProject, Harness: "codex", CreatedAt: h.now(), UpdatedAt: h.now()}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.InsertReviewRun(ctx, domain.ReviewRun{
+		ID: "run", ReviewID: "rev", SessionID: reviewed, Harness: "codex", PRURL: reviewedPR, TargetSHA: "head",
+		TriggerSource: domain.ReviewTriggerManual, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: h.now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(pr string, asked bool) chan askuser.Response {
+		answered := make(chan askuser.Response, 1)
+		go func() {
+			response, err := h.svc.AskQuestions(ctx, testSession, []askuser.Question{{Question: "Review " + pr + "?", ReviewPR: pr, ReviewAsked: asked}})
+			if err != nil {
+				t.Error(err)
+			}
+			answered <- response
+		}()
+		return answered
+	}
+	_, second := addWorker(2, false)
+	first := ask(second, true)
+	h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 1 })
+	_, third := addWorker(3, false)
+	if got := <-ask(third, true); got.Status != askuser.StatusPending {
+		t.Fatalf("a PR that joins the open question = %+v, want pending", got)
+	}
+	card := h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+		return len(s.Activities) == 1 && len(offeredReviewOf(t, s.Activities[0]).PRs) == 2
+	}).Activities[0]
+	if offer := offeredReviewOf(t, card); offer.Remember || offer.PRs[0].URL != second || offer.PRs[1].URL != third {
+		t.Fatalf("shared card = %+v, want both PRs and no remember question yet", offer)
+	}
+	reviewer := map[string]any{"harness": "codex", "agentConfig": map[string]any{"model": "gpt-6.3-astra"}}
+	answer := func(offered ...any) error {
+		return h.svc.ResolveInput(ctx, testSession, card.RequestID, ports.ChatInputResponse{
+			Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Review started", "reviewer": reviewer, "offered": offered},
+		})
+	}
+	if err := answer(second); !errors.Is(err, chatsvc.ErrReviewQuestionChanged) {
+		t.Fatalf("an answer from before the second PR joined = %v, want it refused", err)
+	}
+	for name, agent := range map[string]context.Context{
+		"a session":      caller.With(ctx, "ao-9"),
+		"an agent token": access.WithCaller(ctx, access.Caller{Kind: access.CallerToken}),
+	} {
+		for _, action := range []ports.ChatInputAction{ports.ChatInputActionAccept, ports.ChatInputActionDecline} {
+			if err := h.svc.ResolveInput(agent, testSession, card.RequestID, ports.ChatInputResponse{Action: action}); !errors.Is(err, chatsvc.ErrReviewQuestionUserOnly) {
+				t.Fatalf("%s from %s = %v, want it left to the user", action, name, err)
+			}
+		}
+	}
+	if err := answer(second, third); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-first; got.Status != askuser.StatusAnswered {
+		t.Fatalf("the first call = %+v, want the answer for both", got)
+	}
+
+	for i := 10; i < 14; i++ {
+		id, pr := addWorker(i, false)
+		if err := h.st.UpsertReview(ctx, domain.Review{ID: "rev-" + pr, SessionID: id, ProjectID: testProject, Harness: "codex", CreatedAt: h.now(), UpdatedAt: h.now()}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.st.InsertReviewRun(ctx, domain.ReviewRun{
+			ID: "run-" + pr, ReviewID: "rev-" + pr, SessionID: id, Harness: "codex", PRURL: pr, TargetSHA: "head",
+			TriggerSource: domain.ReviewTriggerManual, Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved, CreatedAt: h.now(),
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	later, fourth := addWorker(4, false)
+	again := ask(fourth, false)
+	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 2 }).Activities[1]
+	if offer := offeredReviewOf(t, card); !offer.Remember || offer.ReviewerHarness != "codex" || offer.ReviewerConfig.Model != "gpt-6.3-astra" {
+		t.Fatalf("next card = %+v, want the remember question with the last reviewer", offer)
+	}
+	if err := h.svc.ResolveInput(ctx, testSession, card.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "Don't ask again"}}); err != nil {
+		t.Fatal(err)
+	}
+	<-again
+	if last, answered, err := h.st.LastReviewAnswer(ctx, testProject); err != nil || !answered || last.Harness != domain.ReviewerCodex {
+		t.Fatalf("last reviewer after a skip = %+v, %v, %v, want the one chosen before it", last, answered, err)
+	}
+
+	if _, ok, err := h.st.SetProjectReviews(ctx, string(testProject), nil, false, nil, h.now()); err != nil || !ok {
+		t.Fatalf("turn the question off: ok=%v err=%v", ok, err)
+	}
+	if got := <-ask(fourth, false); got.Status != askuser.StatusNotAsked {
+		t.Fatalf("after skipping = %+v, want not asked", got)
+	}
+	other, otherPR := addWorker(5, true)
+	declined, declinedPR := addWorker(6, false)
+	if _, err := h.st.SetSessionAutoReview(ctx, reviewed, true, h.now()); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []domain.SessionID{reviewed, later, other, declined} {
+		if _, err := h.st.SetSessionReviewerConfig(ctx, id, domain.ReviewerClaudeCode, domain.AgentConfig{Model: "claude-opus-5-6"}, h.now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, ok, err := h.st.SetProjectReviews(ctx, string(testProject), &domain.ReviewerConfig{Harness: domain.ReviewerCodex}, true, []string{reviewedPR, fourth, otherPR}, h.now())
+	if err != nil || !ok {
+		t.Fatalf("remember for all: ok=%v err=%v", ok, err)
+	}
+	for id, want := range map[domain.SessionID]bool{reviewed: true, later: true, other: false, declined: false} {
+		session, _, err := h.st.GetSession(ctx, id)
+		if err != nil || session.AutoReviewEnabled != want || (session.ReviewerHarness == "" && session.ReviewerConfig.Model == "") != want {
+			t.Fatalf("%s = Auto review %v by %q, %v, want it reviewed by the project's reviewer: %v", id, session.AutoReviewEnabled, session.ReviewerHarness, err, want)
+		}
+	}
+	project, _, err := h.st.GetProject(ctx, string(testProject))
+	if saved.ConfigRevision != project.ConfigRevision {
+		t.Fatalf("returned revision %q, stored %q", saved.ConfigRevision, project.ConfigRevision)
+	}
+	if err != nil || !project.Config.AutoReview || project.Config.ReviewQuestionOff || project.Config.Reviewers[0].Harness != domain.ReviewerCodex {
+		t.Fatalf("project config = %+v, %v", project.Config, err)
+	}
+	last := ask(declinedPR, false)
+	card = h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool { return len(s.Activities) == 3 }).Activities[2]
+	if offer := offeredReviewOf(t, card); offer.Remember || len(offer.PRs) != 1 || offer.PRs[0].URL != declinedPR {
+		t.Fatalf("card for a PR the user did not agree to = %+v, want a question of its own", offer)
+	}
+	if err := h.svc.ResolveInput(ctx, testSession, card.RequestID, ports.ChatInputResponse{Action: ports.ChatInputActionDecline}); err != nil {
+		t.Fatal(err)
+	}
+	<-last
+}
+
+func TestBlockedReportIsAskedInAnIdleChatUntilAMessageSettlesIt(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+	ask := func(report string) string {
+		t.Helper()
+		if err := h.svc.AskReport(ctx, testSession, report, "Need the staging API key."); err != nil {
+			t.Fatal(err)
+		}
+		return domain.ReportQuestionPrefix + report
+	}
+	open := func() (ids []string) {
+		pending, err := h.st.ListProjectPendingInteractions(ctx, testProject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, item := range pending {
+			ids = append(ids, item.RequestID)
+		}
+		return ids
+	}
+	first := ask("rpt_1")
+	if !hasActivitySignal(h.activity.snapshot(), domain.ActivityWaitingInput, "chat.input.requested") || !slices.Equal(open(), []string{first}) {
+		t.Fatalf("signals = %v, open = %v", h.activity.snapshot(), open())
+	}
+	var asMessage *ports.ChatInputAnswerMessage
+	err := h.ctrl.ResolveInput(ctx, first, ports.ChatInputResponse{Action: ports.ChatInputActionAccept, Content: map[string]any{"question_0": "It is in 1Password"}})
+	if !errors.As(err, &asMessage) || asMessage.Text != "It is in 1Password" {
+		t.Fatalf("answer = %v, want it returned as the next message", err)
+	}
+	ask("rpt_2")
+	if _, err := h.ctrl.Send(ctx, ports.ChatUserMessage{Text: "Use the mock instead", ClientMessageID: "from-orchestrator", Origin: domain.MessageOriginAutomation}); err != nil {
+		t.Fatal(err)
+	}
+	if left := open(); len(left) != 0 {
+		t.Fatalf("the orchestrator unblocked it, but %v is still open", left)
 	}
 }
 

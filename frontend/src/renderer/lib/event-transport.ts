@@ -10,7 +10,7 @@ import { sessionFoldersQueryKey } from "../hooks/useSessionFolders";
 import { sessionScmSummaryQueryKey, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { samePRUrl } from "./pr-display";
 import type { WorkspaceSummary } from "../types/workspace";
-import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, type ConversationRowsFrame, conversationRowsHave, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepsConversationCached, type LiveChatDelta, LOCAL_INITIAL_PAGE_SIZE, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, remoteConversationReading } from "../hooks/useConversation";
+import { applyConversationRows, applyLiveChatDelta, clearLiveChatDeltas, conversationConfigOptionsQueryKey, conversationControllerState, conversationQueryKey, conversationQueryRoot, type ConversationRowsFrame, conversationRowsHave, forgetRemoteConversationRereads, isLocalConversationRefreshing, keepConversationRowsSentFor, keepsConversationCached, type LiveChatDelta, LOCAL_INITIAL_PAGE_SIZE, OUTPUT_LIMIT, provideRemoteChatsKeptCurrent, readConversationConfigOptionsNow, refreshLocalConversationOnce, refreshLocalConversationTail, refreshRemoteConversationOnce, REMOTE_LIVE_PAGE_SIZE, REMOTE_OUTPUT_LIMIT, remoteConversationReading } from "../hooks/useConversation";
 import {
 	reviewerConversationQueryKey,
 	reviewerConversationQueryRoot,
@@ -22,6 +22,7 @@ import { editorHandoffQueryKey, editorHandoffQueryRoot } from "../hooks/useEdito
 import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/useShellTerminals";
 import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
 import { probeRemoteSse } from "./remote-sse-probe";
+import { followBotLastMessages } from "./bot-last-message-live";
 import { persistLocalChats } from "./local-chat-cache";
 import { persistRemoteCache } from "./remote-chat-cache";
 import { idOnlySessionUpdate as isIdOnlySessionUpdate, sessionUpdateRefreshesChat } from "../../../../packages/shared/chat/conversation-refresh";
@@ -80,6 +81,8 @@ const CDC_EVENT_TYPES = [
 	"review_run_created",
 	"review_run_updated",
 ] as const;
+// The live page size a stream that names none gets (chat_rows.go), so the URL can leave it out.
+const CHAT_ROWS_DEFAULT_PAGE_SIZE = 30;
 // A remote stream also routes its own frames: the first one says whether the
 // host pushes chat rows (backend/internal/httpd/chat_rows.go), and every one
 // carries the event id a planned reopen resumes from.
@@ -97,6 +100,11 @@ const REMOTE_FOLLOW_DEBOUNCE_MS = 300;
 // delivered nothing for this long may have stalled: the chats it follows are no
 // longer known to be current and read what changed when they open.
 const REMOTE_STREAM_QUIET_MS = 25_000;
+
+/** A change to a session's own chat, or to what the session is doing; not a reviewer's. */
+const isChatNotice = (type: unknown, payload: { conversationId?: unknown; activity?: unknown; reviewId?: unknown; reviewSurface?: unknown }): boolean =>
+	type === "session_updated" && payload.reviewId === undefined && payload.reviewSurface === undefined &&
+	(typeof payload.conversationId === "string" || typeof payload.activity === "string");
 
 const workspaceQueryHash = hashKey(workspaceQueryKey);
 
@@ -280,7 +288,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			};
 			const followedRemoteChats = (hostId: string, connection: RemoteConnection): string[] => followedChats(["remote-conversation", hostId], connection.closedAt);
 			const remoteEventsUrl = (hostId: string, base: string, after: string, chats: string[]) => {
-				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(REMOTE_LIVE_PAGE_SIZE), outputLimit: String(REMOTE_OUTPUT_LIMIT) });
+				// chatAppend: a changed row may come as a patch of the copy the stream last sent.
+				const query = new URLSearchParams({ after, chatRows: "1", chatAppend: "1", outputLimit: String(REMOTE_OUTPUT_LIMIT) });
+				if (REMOTE_LIVE_PAGE_SIZE !== CHAT_ROWS_DEFAULT_PAGE_SIZE) query.set("chatPageSize", String(REMOTE_LIVE_PAGE_SIZE));
 				if (chats.length) query.set("chatSessions", chats.join(","));
 				const have = chats.flatMap((sessionId) => conversationRowsHave(queryClient, sessionId, hostId) ?? []);
 				if (have.length) query.set("chatHave", have.join(","));
@@ -316,7 +326,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 			let localPlanTimer: ReturnType<typeof setTimeout> | undefined;
 			const followedLocalChats = () => followedChats(conversationQueryRoot, localClosedAt);
 			const localEventsUrl = (streamUrl: string, after: string, chats: string[]) => {
-				const query = new URLSearchParams({ after, chatRows: "1", chatPageSize: String(LOCAL_INITIAL_PAGE_SIZE), outputLimit: String(OUTPUT_LIMIT), deltas: "1" });
+				// chatAppend: a changed row may come as a patch of the copy the stream last sent.
+				const query = new URLSearchParams({ after, chatRows: "1", chatAppend: "1", outputLimit: String(OUTPUT_LIMIT), deltas: "1" });
+				if (LOCAL_INITIAL_PAGE_SIZE !== CHAT_ROWS_DEFAULT_PAGE_SIZE) query.set("chatPageSize", String(LOCAL_INITIAL_PAGE_SIZE));
 				if (chats.length) query.set("chatSessions", chats.join(","));
 				const have = chats.flatMap((sessionId) => conversationRowsHave(queryClient, sessionId) ?? []);
 				if (have.length) query.set("chatHave", have.join(","));
@@ -431,6 +443,13 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					})
 					.then(settled, settled);
 			};
+			const botRows = followBotLastMessages(queryClient, {
+				pushesChat: (sessionId, hostId) => Boolean((hostId ? remoteSources.get(hostId)?.stream : localStream)?.pushed?.has(sessionId)),
+				delivering: (hostId) => {
+					const connection = hostId ? remoteSources.get(hostId) : undefined;
+					return hostId ? Boolean(connection && connection.pollTimer === undefined) : getEventsConnectionState() === "connected";
+				},
+			}, invalidate);
 			const refreshAccounts = (hostId?: string) => {
 				const queryKey = agentAccountsQueryKeyFor(hostId);
 				if (!queryClient.getQueryCache().find({ queryKey, exact: false })) return;
@@ -464,6 +483,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						}
 					}
 					if (reconnect) invalidate(["reviewer-conversation", hostId]);
+					if (reconnect) botRows.readAgain(hostId);
 					invalidate(["session-scm-summary", hostId]);
 					invalidate(["session-reviews", hostId]);
 					invalidate(["session-usage", hostId]);
@@ -550,6 +570,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				const openStream = (planned = false) => {
 					const stream: RemoteStream = { requested: followedRemoteChats(hostId, connection), sawFirst: false, current: new Set(), lastFrameAt: performance.now() };
 					connection.stream = stream;
+					keepConversationRowsSentFor(queryClient, hostId, stream.requested);
 					const after = planned && connection.lastEventId ? connection.lastEventId : "latest";
 					connection.close = probeRemoteSse(
 					remoteEventsUrl(hostId, base, after, stream.requested),
@@ -608,10 +629,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								const decoded = JSON.parse(String((event as MessageEvent).data)) as {
 									type?: unknown;
 									sessionId?: unknown;
-									payload?: { conversationId?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown; sessionFolders?: unknown };
+									payload?: { conversationId?: unknown; chatDelta?: unknown; activity?: unknown; reviewId?: unknown; reviewSurface?: unknown; interfaceTransitionId?: unknown; shellTerminalHandleId?: unknown; turnSettings?: unknown; sessionFolders?: unknown };
 								};
 								const payload = typeof decoded.payload === "object" && decoded.payload !== null ? decoded.payload : undefined;
 								const sessionId = typeof decoded.sessionId === "string" && decoded.sessionId ? decoded.sessionId : undefined;
+								if (sessionId && payload && isChatNotice(decoded.type, payload)) botRows.notice(sessionId, hostId, payload);
 								if (payload?.sessionFolders === true) {
 									invalidate(sessionFoldersQueryKey(hostId));
 									conversationOnly = true;
@@ -660,6 +682,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						if (remoteSources.get(hostId) !== connection || connection.stream !== stream) return;
 						if (connection.pollTimer === undefined) connection.pollTimer = setInterval(() => pollRemote(hostId), 2_000);
 						refreshRemote(hostId);
+						botRows.readAgain(hostId);
 						// A host that stays connected never rebuilds its stream, so without a
 						// reopen one dropped link would leave it on the 2 s poll for good.
 						connection.failures += 1;
@@ -696,6 +719,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					if (connection.idOnlyTimer !== undefined) clearTimeout(connection.idOnlyTimer);
 					if (connection.flushTimer !== undefined) clearTimeout(connection.flushTimer);
 					stopRemoteTimers(connection);
+					keepConversationRowsSentFor(queryClient, hostId, []);
 					remoteSources.delete(hostId);
 				}
 				for (const hostId of active) connectRemote(hostId);
@@ -897,6 +921,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 								  })
 								: undefined;
 						if (typeof decoded.sessionId === "string" && decoded.sessionId) prSummarySessions.push(decoded.sessionId);
+						if (typeof decoded.sessionId === "string" && decoded.sessionId && payload && isChatNotice(decoded.type, payload)) botRows.notice(decoded.sessionId, undefined, payload);
 						// Tasks of a chat with no readable provider are read again when its session changes.
 						if (decoded.type === "session_updated" && payload?.reviewSurface !== true && typeof decoded.sessionId === "string" && decoded.sessionId
 							&& queryClient.getQueryData<BackgroundTaskReading>([...backgroundTasksQueryRoot, decoded.sessionId])?.availability === "unavailable") {
@@ -1144,6 +1169,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					// other daemon ignores the extra parameters.
 					const stream: LocalStream = { requested: useCursor ? followedLocalChats() : [], sawFirst: false };
 					localStream = stream;
+					keepConversationRowsSentFor(queryClient, "", stream.requested);
 					source = new EventSource(useCursor ? localEventsUrl(streamUrl, planned ? resumeAfter : "latest", stream.requested) : `${streamUrl}?deltas=1`);
 					const connectedSource = source;
 					let opened = false;
@@ -1175,6 +1201,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// Events emitted during the gap were lost; refetch once on (re)open.
 						// A daemon restart may have settled rows a local chat holds unsettled.
 						forgetRemoteConversationRereads(queryClient, "");
+						botRows.readAgain();
 						refreshWorkspaces();
 					};
 					source.onerror = () => {
@@ -1182,7 +1209,9 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// While readyState is CONNECTING the browser retries on its own;
 						// either way the stream is not delivering, so surface it instead
 						// of looping silently against a dead daemon.
+						const dropped = getEventsConnectionState() !== "disconnected";
 						setEventsConnectionState("disconnected");
+						if (dropped) botRows.readAgain();
 						// The browser would retry a planned reopen from its after, replaying
 						// every event since; start again at the newest event instead.
 						if (planned) connectedSource.close();
@@ -1227,6 +1256,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						let parsed: unknown;
 						try { parsed = JSON.parse((event as MessageEvent).data); } catch { return; }
 						if (!isLiveChatDelta(parsed)) return;
+						botRows.notice(parsed.sessionId, undefined, { chatDelta: true });
 						if (applyLiveChatDelta(queryClient, parsed)) {
 							refreshLocalChat(parsed.sessionId);
 						}
@@ -1254,6 +1284,8 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						// A chat the daemon stopped following goes back to notices on this stream.
 						if (frame.mode === "error") stream.pushed.delete(frame.sessionId);
 						applyConversationRows(queryClient, undefined, frame, () => refreshLocalChat(frame.sessionId));
+						// A first read still in flight may predate this frame, which only a loaded chat keeps.
+						if (queryClient.getQueryData(conversationQueryKey(frame.sessionId)) === undefined) refreshLocalChat(frame.sessionId);
 					});
 					// EventSource auto-reconnects and resumes via Last-Event-ID while
 					// CONNECTING; scheduleRetry only covers the terminal CLOSED state.
@@ -1349,6 +1381,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				if (localPlanTimer !== undefined) clearTimeout(localPlanTimer);
 				for (const timer of localGraceTimers) clearTimeout(timer);
 				localGraceTimers.clear();
+				botRows.stop();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
 				clearLiveChatDeltas(queryClient);

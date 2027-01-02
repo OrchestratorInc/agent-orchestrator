@@ -113,6 +113,7 @@ func TestWorkerGuardRefusesOrchestratorOnlyCommandsFromV2Workers(t *testing.T) {
 		"/api/v1/sessions/ao-1/fork",
 		"/api/v1/sessions/ao-1/follow-ups",
 		"/api/v1/sessions/ao-1/follow-ups/fu-1/cancel",
+		"/api/v1/sessions/ao-1/slack-messages",
 		"/api/v1/projects/p1/routines/r1/pause",
 		"/api/v1/projects/p1/orchestrator/ensure-chat",
 	} {
@@ -422,6 +423,7 @@ func TestWorkerGuardCoversEverySwitchRoute(t *testing.T) {
 		"POST /api/v1/sessions/{sessionId}/conversation/switch-and-continue": true,
 		"POST /api/v1/sessions/{sessionId}/conversation/usage-limit/resume":  true,
 		"PUT /api/v1/agents/accounts/sessions/{sessionId}":                   true,
+		"PUT /api/v1/agents/accounts/sessions/{sessionId}/next":              true,
 	}
 	if !maps.Equal(switchRoutes, want) {
 		t.Fatalf("switch routes = %v, want %v", switchRoutes, want)

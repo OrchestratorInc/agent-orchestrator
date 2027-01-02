@@ -1,5 +1,5 @@
 import { BrowserIcon, type AppIcon } from "../icons";
-import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Smartphone, Users } from "@/components/app-icons";
+import { Activity, Bell, Bot, CircleHelp, Cpu, CreditCard, Database, Keyboard, Mic, KeyRound, Lock, MousePointerClick, Plug, RefreshCw, Server, Settings2, Slack, Smartphone, Users } from "@/components/app-icons";
 import { lazy, type ReactNode } from "react";
 import type { TFunction } from "i18next";
 import type { GlobalSettingsSection, HarnessDiagnosticsRequest } from "../../stores/ui-store";
@@ -8,6 +8,7 @@ import { BillingSection } from "./BillingSection";
 import { BrowserChromeSection } from "./BrowserChromeSection";
 import { BrowserDownloadsSection } from "./BrowserDownloadsSection";
 import { BrowserPasswordsSection } from "./BrowserPasswordsSection";
+import { BrowserScriptsSection } from "./BrowserScriptsSection";
 import { BrowserProfilesSection } from "./BrowserProfilesSection";
 import { OtherComputersSection } from "./OtherComputersSection";
 import { CoderSettingsSection } from "./CoderSettingsSection";
@@ -26,6 +27,7 @@ import { ReportProblemContent } from "./ReportProblemContent";
 import { RemoteHostsSettings } from "./RemoteHostsSettings";
 import { PersonalSecretsSection } from "./PersonalSecretsSection";
 import { SettingsSection } from "./SettingsSection";
+import { SlackSettings } from "./SlackSection";
 import { StorageSection } from "./StorageSection";
 import { teamsUnavailable } from "../../hooks/useTeams";
 import { TeamsSection } from "./TeamsSection";
@@ -89,6 +91,8 @@ type CatalogContext = {
 	apiKeys?: boolean;
 	/** The control plane keeps write-only secrets for Cloud sessions (offering feature secrets). */
 	secrets?: boolean;
+	/** The control plane can add orchestrators to Slack (offering feature slack). */
+	slack?: boolean;
 	focusAgentId?: string;
 	hostId?: string;
 	harnessView?: "local" | "cloud";
@@ -165,6 +169,13 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => <PersonalSecretsSection titleHidden={titleHidden} />,
 	},
 	{
+		id: "slack",
+		icon: Slack,
+		label: (t) => t("settings.slack.title"),
+		visible: ({ cloudEnabled, slack }) => cloudEnabled && slack === true,
+		render: (_t, titleHidden) => <SlackSettings titleHidden={titleHidden} />,
+	},
+	{
 		id: "billing",
 		icon: CreditCard,
 		label: (t) => t("settings.billing.navLabel"),
@@ -178,6 +189,7 @@ const globalSettingsCatalog: SettingsCatalogItem[] = [
 		render: (_t, titleHidden) => (
 			<>
 				<BrowserProfilesSection titleHidden={titleHidden} />
+				<BrowserScriptsSection />
 				<BrowserPasswordsSection />
 				<BrowserDownloadsSection />
 				<BrowserChromeSection />

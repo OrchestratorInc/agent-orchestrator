@@ -7,7 +7,7 @@ import { linkPreviewQueryKey } from "../../hooks/useLinkPreview";
 import { ChatPROwners, useChatPROwners, preloadPullRequestPreview, pullRequestPreviewQueryKey, type PullRequestPreview } from "../../hooks/usePullRequestPreview";
 import { remoteProjectsQueryKey, remoteSessionsQueryKey } from "../../hooks/useWorkspaceQuery";
 import { queryClient } from "../../lib/query-client";
-import { ChatMarkdown } from "./ChatMarkdown";
+import { ChatLinkProvider, ChatMarkdown } from "./ChatMarkdown";
 import { pullRequestChipLabel } from "./PullRequestLink";
 
 const { getMock, connected } = vi.hoisted(() => ({ getMock: vi.fn(), connected: { hosts: [] as string[] } }));
@@ -56,16 +56,16 @@ function Wrapper({ children }: { children: React.ReactNode }) {
 }
 
 describe("pullRequestChipLabel", () => {
-	it("makes a chip only of text that names the same PR", () => {
+	it("labels text that names a PR, with the link's own PR when it names another", () => {
 		expect(pullRequestChipLabel(PR, PR)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, `${PR}/`)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, "#12")).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, "PR #12")).toEqual({ number: 12 });
 		expect(pullRequestChipLabel(PR, "acme/api#12")).toEqual({ repo: "acme/api", number: 12 });
-		expect(pullRequestChipLabel(PR, "#13")).toBeUndefined();
-		expect(pullRequestChipLabel(PR, "other/api#12")).toBeUndefined();
+		expect(pullRequestChipLabel(PR, "#13")).toEqual({ repo: "acme/api", number: 12 });
+		expect(pullRequestChipLabel(PR, "other/api#12")).toEqual({ repo: "acme/api", number: 12 });
 		expect(pullRequestChipLabel(PR, "the share fix")).toBeUndefined();
-		expect(pullRequestChipLabel(`${PR}/files`, "#12")).toBeUndefined();
+		expect(pullRequestChipLabel(`${PR}/files`, `${PR}/files`)).toEqual({ number: 12 });
 		expect(pullRequestChipLabel("https://github.com/acme/api/issues/12", "#12")).toBeUndefined();
 	});
 
@@ -81,8 +81,8 @@ describe("pullRequestChipLabel", () => {
 describe("pull request links in chat", () => {
 	const text = `Reviewed ${PR}, which builds on [acme/api#9](https://github.com/acme/api/pull/9), and [the share fix](https://github.com/acme/api/pull/14).`;
 
-	it.each([false, true])("draws PR references as chips and keeps worded links as text (streaming: %s)", (streaming) => {
-		render(<ChatMarkdown streaming={streaming} text={text} />);
+	it.each([false, true])("draws PR references as chips, and a worded link as a chip with its words (streaming: %s)", (streaming) => {
+		render(<ChatMarkdown streaming={streaming} text={text} />, { wrapper: Wrapper });
 		const bare = screen.getByRole("link", { name: "#12" });
 		expect(bare).toHaveAttribute("href", PR);
 		expect(bare.className).toContain("bg-interactive-active");
@@ -94,25 +94,37 @@ describe("pull request links in chat", () => {
 		expect(within(cross).getByText("acme/api")).toHaveClass("text-muted-foreground");
 
 		const worded = screen.getByRole("link", { name: "the share fix" });
-		expect(worded.className).toContain("text-markdown-link");
-		expect(worded.querySelector("[data-link-favicon]")).not.toBeNull();
+		expect(worded.className).toContain("bg-interactive-active");
+		expect(worded.querySelector("[data-link-words]")).toHaveTextContent("the share fix");
+	});
+
+	it.each(["/files", "/commits/abc123", "?w=1", "/files?w=1#diff-1"])("chips a page under a PR as that PR, and opens the page itself: %s", async (page) => {
+		seed(PR, { state: "merged" });
+		const onPullRequestOpen = vi.fn(() => true);
+		const onLinkOpen = vi.fn();
+		render(<ChatLinkProvider onLinkOpen={onLinkOpen} onPullRequestOpen={onPullRequestOpen}><ChatMarkdown text={`See ${PR}${page}`} /></ChatLinkProvider>, { wrapper: Wrapper });
+		const chip = screen.getByRole("link", { name: "#12, merged" });
+		expect(chip).toHaveAttribute("title", `${PR}${page}`);
+		await userEvent.click(chip);
+		expect(onPullRequestOpen).not.toHaveBeenCalled();
+		expect(onLinkOpen).toHaveBeenCalledWith(`${PR}${page}`);
 	});
 
 	it("colours a chip by its PR's state once read", () => {
 		seed(PR, { state: "merged" });
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		const chip = screen.getByRole("link", { name: "#12, merged" });
 		expect(chip.querySelector("svg")?.getAttribute("class")).toContain("text-status-merged");
 	});
 
 	it("marks a chip, so a bubble can colour it for its own fill", () => {
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		expect(screen.getByRole("link", { name: "#12" })).toHaveAttribute("data-pr-chip");
 	});
 
 	it("keeps a draft's icon in the muted text colour", () => {
 		seed(PR, { state: "draft" });
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		const chip = screen.getByRole("link", { name: "#12, draft" });
 		expect(chip.querySelector("svg")?.getAttribute("class")).toContain("text-muted-foreground");
 	});
@@ -122,7 +134,7 @@ describe("pull request links in chat", () => {
 			state: "merged", checks: "passing", sourceBranch: "fix/share", targetBranch: "main",
 			additions: 42, deletions: 8, changedFiles: 3, stateChangedAt: new Date(Date.now() - 2 * 86_400_000).toISOString(),
 		});
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12, merged" }));
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
 		expect(within(card).getByText("acme/api")).toBeInTheDocument();
@@ -166,7 +178,7 @@ describe("pull request links in chat", () => {
 		getMock.mockReturnValue(pending.promise);
 		render(<Chat sessions={[merged]} text={`${PR} and [checkout](https://github.com:443/Acme/API/pull/0012#discussion)`} />, { wrapper: Wrapper });
 		const user = userEvent.setup();
-		const link = screen.getByRole("link", { name: "checkout" });
+		const link = screen.getByRole("link", { name: "checkout, merged" });
 		expect(getMock).not.toHaveBeenCalled();
 		await user.hover(link);
 		const card = await screen.findByTestId("pr-preview-card", undefined, { timeout: 3_000 });
@@ -280,7 +292,7 @@ describe("pull request links in chat", () => {
 		// No GitHub provider: the daemon answers 501.
 		getMock.mockResolvedValue({ data: undefined, error: { error: { code: "NOT_IMPLEMENTED", message: "Not implemented" } } });
 		queryClient.setQueryData(linkPreviewQueryKey(PR), { url: PR, title: "Fix the share menu by mira" });
-		render(<ChatMarkdown text={`See ${PR}`} />);
+		render(<ChatMarkdown text={`See ${PR}`} />, { wrapper: Wrapper });
 		await userEvent.setup().hover(screen.getByRole("link", { name: "#12" }));
 		expect(await screen.findByTestId("link-preview-card", undefined, { timeout: 3_000 })).toHaveTextContent("Fix the share menu by mira");
 		expect(screen.queryByTestId("pr-preview-card")).not.toBeInTheDocument();

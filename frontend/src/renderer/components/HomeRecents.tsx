@@ -1,10 +1,11 @@
 import { useNavigate } from "@tanstack/react-router";
 import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { useOrchestratorMode, type OrchestratorMode } from "../hooks/useOrchestratorMode";
+import { useShownOrchestratorMode, type OrchestratorMode } from "../hooks/useOrchestratorMode";
 import { projectAvatarKey, useProjectAvatars } from "../hooks/useProjectAvatars";
 import { useSessionShortcut } from "../hooks/useAppShortcut";
 import { useSessionMenuAvailable } from "../hooks/useAppMenuCommand";
+import { useShownWorkspaces } from "../hooks/useSidebarLists";
 import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQuery";
 import { formatTimeCompact } from "../lib/format-time";
 import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to-session";
@@ -45,6 +46,13 @@ function hasOrchestrator(project: WorkspaceSummary, mode: OrchestratorMode): boo
 	return !isScratchpadWorkspace(project) && (isBot(project, mode) || project.sessions.some(isOrchestratorSession));
 }
 
+/** The projects as the sidebar shows them, so Home's rows change in the same step; the live list outside the shell. */
+function useListedProjects(): WorkspaceSummary[] | undefined {
+	const shown = useShownWorkspaces();
+	const live = useWorkspaceQuery({ enabled: shown === undefined }).data;
+	return shown ?? live;
+}
+
 function orchestratorRecents(projects: readonly WorkspaceSummary[] | undefined, mode: OrchestratorMode) {
 	return (projects ?? [])
 		.filter((project) => hasOrchestrator(project, mode))
@@ -55,8 +63,8 @@ function orchestratorRecents(projects: readonly WorkspaceSummary[] | undefined, 
 /** ⌘⇧O on the new session page: the picked project's orchestrator, else the most recent one, as Home lists them. */
 export function useOpenOrchestratorShortcut(projectId: string, hostId?: string) {
 	const navigate = useNavigate();
-	const mode = useOrchestratorMode();
-	const local = useWorkspaceQuery().data;
+	const mode = useShownOrchestratorMode();
+	const local = useListedProjects();
 	const remote = useRemoteWorkspaces({ enabled: Boolean(hostId) }).data;
 	const picked = (hostId ? remote?.filter((project) => project.hostId === hostId) : local)?.find((project) => project.id === projectId);
 	const mostRecent = useMemo(() => orchestratorRecents(local, mode)[0]?.project, [local, mode]);
@@ -83,8 +91,8 @@ export function useOpenOrchestratorShortcut(projectId: string, hostId?: string) 
 export function HomeRecents() {
 	const { t } = useTranslation();
 	const navigate = useNavigate();
-	const mode = useOrchestratorMode();
-	const projects = useWorkspaceQuery().data;
+	const mode = useShownOrchestratorMode();
+	const projects = useListedProjects();
 	const [expanded, setExpanded] = useState(false);
 	const listRef = useRef<HTMLDivElement>(null);
 	const recents = useMemo(() => orchestratorRecents(projects, mode).slice(0, HOME_RECENTS_MAX), [mode, projects]);

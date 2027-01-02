@@ -147,6 +147,7 @@ describe("usageLimitSentence", () => {
 		expect(usageLimitSentence("5-hour third-party usage limit reached")).toBe("5-hour third-party usage limit reached");
 		expect(usageLimitSentence("rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model.")).toBe("You have exhausted your quota on this model.");
 		expect(usageLimitSentence('ACP session/prompt: {"code":-32603,"message":"Internal error","data":{"error":"rpc error: code = ResourceExhausted desc = You have exhausted your quota on this model."}}')).toBe("You have exhausted your quota on this model.");
+		expect(usageLimitSentence('ACP session/prompt: {"code":-32603,"message":"Internal error: Provider request failed: You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min."}')).toBe("You have hit your ChatGPT usage limit (plus plan). Try again in ~158 min.");
 	});
 
 	it("ignores failures that are not quota refusals", () => {

@@ -183,12 +183,14 @@ type RefreshOptions = {
 	 * to "connecting" every sync. A refresh someone asked for shows "connecting".
 	 */
 	quiet?: boolean;
+	/** Keeps a connect already under way to the same address instead of starting it over. */
+	join?: boolean;
 };
 
 /**
  * listed: hosts holds the saved list, not the empty one before the first read.
- * settled: the host-list attempt has concluded — disabled, signed out, or
- * listed. Consumers that must wait for remote workspace data (the session
+ * settled: the host-list attempt has concluded — disabled, listed, or failed
+ * while signed out. Consumers that must wait for remote workspace data (the session
  * deep-link gate) settle on this instead of restating the enable rule, so the
  * two can never drift apart.
  */
@@ -198,7 +200,7 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const accountId = session?.user.id ?? "";
 	const { settings } = useSettings();
 	const cloudBaseUrl = settings?.cloudControlPlaneUrl ?? "";
-	const enabled = remoteHostsEnabled && status === "authenticated" && Boolean(accountId);
+	const enabled = remoteHostsEnabled && status !== "loading";
 	const enabledRef = useRef(enabled);
 	enabledRef.current = enabled;
 	const accountRef = useRef(accountId);
@@ -206,24 +208,30 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	const previousAccount = useRef(accountId);
 	const [hosts, setHosts] = useState<RemoteHost[]>([]);
 	const [listed, setListed] = useState(false);
+	const listedRef = useRef(listed);
+	listedRef.current = listed;
+	const [listFailed, setListFailed] = useState(false);
 	const hostsRef = useRef(hosts);
 	hostsRef.current = hosts;
 	const retries = useRef<RetrySchedule>(new Map());
 	const inFlight = useRef(new Set<string>());
 	const savedHostUrls = useRef(new Map<string, string>());
 	const refreshGeneration = useRef(0);
+	/** Ends the connects under way: another account, or machines turned off. */
+	const connectEpoch = useRef(0);
 	const latestAttempt = useRef(new Map<string, number>());
 	const failedChecks = useRef(new Map<string, FailedChecks>());
 	const everConnected = useRef(new Set<string>());
 	const lastCheckedAt = useRef(new Map<string, number>());
 	const lastPassed = useRef(new Map<string, number>());
 	const refusals = useRef(new Map<string, unknown>());
+	const running = useRef(new Map<string, { url: string; connected: Promise<boolean> }>());
 
-	const attempt = useCallback(async (saved: SavedHost, generation: number, account: string) => {
+	const connectOnce = useCallback(async (saved: SavedHost, epoch: number, account: string): Promise<boolean> => {
 		const id = (latestAttempt.current.get(saved.hostId) ?? 0) + 1;
 		latestAttempt.current.set(saved.hostId, id);
 		lastCheckedAt.current.set(saved.hostId, Date.now());
-		const current = () => enabledRef.current && accountRef.current === account && refreshGeneration.current === generation
+		const current = () => enabledRef.current && accountRef.current === account && connectEpoch.current === epoch
 			&& latestAttempt.current.get(saved.hostId) === id;
 		const shouldAdopt = () => current() && savedHostUrls.current.get(saved.hostId) === saved.url;
 		const settle = (change: Partial<RemoteHost>) => setHosts((list) => keepUnchangedHosts(list, list.map((host) => {
@@ -252,24 +260,29 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 				if (savedHostUrls.current.get(saved.hostId) !== saved.url) await aoBridge.remotes.disconnect(saved.url);
 				else if (overlapped() && !connected.missedCheck) passed();
 				else if (overlapped() && live()) showMissedCheck("answering");
-				return;
+				return false;
 			}
 			const refusal = refusals.current.get(saved.hostId);
 			if (connected.missedCheck && refusal) throw refusal;
 			failedChecks.current.delete(saved.hostId);
 			everConnected.current.add(saved.hostId);
-			if (connected.missedCheck) return showMissedCheck("answering");
+			if (connected.missedCheck) {
+				showMissedCheck("answering");
+				return true;
+			}
 			passed();
 			retries.current.delete(saved.hostId);
 			settle({ hostId: connected.hostId, status: "connected" });
+			return true;
 		} catch (caught) {
 			const unanswered = isOfflineError(caught);
 			if (unanswered && overlapped() && live()) {
 				failedChecks.current.set(saved.hostId, countFailedCheck(failedChecks.current.get(saved.hostId)));
-				return showMissedCheck("silent");
+				showMissedCheck("silent");
+				return false;
 			}
 			if (isRefusal(caught) && overlapped()) refusals.current.set(saved.hostId, caught);
-			if (!current()) return;
+			if (!current()) return false;
 			// A refusal the newer check could not confirm or clear still counts.
 			const refusal = refusals.current.get(saved.hostId);
 			const error = unanswered ? refusal ?? caught : caught;
@@ -279,13 +292,16 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 			else failedChecks.current.delete(saved.hostId);
 			const cantReach = checksSayUnreachable(failedChecks.current.get(saved.hostId));
 			// Unanswered checks over a relay are not proof the host is gone, so a live connection outlasts several.
-			if (offline && !cantReach && live()) return showMissedCheck("silent");
+			if (offline && !cantReach && live()) {
+				showMissedCheck("silent");
+				return true;
+			}
 			const localNotReady = isLocalNotReady(error);
 			if (unanswered || localNotReady || error === refusal) scheduleRetry(retries.current, saved.hostId);
 			else retries.current.delete(saved.hostId);
 			// A failed reconnect must not leave the old proxy marked connected.
 			try { await disconnectHost(saved.hostId); } catch { /* Keep the offline state visible. */ }
-			if (!current()) return;
+			if (!current()) return false;
 			const failureReason = failureReasonOf(error);
 			const message = failureReason || offline || localNotReady ? "" : connectErrorMessage(error);
 			settle({
@@ -297,54 +313,88 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 				...(localNotReady ? { localNotReady: true } : {}),
 				...(message ? { error: message } : {}),
 			});
+			return false;
 		}
 	}, []);
+	const attempt = useCallback((saved: SavedHost, account: string): Promise<boolean> => {
+		const entry = { url: saved.url, connected: connectOnce(saved, connectEpoch.current, account) };
+		running.current.set(saved.hostId, entry);
+		return entry.connected.finally(() => {
+			if (running.current.get(saved.hostId) === entry) running.current.delete(saved.hostId);
+		});
+	}, [connectOnce]);
 
 	const attemptOnce = useCallback((host: SavedHost) => {
 		if (inFlight.current.has(host.hostId)) return Promise.resolve();
 		inFlight.current.add(host.hostId);
-		return attempt(host, refreshGeneration.current, accountRef.current).finally(() => inFlight.current.delete(host.hostId));
+		return attempt(host, accountRef.current).then(() => undefined).finally(() => inFlight.current.delete(host.hostId));
 	}, [attempt]);
 
-	const refresh = useCallback(async ({ quiet = false }: RefreshOptions = {}) => {
+	const refresh = useCallback(async ({ quiet = false, join = false }: RefreshOptions = {}) => {
 		if (!enabledRef.current) return;
 		const generation = ++refreshGeneration.current;
 		const current = () => enabledRef.current && accountRef.current === accountId && refreshGeneration.current === generation;
-		let saved = await listRemoteHosts();
-		if (cloudBaseUrl) {
+		const track = (saved: readonly SavedHost[]) => {
+			for (const [hostId, url] of savedHostUrls.current) {
+				if (saved.some((host) => host.hostId === hostId && host.url === url)) continue;
+				failedChecks.current.delete(hostId);
+				refusals.current.delete(hostId);
+				retries.current.delete(hostId);
+			}
+			savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
+		};
+		const show = (saved: Awaited<ReturnType<typeof listRemoteHosts>>) => {
+			track(saved);
+			setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
+				const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
+				if (before?.status === "connected") return { ...host, status: "connected", ...(before.missedCheck ? { missedCheck: before.missedCheck } : {}) };
+				if (quiet && before?.status === "offline") {
+					return {
+						...host, status: "offline",
+						...(before.wasConnected ? { wasConnected: true } : {}),
+						...(before.cantReach ? { cantReach: true } : {}),
+						...(before.localNotReady ? { localNotReady: true } : {}),
+						...(before.failureReason ? { failureReason: before.failureReason } : {}),
+						...(before.unreachable ? { unreachable: true } : {}),
+						...(before.error ? { error: before.error } : {}),
+					};
+				}
+				return { ...host, status: "connecting", ...(everConnected.current.has(host.hostId) ? { wasConnected: true } : {}) };
+			})));
+		};
+		const connect = async (host: SavedHost): Promise<boolean> => {
+			const under = early.get(host.hostId) ?? (join ? running.current.get(host.hostId) : undefined);
+			// One that fails may have used what this refresh replaced, so it is tried again.
+			if (under?.url === host.url && await under.connected) return true;
+			return current() && attempt(host, accountId);
+		};
+		let saved: Awaited<ReturnType<typeof listRemoteHosts>>;
+		try { saved = await listRemoteHosts(); }
+		catch (error) {
+			if (accountId) throw error;
+			if (current()) setListFailed(true);
+			return;
+		}
+		const early = new Map<string, { url: string; connected: Promise<boolean> }>();
+		if (cloudBaseUrl && accountId) {
+			if (!listedRef.current && current()) {
+				// The machines saved here connect while the account's list is read.
+				show(saved);
+				for (const host of saved) early.set(host.hostId, { url: host.url, connected: connect(host) });
+			}
 			try {
 				await aoBridge.remotes.syncAccountHosts(accountId);
 				saved = await listRemoteHosts();
 			} catch { /* Cloud outage must not hide locally paired machines. */ }
 		}
 		if (!current()) return;
+		// Before the disconnects, so a removed machine that connects meanwhile is let go too.
+		track(saved);
 		await Promise.all(connectedHosts().filter((hostId) => !saved.some((host) => host.hostId === hostId)).map(disconnectHost));
 		if (!current()) return;
-		for (const [hostId, url] of savedHostUrls.current) {
-			if (saved.some((host) => host.hostId === hostId && host.url === url)) continue;
-			failedChecks.current.delete(hostId);
-			refusals.current.delete(hostId);
-			retries.current.delete(hostId);
-		}
-		savedHostUrls.current = new Map(saved.map((host) => [host.hostId, host.url]));
+		show(saved);
 		setListed(true);
-		setHosts((previous) => keepUnchangedHosts(previous, saved.map((host): RemoteHost => {
-			const before = previous.find((entry) => entry.hostId === host.hostId && entry.url === host.url);
-			if (before?.status === "connected") return { ...host, status: "connected", ...(before.missedCheck ? { missedCheck: before.missedCheck } : {}) };
-			if (quiet && before?.status === "offline") {
-				return {
-					...host, status: "offline",
-					...(before.wasConnected ? { wasConnected: true } : {}),
-					...(before.cantReach ? { cantReach: true } : {}),
-					...(before.localNotReady ? { localNotReady: true } : {}),
-					...(before.failureReason ? { failureReason: before.failureReason } : {}),
-					...(before.unreachable ? { unreachable: true } : {}),
-					...(before.error ? { error: before.error } : {}),
-				};
-			}
-			return { ...host, status: "connecting", ...(everConnected.current.has(host.hostId) ? { wasConnected: true } : {}) };
-		})));
-		await Promise.all(saved.map((host) => attempt(host, generation, accountId)));
+		await Promise.all(saved.map(connect));
 	}, [attempt, cloudBaseUrl, accountId]);
 
 	const retryFailingNow = useCallback(() => {
@@ -361,20 +411,24 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		if (previousAccount.current !== accountId) {
 			previousAccount.current = accountId;
 			refreshGeneration.current++;
+			connectEpoch.current++;
 			setHosts([]);
 			setListed(false);
+			setListFailed(false);
 			failedChecks.current.clear();
 			refusals.current.clear();
 			everConnected.current.clear();
 			for (const hostId of connectedHosts()) void disconnectHost(hostId);
 		}
 		if (enabled) {
-			void refresh();
+			void refresh({ join: true });
 			return;
 		}
 		refreshGeneration.current++;
+		connectEpoch.current++;
 		setHosts([]);
 		setListed(false);
+		setListFailed(false);
 		retries.current.clear();
 		failedChecks.current.clear();
 		refusals.current.clear();
@@ -419,10 +473,10 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 		return () => window.removeEventListener(HOSTS_CHANGED_EVENT, onChanged);
 	}, [enabled, refresh]);
 	useEffect(() => {
-		if (!enabled || !cloudBaseUrl) return;
+		if (!enabled || !cloudBaseUrl || !accountId) return;
 		const timer = setInterval(() => { if (!document.hidden) void refresh({ quiet: true }); }, ACCOUNT_SYNC_MS);
 		return () => clearInterval(timer);
-	}, [enabled, cloudBaseUrl, refresh]);
+	}, [enabled, cloudBaseUrl, accountId, refresh]);
 
 	const shownLabels = useSyncExternalStore(subscribeConnectedHosts, shownHostLabels);
 	const named = useMemo(() => {
@@ -457,9 +511,8 @@ export function useRemoteHosts(): { hosts: RemoteHost[]; listed: boolean; settle
 	return {
 		hosts: visible,
 		listed: enabled && listed,
-		// Concluded, per the doc comment above. Deliberately mirrors the
-		// `enabled` computation's inputs so the two cannot drift.
-		settled: !remoteHostsEnabled || status === "unauthenticated" || listed,
+		// Concluded, per the doc comment above.
+		settled: !remoteHostsEnabled || listed || (status === "unauthenticated" && listFailed),
 		refresh,
 		retryNow,
 	};

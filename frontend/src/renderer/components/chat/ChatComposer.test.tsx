@@ -1,13 +1,14 @@
 import { upgradeExcerpt } from "../../lib/chat-excerpt-snapshot";
 import { claimArtifactFind, registerArtifactFindRoot } from "../../lib/artifact-find-focus";
 import { CLOUD_CHAT_MESSAGE_BYTES } from "../../../shared/chat-excerpt";
+import * as sessionSwitch from "../../hooks/useSessionSwitchSnap";
 import * as dictationUpgrade from "./DictationUpgradeDialog";
 import { dictationClient } from "../../lib/dictation-client";
 import type { DictationEvent } from "../../../shared/dictation";
 import { appI18n } from "../../i18n/instance";
 import { purgeFileAttachmentsForSession } from "../../hooks/useFileAttachments";
 import { act, cleanup, fireEvent, render as rtlRender, screen, waitFor, within } from "@testing-library/react";
-import type { ReactElement } from "react";
+import type { ReactElement, ReactNode } from "react";
 import userEvent from "@testing-library/user-event";
 import { Activity, Profiler, createRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -16,6 +17,7 @@ import { useUiStore } from "../../stores/ui-store";
 import {
 	ChatComposer,
 	clearFailedInactiveDraftWritesForTest,
+	EarlyTypingSessionContext,
 	pendingDraftFlushCountForTest,
 	type ChatComposerHandle,
 } from "./ChatComposer";
@@ -546,6 +548,54 @@ describe("send keys", () => {
 		));
 	});
 
+	it("adds what was typed while its session was opening to the saved draft", () => {
+		writeChatComposerText("session-1", "draft ");
+		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce((sessionId) => (sessionId === "session-1" ? "hel" : ""));
+		const { field } = renderComposer({ autoFocusKey: "session-1", draftSessionId: "session-1" });
+		expect(document.activeElement).toBe(field);
+		expect(composerWireText(field)).toBe("draft hel");
+	});
+
+	it("keeps what was typed while its session was opening when an approval stands in the editor's place", () => {
+		vi.spyOn(sessionSwitch, "takeEarlyTyping").mockImplementationOnce(() => "hel");
+		const composer = (approval?: ReactNode) => <ChatComposer onSend={vi.fn()} autoFocusKey="approval-session" draftSessionId="approval-session" approval={approval} />;
+		const { rerender, unmount } = render(composer(<button>Approve</button>));
+		rerender(composer());
+		expect(composerWireText(screen.getByLabelText("Message the agent"))).toBe("hel");
+		expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled();
+		unmount();
+		expect(readChatSessionDraft("approval-session").composer.text).toBe("hel");
+	});
+
+	it("gives early typing to the chat on top, and to one that stayed mounted when its switch ends", () => {
+		let end = () => {};
+		vi.spyOn(sessionSwitch, "onSessionSwitchDone").mockImplementation((listener) => { end = listener; return () => {}; });
+		const take = vi.spyOn(sessionSwitch, "takeEarlyTyping").mockReturnValue(undefined);
+		for (const id of ["early-parent", "early-child"]) writeChatComposerText(id, "draft ");
+		const composer = (id: string, session: string | null) => (
+			<EarlyTypingSessionContext.Provider value={session}><ChatComposer onSend={vi.fn()} autoFocusKey={id} draftSessionId={id} /></EarlyTypingSessionContext.Provider>
+		);
+		render(<>{composer("early-parent", null)}{composer("early-child", "early-parent")}</>);
+		const [parent, child] = screen.getAllByLabelText("Message the agent");
+		child.blur();
+		end();
+		expect(document.activeElement).not.toBe(child);
+
+		take.mockImplementation((id) => (id === "early-parent" ? "hel" : undefined));
+		act(() => end());
+		expect(document.activeElement).toBe(child);
+		expect([composerWireText(parent), composerWireText(child)]).toEqual(["draft ", "draft hel"]);
+
+		const other = document.body.appendChild(document.createElement("input"));
+		other.focus();
+		act(() => end());
+		expect(document.activeElement).toBe(other);
+		expect(child.contains(window.getSelection()!.anchorNode)).toBe(false);
+		expect(composerWireText(child)).toBe("draft helhel");
+		other.remove();
+		vi.restoreAllMocks();
+	});
+
 	it("focuses the message field when the chat composer opens", () => {
 		const { field } = renderComposer({ autoFocusKey: "session-1" });
 		expect(document.activeElement).toBe(field);
@@ -1013,8 +1063,9 @@ describe("send keys", () => {
 	it("persists a trailing-whitespace edit made after restoring a session draft", async () => {
 		const sessionId = "composer-trailing-whitespace";
 		writeChatComposerText(sessionId, "restored draft");
+		const onDraftInput = vi.fn();
 		const firstView = render(
-			<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} />,
+			<ChatComposer onSend={vi.fn()} onDraftInput={onDraftInput} draftSessionId={sessionId} />,
 		);
 		const field = screen.getByLabelText("Message the agent");
 		await waitFor(() => expect(composerWireText(field)).toBe("restored draft"));
@@ -1023,6 +1074,7 @@ describe("send keys", () => {
 		await waitFor(() =>
 			expect(readChatSessionDraft(sessionId).composer.text).toBe("restored draft "),
 		);
+		expect(onDraftInput).toHaveBeenCalledWith("restored draft ", expect.anything(), true);
 		firstView.unmount();
 
 		render(<ChatComposer onSend={vi.fn()} draftSessionId={sessionId} />);
@@ -4812,6 +4864,8 @@ describe("sending a dictated message", () => {
 		const view = render(<ChatComposer onSend={vi.fn()} />);
 		try {
 			await userEvent.click(screen.getByRole("button", { name: /^Dictate$/ }));
+			expect(screen.getByText("Starting…")).toBeInTheDocument();
+			expect(screen.queryByText("Start speaking")).not.toBeInTheDocument();
 			act(() => { for (const listener of listeners) listener({ type: "listening" }); });
 			expect(screen.getByText("Start speaking")).toBeInTheDocument();
 			await userEvent.click(screen.getByRole("button", { name: "Stop dictation" }));
@@ -5187,10 +5241,13 @@ describe("queue hint while a send waits for its turn", () => {
 
 describe("fresh sessions", () => {
 	it("stages /clear, permits cancellation, and keeps the reset on its next delivery", async () => {
-		const { field, onSend } = renderComposer({ freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
+		const onDraftInput = vi.fn();
+		const { field, onSend } = renderComposer({ onDraftInput, freshSessionEnabled: true, draftSessionId: "clear-composer", promptSuggestion: { id: "old-context", text: "Remember the old secret" } });
 		await typeInComposer(field, "/clear");
+		fireEvent.keyDown(field, { key: "Escape" });
 		fireEvent.keyDown(field, { key: "Enter" });
 		await screen.findByText("Your next message starts a fresh session.");
+		expect(onDraftInput).toHaveBeenLastCalledWith("", 0);
 		expect(onSend).not.toHaveBeenCalled();
 		expect(screen.queryByText("Remember the old secret")).not.toBeInTheDocument();
 		fireEvent.click(screen.getByRole("button", { name: "Keep the current session" }));
@@ -5827,7 +5884,7 @@ describe("post-paint snapshot deferral", () => {
 				vi.advanceTimersByTime(0);
 			});
 			expect(onDraftInput).toHaveBeenCalledTimes(1);
-			expect(onDraftInput).toHaveBeenCalledWith("hi", 2);
+			expect(onDraftInput).toHaveBeenCalledWith("hi", 2, false);
 		} finally {
 			rafSpy.mockRestore();
 			cancelSpy.mockRestore();
@@ -5857,7 +5914,7 @@ describe("post-paint snapshot deferral", () => {
 			await act(async () => {
 				fireEvent.keyDown(field, { key: "Enter" });
 			});
-			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length);
+			expect(onDraftInput).toHaveBeenCalledWith("instant send", "instant send".length, false);
 			expect(onSend).toHaveBeenCalledTimes(1);
 			expect(onSend.mock.calls[0]?.[0]).toBe("instant send");
 		} finally {

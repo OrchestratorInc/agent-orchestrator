@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
+	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/gen"
 	"github.com/aoagents/agent-orchestrator/backend/internal/storage/sqlite/sqlitetest"
 )
@@ -95,25 +96,106 @@ func TestVerifiedAuthenticationTurnLookupSearchesOnlyTurnCompletedArchiveRows(t 
 		t.Fatalf("open raw sqlite: %v", err)
 	}
 	t.Cleanup(func() { _ = raw.Close() })
-	recorder := &planRecorder{DBTX: raw, t: t}
-	turn, err := gen.New(recorder).SelectVerifiedAuthenticationTurn(ctx, gen.SelectVerifiedAuthenticationTurnParams{
-		ConversationID: conversation.ID,
-		Generation:     "gen-1",
-		ProviderTurnID: "provider-turn",
-		AfterAt:        sql.NullTime{Time: histClock, Valid: true},
-	})
-	if err != nil {
-		t.Fatalf("select verified authentication turn: %v", err)
-	}
-	if turn.ProviderTurnID != "provider-turn" {
-		t.Fatalf("verified turn = %+v, want provider-turn", turn)
-	}
+	for _, tc := range []struct{ name, generation, turn string }{
+		{"startup", "", ""},
+		{"projection", "gen-1", "provider-turn"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			recorder := &planRecorder{DBTX: raw, t: t}
+			turn, err := gen.New(recorder).SelectVerifiedAuthenticationTurn(ctx, gen.SelectVerifiedAuthenticationTurnParams{
+				ConversationID: conversation.ID,
+				Generation:     tc.generation,
+				ProviderTurnID: tc.turn,
+				AfterAt:        sql.NullTime{Time: histClock, Valid: true},
+			})
+			if err != nil {
+				t.Fatalf("select verified authentication turn: %v", err)
+			}
+			if turn.ProviderTurnID != "provider-turn" {
+				t.Fatalf("verified turn = %+v, want provider-turn", turn)
+			}
 
-	plan := strings.Join(recorder.plans, "\n")
-	if !strings.Contains(plan, "USING INDEX idx_conversation_provider_events_turn_completed (branch_id=?)") {
-		t.Errorf("archive lookup does not search the turn.completed index:\n%s", plan)
+			plan := strings.Join(recorder.plans, "\n")
+			if !strings.Contains(plan, "idx_conversation_turns_auth_completed") || strings.Contains(plan, "TEMP B-TREE FOR ORDER BY") {
+				t.Errorf("authentication recovery must visit newest eligible turns first:\n%s", plan)
+			}
+			if !strings.Contains(plan, "USING INDEX idx_conversation_provider_events_turn_completed (branch_id=?)") {
+				t.Errorf("archive lookup does not search the turn.completed index:\n%s", plan)
+			}
+			if strings.Contains(plan, "idx_conversation_provider_events_branch") || strings.Contains(plan, "SCAN e") {
+				t.Errorf("archive lookup walks the branch's whole provider-event archive:\n%s", plan)
+			}
+		})
 	}
-	if strings.Contains(plan, "idx_conversation_provider_events_branch") || strings.Contains(plan, "SCAN e") {
-		t.Errorf("archive lookup walks the branch's whole provider-event archive:\n%s", plan)
+}
+
+func TestAuthenticationRecoveryAfterRestartWithLongHistory(t *testing.T) {
+	ctx := t.Context()
+	dir := t.TempDir()
+	s, err := sqlitetest.Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seedProject(t, s, "auth")
+	record := sampleRecord("auth")
+	record.Mode = domain.SessionModeChat
+	session, err := s.CreateSession(ctx, record)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conv, err := s.CreateConversation(ctx, "long", domain.ConversationScopeSession, "auth", session.ID, histClock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ClaimChatControllerGeneration(ctx, session.ID, "gen-1"); err != nil {
+		t.Fatal(err)
+	}
+	failure := histClock.Add(time.Second)
+	if err := s.RecordAccount(ctx, conv.ID, domain.ConversationAccount{ReauthRequiredAt: &failure, ReauthReason: "expired"}, failure); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite", "file:"+filepath.Join(dir, "ao.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close() }()
+	start := failure.Add(time.Second)
+	end := start.Add(time.Second)
+	_, err = db.ExecContext(ctx, `WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<3000)
+		INSERT INTO conversation_turns (id,conversation_id,branch_id,handled_by_session_id,controller_generation,provider_turn_id,state,requested_at,started_at,completed_at)
+		SELECT 'turn-'||i,id,active_branch_id,current_session_id,'gen-1','provider-'||i,'completed',?1,?1,?2 FROM conversations,n WHERE id=?3`, start, end, conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(ctx, `INSERT INTO conversation_provider_events (conversation_id,branch_id,session_id,provider_event_id,method,payload_json,received_at)
+		SELECT conversation_id,branch_id,handled_by_session_id,id,'turn.completed',json_object('providerTurnId',provider_turn_id,'turnState','completed','providerConversationId','child'),completed_at
+		FROM conversation_turns WHERE conversation_id=?`, conv.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err = sqlite.OpenPreMigrated(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = s.Close() }()
+	for _, verified := range []bool{false, true} {
+		if verified {
+			if _, err := db.ExecContext(ctx, `UPDATE conversation_provider_events SET payload_json=json_remove(payload_json,'$.providerConversationId') WHERE provider_event_id='turn-3000'`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		recovery, cancel := context.WithTimeout(ctx, 10*time.Second)
+		snapshot, err := s.LoadConversationSnapshotPage(recovery, conv.ID, 0, 1)
+		cancel()
+		if err != nil {
+			t.Fatal(err)
+		}
+		account := snapshot.Conversation.Account
+		if account == nil || (account.ReauthRequiredAt == nil) != verified || (verified && (account.AuthVerifiedAt == nil || !account.AuthVerifiedAt.Equal(end))) {
+			t.Fatalf("verified=%t account=%+v", verified, account)
+		}
 	}
 }

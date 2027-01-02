@@ -207,15 +207,80 @@ func TestCreateOwnedProjectWithAndWithoutRepos(t *testing.T) {
 	}
 	site := f.repo(t, "site")
 	// Another name (orchestrator names are unique) whose id clashes with the first's.
-	full, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs-bot"), Repos: []project.AddRepoInput{{Path: f.repo(t, "docs")}, {Path: site}}})
+	docs := f.repo(t, "docs")
+	origin := "https://demo:secret@example.com/docs.git?key=secret"
+	gitIn(t, docs, "remote", "set-url", "origin", origin)
+	full, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs-bot"), Repos: []project.AddRepoInput{{Path: docs}, {Path: site}}})
 	if err != nil {
 		t.Fatalf("create project with repos: %v", err)
 	}
-	if full.ID != "docs-bot-2" || len(full.WorkspaceRepos) != 2 || full.Repo != "https://example.com/docs.git" {
+	if full.ID != "docs-bot-2" || len(full.WorkspaceRepos) != 2 || full.Repo != "https://example.com/docs.git" || full.WorkspaceRepos[0].Repo != full.Repo {
 		t.Fatalf("project = %+v, want a second id, two repos and the first repo's origin", full)
+	}
+	if strings.TrimSpace(gitIn(t, docs, "remote", "get-url", "origin")) != origin {
+		t.Fatal("reading the origin changed the checkout")
 	}
 	if status := gitIn(t, full.Path, "status", "--porcelain"); status != "" {
 		t.Fatalf("owned root git status = %q, want clean", status)
+	}
+}
+
+func useGitConfig(t *testing.T, config string) {
+	t.Helper()
+	for _, key := range []string{"GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "EMAIL"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "gitconfig")
+	if err := os.WriteFile(path, []byte(config), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", path)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+}
+
+func TestWorkspaceCommitsWorkWithoutAGitIdentity(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name, config, want string
+	}{
+		// useConfigOnly stops git guessing an identity from the machine's hostname.
+		{"no identity", "[user]\n\tuseConfigOnly = true\n", "Agent Orchestrator <ao@example.com>"},
+		{"the user's identity", "[user]\n\tname = Demo User\n\temail = demo@example.com\n", "Demo User <demo@example.com>"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newRepoFixture(t)
+			site := f.repo(t, "site")
+			parent := gitRepoWithCommitNoOrigin(t, filepath.Join(f.src, "web"))
+			gitRepoWithCommit(t, filepath.Join(parent, "api"))
+			useGitConfig(t, tc.config)
+			wantLatest := func(root, subject string) {
+				t.Helper()
+				got := strings.TrimSpace(gitIn(t, root, "log", "-1", "--format=%an <%ae>|%cn <%ce>|%s"))
+				if want := tc.want + "|" + tc.want + "|" + subject; got != want {
+					t.Fatalf("latest commit = %q, want %q", got, want)
+				}
+			}
+
+			owned, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Docs bot"), Repos: []project.AddRepoInput{}})
+			if err != nil {
+				t.Errorf("create project root: %v", err)
+			} else {
+				wantLatest(owned.Path, "chore: initialize AO workspace root")
+				if _, err := f.mgr.AddRepo(ctx, owned.ID, project.AddRepoInput{Path: site}); err != nil {
+					t.Errorf("add repo: %v", err)
+				} else {
+					wantLatest(owned.Path, "chore: configure Orchestrator workspace ignores")
+				}
+			}
+			if _, err := f.mgr.Add(ctx, project.AddInput{Path: parent, ProjectID: ptr("web"), AsWorkspace: true}); err != nil {
+				t.Errorf("adopt existing parent: %v", err)
+			} else {
+				wantLatest(parent, "chore: configure Orchestrator workspace ignores")
+			}
+		})
 	}
 }
 
@@ -711,7 +776,7 @@ func TestNewOrchestratorStartsWithItsTemplateRulesAndAMorningBrief(t *testing.T)
 	}
 }
 
-func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
+func TestObjectiveChangeKeepsItsSetupAndClearingRemovesIt(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
 	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web")}); err != nil {
@@ -738,21 +803,30 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	}
 	// General's settings, read before the objective changes and saved after.
 	stale := row.Config
-	if got := set(project.SetIdentityInput{Objective: ptr("B")}); got.PRWatch || got.ObjectiveRules != "" {
-		t.Fatalf("after an objective edit = %+v", got)
+	told := 0
+	f.mgr.OnObjectiveChange(func() { told++ })
+	if got := set(project.SetIdentityInput{Objective: ptr("B")}); !got.PRWatch || got.ObjectiveRules != "- a" || got.ObjectiveRulesFor != "A" || told != 1 {
+		t.Fatalf("after an objective edit = %+v, told %d times", got, told)
+	}
+	view, _, err := f.mgr.Identity(ctx, "web")
+	if err != nil || !view.ObjectiveRulesStale {
+		t.Fatalf("view after an objective edit = %+v, %v", view, err)
+	}
+	if got := set(project.SetIdentityInput{Objective: ptr("")}); got.PRWatch || got.ObjectiveRules != "" || told != 1 {
+		t.Fatalf("after the objective was cleared = %+v, told %d times", got, told)
 	}
 	row, _, err = f.store.GetProject(ctx, "web")
 	if err != nil || len(row.Config.Routines) != 0 {
-		t.Fatalf("old brief = %+v, %v", row.Config.Routines, err)
+		t.Fatalf("brief after clearing = %+v, %v", row.Config.Routines, err)
 	}
 	if _, err := f.mgr.UpdateSettings(ctx, "web", project.UpdateSettingsInput{DisplayName: row.DisplayName, Config: stale}); err != nil {
 		t.Fatal(err)
 	}
 	row, _, err = f.store.GetProject(ctx, "web")
 	if err != nil || len(row.Config.Routines) != 0 {
-		t.Fatalf("a settings save prepared before the objective changed brought back = %+v, %v", row.Config.Routines, err)
+		t.Fatalf("a settings save prepared before the objective was cleared brought back = %+v, %v", row.Config.Routines, err)
 	}
-	if got := set(project.SetIdentityInput{ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
+	if got := set(project.SetIdentityInput{Objective: ptr("B"), ObjectiveRules: ptr("- b")}); got.ObjectiveRules != "- b" {
 		t.Fatalf("after the rules were rewritten = %+v", got)
 	}
 	if got := set(project.SetIdentityInput{Objective: ptr("")}); got.ObjectiveRules != "" {
@@ -760,29 +834,116 @@ func TestObjectiveChangeClearsDerivedSettings(t *testing.T) {
 	}
 }
 
-func TestPRWatchLimitIsSetOnAskAndResetWithTheObjective(t *testing.T) {
+func TestAPRWatchLimitFromAnOlderClientIsIgnored(t *testing.T) {
 	ctx := context.Background()
 	f := newRepoFixture(t)
 	if _, err := f.mgr.Add(ctx, project.AddInput{Path: f.repo(t, "web"), ProjectID: ptr("web"), Name: ptr("Web")}); err != nil {
 		t.Fatal(err)
 	}
-	limit := func(n int) *int { return &n }
-	if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(10)}); err == nil {
-		t.Fatal("a limit was set without an objective")
-	}
-	p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Test my PRs."), PRWatch: boolPtr(true)})
-	if err != nil || p.Identity.PRWatchLimit != domain.DefaultPRWatchLimit {
-		t.Fatalf("default limit = %+v, %v", p.Identity, err)
-	}
-	for _, bad := range []int{0, -1, domain.MaxWatchedPRs + 1} {
-		if _, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(bad)}); err == nil {
-			t.Fatalf("limit %d was accepted", bad)
+	for _, limit := range []int{-1, 12, 51} {
+		p, err := f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Test my PRs."), PRWatch: new(true), PRWatchLimit: &limit})
+		if err != nil || !p.Identity.PRWatch || p.Identity.PRWatchLimit != 0 {
+			t.Fatalf("limit %d: %+v, %v", limit, p.Identity, err)
 		}
 	}
-	if p, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{PRWatchLimit: limit(domain.MaxWatchedPRs)}); err != nil || p.Identity.PRWatchLimit != domain.MaxWatchedPRs {
-		t.Fatalf("raised limit = %+v, %v", p.Identity, err)
+}
+
+func TestEmptyCloneWorkspaceBeforeAndAfterFirstCommit(t *testing.T) {
+	ctx := t.Context()
+	f := newRepoFixture(t)
+	gitIn(t, f.src, "init", "--bare", "-b", "trunk", "empty.git")
+	gitIn(t, f.src, "clone", "empty.git", "child")
+	child := filepath.Join(f.src, "child")
+	gitIn(t, child, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	p, err := f.mgr.Add(ctx, project.AddInput{Name: ptr("Demo"), Repos: []project.AddRepoInput{}})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if p, err = f.mgr.SetIdentity(ctx, "web", project.SetIdentityInput{Objective: ptr("Review PRs."), PRWatch: boolPtr(true)}); err != nil || p.Identity.PRWatchLimit != domain.DefaultPRWatchLimit {
-		t.Fatalf("a new objective should start from the default limit: %+v, %v", p.Identity, err)
+	if _, err := f.mgr.AddRepo(ctx, p.ID, project.AddRepoInput{Path: child}); err != nil {
+		t.Fatal(err)
+	}
+	repos, err := f.store.ListWorkspaceRepos(ctx, string(p.ID))
+	if err != nil || len(repos) != 1 || repos[0].DefaultBranch != "trunk" {
+		t.Fatalf("registered repos = %+v, %v", repos, err)
+	}
+	ws, err := gitworktree.New(gitworktree.Options{ManagedRoot: t.TempDir(), RepoResolver: gitworktree.StaticRepoResolver{p.ID: p.Path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spawn := func(id string) ports.WorkspaceProjectInfo {
+		t.Helper()
+		base, err := ws.ResolveDefaultBranch(ctx, child, repos[0].DefaultBranch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err := ws.CreateWorkspaceProject(ctx, ports.WorkspaceProjectConfig{
+			ProjectID: p.ID, SessionID: domain.SessionID(id), Kind: domain.KindWorker, Branch: "ao/" + id, RootRepoPath: p.Path, FreshBranch: true,
+			Repos: []ports.WorkspaceProjectRepoConfig{{Name: "child", RelativePath: "child", RepoPath: child, BaseRef: base.BaseRef}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return info
+	}
+	first := spawn("first")
+	wt := first.Worktrees[1]
+	if wt.BaseSHA != "" || wt.CreationSHA != ports.UnbornCreationSHA || strings.TrimSpace(gitIn(t, wt.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/first" {
+		t.Fatalf("empty worktree = %+v", wt)
+	}
+	if spawn("first").Worktrees[1].Path != wt.Path || gitIn(t, child, "for-each-ref") != "" || strings.TrimSpace(gitIn(t, child, "symbolic-ref", "HEAD")) != "refs/heads/trunk" {
+		t.Fatal("reopening changed the empty checkout")
+	}
+	restore := func(row ports.WorkspaceRepoInfo) {
+		t.Helper()
+		_, err := ws.Restore(ctx, ports.WorkspaceConfig{
+			ProjectID: p.ID, SessionID: row.SessionID, Branch: row.Branch, RepoPath: child, Path: row.Path, RestoreUnborn: row.CreationSHA == ports.UnbornCreationSHA,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	gitIn(t, child, "worktree", "remove", wt.Path)
+	restore(wt)
+	if gitIn(t, child, "for-each-ref") != "" || strings.TrimSpace(gitIn(t, wt.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/first" {
+		t.Fatal("restoring an empty worktree changed its branch or created a ref")
+	}
+	commitFile := func(dir, file string) string {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gitIn(t, dir, "add", file)
+		gitIn(t, dir, "commit", "-m", "Add "+file)
+		return strings.TrimSpace(gitIn(t, dir, "rev-parse", "HEAD"))
+	}
+	commit := commitFile(wt.Path, "session.txt")
+	if err := ws.ForceDestroy(ctx, ports.WorkspaceInfo{RepoPath: child, Path: wt.Path, Branch: wt.Branch, SessionID: wt.SessionID, ProjectID: p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	independent := spawn("independent").Worktrees[1]
+	restore(wt)
+	if independent.BaseSHA != "" || strings.TrimSpace(gitIn(t, child, "for-each-ref", "--format=%(refname)")) != "refs/heads/ao/first" || gitIn(t, wt.Path, "show", "HEAD:session.txt") != "session.txt" {
+		t.Fatalf("new workspace reused or changed another session's history: %+v", independent)
+	}
+	gitIn(t, child, "worktree", "remove", independent.Path)
+	source := commitFile(child, "source.txt")
+	restore(independent)
+	if strings.TrimSpace(gitIn(t, independent.Path, "symbolic-ref", "HEAD")) != "refs/heads/ao/independent" || gitIn(t, independent.Path, "ls-files") != "" || gitIn(t, child, "for-each-ref", "refs/heads/ao/independent") != "" {
+		t.Fatal("restoring an empty session took the later source commit")
+	}
+	if next := spawn("second").Worktrees[1]; next.BaseSHA != source || gitIn(t, next.Path, "show", "HEAD:source.txt") != "source.txt" || strings.TrimSpace(gitIn(t, wt.Path, "rev-parse", "HEAD")) != commit {
+		t.Fatalf("new workspace missed the user's first commit or changed session history: %+v", next)
+	}
+	gitIn(t, child, "worktree", "remove", wt.Path)
+	gitIn(t, child, "remote", "add", "upstream", "../empty.git")
+	gitIn(t, child, "config", "checkout.defaultRemote", "upstream")
+	gitIn(t, child, "update-ref", "refs/remotes/upstream/ao/first", commit)
+	gitIn(t, child, "branch", "-D", wt.Branch)
+	restore(wt)
+	if strings.TrimSpace(gitIn(t, wt.Path, "rev-parse", "HEAD")) != commit {
+		t.Fatal("restore missed the session's tracking ref")
+	}
+	if gitIn(t, filepath.Join(f.src, "empty.git"), "for-each-ref") != "" {
+		t.Fatal("remote changed")
 	}
 }

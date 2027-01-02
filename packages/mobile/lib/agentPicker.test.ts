@@ -76,10 +76,10 @@ describe("statusLabel", () => {
 });
 
 describe("rankAgents", () => {
-	it("keeps an agent that cannot start sessions listed but never offers or preselects it", () => {
+	it.each(["configured", "unauthorized"] as const)("keeps an agent that cannot start sessions listed but never offers or preselects it when %s", (authStatus) => {
 		const c = catalog({
 			supported: [agent("freebuff", "Freebuff")],
-			installed: [{ id: "freebuff", label: "Freebuff", authStatus: "configured" }],
+			installed: [{ id: "freebuff", label: "Freebuff", authStatus }],
 		});
 		const ranked = rankAgents(c);
 		expect(ranked).toMatchObject([{ id: "freebuff", selectable: false, status: "Can't start yet" }]);
