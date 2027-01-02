@@ -1,7 +1,7 @@
 import { nextArtifactRequestKey } from "../lib/artifact-requests";
 import { trackOpenArtifact } from "../lib/open-artifact";
 import { recordArtifactOpened } from "../lib/opened-artifacts";
-import { createContext, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, Fragment, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -18,6 +18,7 @@ import { useCloudMeUserId } from "../hooks/useCloudMeUserId";
 import { CloudArtifactAccessError, sessionArtifactFileQueryOptions, type ArtifactSave } from "../hooks/useSessionWorkspaceFiles";
 import { cloudSessionsQueryKey } from "../hooks/useWorkspaceQuery";
 import { isMarkdownFilePath } from "../lib/markdown-frontmatter";
+import { isBoardPath } from "../../../../packages/shared/artifacts/artifact-names";
 import { isSheetPath } from "../lib/sheet-file";
 import { isSlideDeckPath } from "../lib/slide-deck";
 import type { ArtifactMenuAction, ArtifactMenuActions } from "../lib/artifact-menu";
@@ -70,6 +71,8 @@ import { BrowserIcon } from "./icons";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { GridSpacer, useVirtualGridRows } from "../hooks/useVirtualGridRows";
 import { artifactRenameContext, listArtifactPaths, type ListedArtifactPaths } from "../lib/artifact-note-paths";
+
+const BoardFileView = lazy(() => import("./BoardFileView").then((module) => ({ default: module.BoardFileView })));
 
 export type ArtifactOpenRequest = { feedback?: boolean; key: number; path: string };
 
@@ -695,6 +698,7 @@ type LocalArtifactPageProps = { artifact: SessionArtifact; page: string; readOnl
 function LocalArtifactPage(props: LocalArtifactPageProps) {
 	const { artifact } = props;
 	if (isSheetPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES) return <LocalSheet {...props} />;
+	if (isBoardPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES) return <LocalBoard {...props} />;
 	return isSlideDeckPath(artifact.path) && artifact.size <= MAX_ARTIFACT_SOURCE_BYTES ? <LocalSlideDeck {...props} /> : <LocalHtmlPage {...props} />;
 }
 
@@ -720,6 +724,18 @@ function LocalSheet(props: LocalArtifactPageProps) {
 	const onPage = useArtifactBar()?.setSheetPage;
 	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
 	return <SheetFileView name={artifactTitle(artifact.name)} onPage={onPage} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />;
+}
+
+/** Whiteboards are part of the More Artifacts preview too. */
+function LocalBoard(props: LocalArtifactPageProps) {
+	const { artifact, page, readOnly, sessionId, toolbarHost } = props;
+	const onPage = useArtifactBar()?.setSheetPage;
+	if (!useMoreArtifacts()) return <LocalHtmlPage {...props} />;
+	return (
+		<Suspense fallback={null}>
+			<BoardFileView name={artifactTitle(artifact.name)} onPage={onPage} owner={{ sessionId, path: artifact.path }} page={page} path={artifact.path} rawUrl={artifact.rawUrl} readOnly={readOnly} revision={artifact.updatedAt} sessionId={sessionId} toolbarHost={toolbarHost} />
+		</Suspense>
+	);
 }
 
 /** Paths each tracked file was renamed from, so a path one file left is not taken for another's. */
@@ -1102,7 +1118,7 @@ export function SessionArtifactsView({
 	// Only while the deck is on screen as slides: its source, an earlier version, a deck too large to edit, or one whose slides can't be
 	// found shows as a plain page, with the usual zoom bar.
 	const showsSlides = moreArtifacts && !cloud && !remote && barSlides && Boolean(selected && isSlideDeckPath(selected.path));
-	const showsSheet = moreArtifacts && !cloud && !remote && !barSheetPage && Boolean(selected && isSheetPath(selected.path) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
+	const showsSheet = moreArtifacts && !cloud && !remote && !barSheetPage && Boolean(selected && (isSheetPath(selected.path) || isBoardPath(selected.path)) && selected.size <= MAX_ARTIFACT_SOURCE_BYTES);
 	const publishOff = moreArtifacts && Boolean(selected && isSlidesOrSheet(selected.path));
 	const artifactRow = (artifact: SessionArtifact): ArtifactRow => {
 		const hostLink = hostId ? findHostShareLink(hostShareLinks, hostId, session.id, artifact) : undefined;
@@ -1221,8 +1237,8 @@ export function SessionArtifactsView({
 		const noFeedback = !selected.registered;
 		// Comment mode is only for files where it picks something; selecting text or lines needs no mode.
 		const fullscreenLabel = t(onClose ? "common.close" : fullscreen ? "common.returnToPanel" : "common.maximize");
-		// A sheet's cells are drawn by the app: there is no page to pick from.
-		const localCommentButton = !showsSheet && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
+		// A sheet's cells are drawn by the app: there is no page to pick from. A board picks its own items.
+		const localCommentButton = (!showsSheet || isBoardPath(selected.path)) && commentsKind !== null && localCommentsPickable(selected.path) && !noFeedback && !editingFile && previewVersion === null && !showingHtmlSource;
 		// Its tools are in the bar, which stays for them.
 		const writesDocument = moreArtifacts && !cloud && !remote && isMarkdownFilePath(selected.path) && selected.size <= MAX_ARTIFACT_TEXT_BYTES && owner && !archived && !editingFile && previewVersion === null;
 		return (

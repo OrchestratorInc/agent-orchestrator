@@ -8948,7 +8948,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
 		if !v2Orchestrator && m.moreArtifactsEnabled(ctx) {
-			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt, sheetsPrompt, docsPrompt)
+			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt, sheetsPrompt, boardsPrompt, docsPrompt)
 		}
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
@@ -9259,6 +9259,11 @@ const slidesPrompt = "## Slides\n\n" +
 const sheetsPrompt = "## Sheets\n\n" +
 	"When the user asks for a spreadsheet, a budget, a tracker or a table with formulas, read the `commands/sheets.md` guide and write it as one `<name>.sheet.html` artifact: the user sees it as a spreadsheet and edits it by hand. " +
 	"Make an Excel or CSV file only when they ask for that format."
+
+// boardsPrompt is added while the More Artifacts preview is on.
+const boardsPrompt = "## Whiteboards\n\n" +
+	"When the user asks for a whiteboard, a planning board, a brainstorm, or an architecture or flow diagram as a file of its own, read the `commands/boards.md` guide and write it as one `<name>.board.html` artifact: the user sees it as a board and moves and edits its items by hand. " +
+	"A small diagram inside a document or a chat reply stays where it is."
 
 // SetMoreArtifactsEnabled supplies the More Artifacts preview switch. Sessions
 // already running keep the instructions they started with.

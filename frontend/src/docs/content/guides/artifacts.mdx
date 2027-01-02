@@ -47,6 +47,10 @@ With Developer mode on, **Artifacts v2** in Settings > General makes decks edita
 
 With **Artifacts v2** on and `ffmpeg` installed, the computer running the session makes a lighter copy of each heavy video an agent adds, and the viewer plays that for smoother playback. The original file is never changed, and it plays until the copy is ready. Videos over 500 MB, and ones added before you turned this on, play as they are. The setting belongs to each computer: for a session on another machine, that machine's own setting counts.
 
+### Whiteboards (preview)
+
+**Artifacts v2** also adds whiteboards. Ask an agent in a new session for a whiteboard, a planning board or a diagram to edit, and it writes one `.board.html` file. The viewer shows it as an endless board with its tools at the bottom: sticky notes, shapes, text, arrows, a pen, sections and pictures. Drag to move things, and drag from an item's edge to connect it; arrows follow what they join, and the end of a selected arrow can be dragged to another item. Double-click to write. Copy and paste work between boards too. With the keyboard, Tab goes from item to item, Enter selects or edits, and the arrow keys move. Each change is saved as you make it, and Ctrl+Z (Cmd+Z on macOS) undoes your own, not the agent's. If the agent changes the board at the same time, both changes are kept unless they are to the same item. To comment on one item, choose **Comment on part of this file** in the header, then click it. Whiteboards from cloud sessions and other machines show as an ordinary page.
+
 **Open in session** jumps to the session that made it. The artifact's menu offers **Publish**, **Show in** your file manager, **Open in browser**, **Copy contents** (or **Copy as Markdown**), **Download**, and **Delete artifact**. For your own Markdown and HTML files it also offers **Add to GitHub issue**. **Comments** lets you comment on part of a file and **Send to agent** delivers the thread to the agent that made it.
 
 Orchestrator records a new version each time you or the agent edits or overwrites a registered file. Open **Version history** to view an earlier version, then choose **Restore this version** to bring it back. Renaming a registered file keeps its history and share link.
@@ -62,7 +66,7 @@ Publishing needs you to be signed in to Orchestrator, and only the person who st
 
 A published HTML page takes the images and other files it uses from its own folder; the share popover lists any it left out. Free plans limit how many links can be active at once. See [Cloud sessions: artifacts](/guides/cloud#artifacts) for what a shared page can include.
 
-While **Artifacts v2** is on, slides and sheets cannot be published from the desktop app or by an agent on your computer, because a link has no viewer for them yet. An agent in a Cloud session can still publish them, and the link shows them as an ordinary page. You can still unpublish one that already has a link.
+While **Artifacts v2** is on, slides, sheets and whiteboards cannot be published from the desktop app or by an agent on your computer, because a link has no viewer for them yet. An agent in a Cloud session can still publish them, and the link shows them as an ordinary page. You can still unpublish one that already has a link.
 
 An agent can publish a private link with `ao artifact share <path>` only when you ask for one. Only you can make it public or share it with people.
 

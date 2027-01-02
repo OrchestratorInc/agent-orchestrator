@@ -16,9 +16,13 @@ export function isSheetPath(path: string): boolean {
 	return /\.sheet\.html?$/i.test(path);
 }
 
+export function isBoardPath(path: string): boolean {
+	return /\.board\.html?$/i.test(path);
+}
+
 /** Published links have no viewer for these yet, so they are not published. */
 export function isSlidesOrSheet(path: string): boolean {
-	return isSlideDeckPath(path) || isSheetPath(path);
+	return isSlideDeckPath(path) || isSheetPath(path) || isBoardPath(path);
 }
 
 const CODE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|bash|zsh|sql|css|scss|diff|patch)$/i;

@@ -61,9 +61,9 @@ func IsPage(name string) bool {
 }
 
 // SlidesOrSheetMessage says why a file IsSlidesOrSheet names is not published.
-const SlidesOrSheetMessage = "slides and sheets can't be published yet"
+const SlidesOrSheetMessage = "slides, sheets and whiteboards can't be published yet"
 
-var slidesOrSheetPattern = regexp.MustCompile(`(?i)\.(slides|sheet)\.html?$`)
+var slidesOrSheetPattern = regexp.MustCompile(`(?i)\.(slides|sheet|board)\.html?$`)
 
 // IsSlidesOrSheet reports whether a file is one published links have no viewer for yet.
 func IsSlidesOrSheet(name string) bool { return slidesOrSheetPattern.MatchString(name) }

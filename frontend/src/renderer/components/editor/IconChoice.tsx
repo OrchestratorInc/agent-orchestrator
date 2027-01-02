@@ -9,10 +9,12 @@ export type IconOption<T extends string> = { value: T; icon: ReactNode; label: s
  * and opens them in a row, the current one pressed. For alignment, corners,
  * shapes and sizes, anything a picture says better than a word.
  */
-export function IconChoice<T extends string>({ label, onPick, options, side = "top", trigger, value }: {
+export function IconChoice<T extends string>({ label, onPick, options, pressed, side = "top", trigger, value }: {
 	label: string;
 	onPick: (value: T) => void;
 	options: readonly IconOption<T>[];
+	/** For a choice that is itself a tool: whether that tool is the one in use. */
+	pressed?: boolean;
 	side?: "top" | "bottom";
 	/** The trigger's picture when no option is current, or always for a tool that adds rather than sets. */
 	trigger?: ReactNode;
@@ -23,7 +25,7 @@ export function IconChoice<T extends string>({ label, onPick, options, side = "t
 	return (
 		<Popover onOpenChange={setOpen} open={open}>
 			<PopoverTrigger asChild>
-				<EditorTool label={label} menu side={side}>{trigger ?? current?.icon ?? options[0]?.icon}</EditorTool>
+				<EditorTool label={label} menu pressed={pressed} side={side}>{trigger ?? current?.icon ?? options[0]?.icon}</EditorTool>
 			</PopoverTrigger>
 			<PopoverContent
 				align="start"
