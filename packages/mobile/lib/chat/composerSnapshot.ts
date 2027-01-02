@@ -19,6 +19,7 @@ export function composerSnapshotKey(snapshot: ConversationSnapshot, openingTurnI
 		snapshot.usage,
 		snapshot.rateLimits,
 		snapshot.capabilities,
+		snapshot.supportsSteerExcerpts,
 		snapshot.settings,
 		snapshot.modelReroute,
 		snapshot.harness,

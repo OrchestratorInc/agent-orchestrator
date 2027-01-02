@@ -21,11 +21,12 @@ import {
 	type CardQuestion, type InputAnswers,
 } from "./orchestratorQuestion";
 import { ReplyBubble } from "./ReplyBubbles";
+import { reviewOffer } from "./reviewQuestion";
 import { SettledQuestion } from "./SettledQuestion";
 import { toggleInputValue } from "./elicitationModel";
 import type { ConversationActivity, InputResponse } from "./types";
 
-type Resolve = (requestId: string, action: InputResponse["action"], content?: InputAnswers) => Promise<void>;
+export type Resolve = (requestId: string, action: InputResponse["action"], content?: InputAnswers) => Promise<void>;
 
 /** The open question the conversation asks itself; every other request takes the message box's place. */
 export const OrchestratorQuestionContext = createContext<{ id: string; harness: string; onResolve: Resolve } | undefined>(undefined);
@@ -120,13 +121,14 @@ export function OrchestratorQuestionCard({ activity, harness, onResolve }: { act
 export function OrchestratorQuestionRecord({ activity, harness }: { activity: ConversationActivity; harness?: string }) {
 	const styles = useThemedStyles(makeStyles);
 	const { tint } = useOrchestratorChat();
-	const questions = useMemo(() => cardQuestions(activity, harness, "show"), [activity, harness]);
+	const review = reviewOffer(activity);
+	const questions = useMemo(() => review ? undefined : cardQuestions(activity, harness, "show"), [activity, harness, review]);
 	const answers = givenAnswers(activity);
 	const slackLabel = answeredInSlackLabel(activity);
 	const answeredFrom = slackLabel ? <Text style={[styles.answeredFrom, styles.muted]}>{slackLabel}</Text> : null;
 	if (questions) return <View><AnsweredQuestions questions={questions} answers={answers} ending={questionEnding(activity)} />{answeredFrom}</View>;
 	const said = askedAndAnswered(activity, harness);
-	const labelled = Object.keys(activity.detail?.schema?.properties ?? {}).length > 1;
+	const labelled = !review && Object.keys(activity.detail?.schema?.properties ?? {}).length > 1;
 	return (
 		<View style={styles.said}>
 			{said.map(({ key, asked, answered }, index) => (
@@ -280,7 +282,7 @@ function CardFooter({ total, at, children }: { total: number; at: number; childr
 	);
 }
 
-function CardAction({ label, primary = false, disabled, sending = false, onPress }: { label: string; primary?: boolean; disabled: boolean; sending?: boolean; onPress(): void }) {
+export function CardAction({ label, primary = false, disabled, sending = false, onPress }: { label: string; primary?: boolean; disabled: boolean; sending?: boolean; onPress(): void }) {
 	const t = useTheme();
 	const styles = useThemedStyles(makeStyles);
 	const feedback = usePressFeedback("button", { tone: primary ? "onAccent" : "neutral" });
@@ -302,7 +304,7 @@ function CardAction({ label, primary = false, disabled, sending = false, onPress
 }
 
 /** Past this the options read as bars, not choices (the desktop's cap). */
-const CARD_WIDTH = 560;
+export const CARD_WIDTH = 560;
 const ACTION_HEIGHT = 36;
 const ACTION_SLOP = { top: (touchTarget - ACTION_HEIGHT) / 2, bottom: (touchTarget - ACTION_HEIGHT) / 2 };
 const SEND_DISC = touchTarget - space.xs * 2;

@@ -1,4 +1,6 @@
+import { useEffect, useRef, useState } from "react";
 import { askedQuestion, type AskedQuestion } from "../../../shared/chat/question";
+import { reviewOffer } from "./reviewQuestion";
 import { humanizeInputName, inputOptions, type InputPropertyEntry } from "./elicitationModel";
 import { type ConversationActivity, type ConversationItem, type ConversationSnapshot, type InputProperty } from "./types";
 
@@ -85,10 +87,34 @@ function newestQuestion(items: readonly ConversationItem[]): ConversationActivit
 	}, undefined);
 }
 
-/** The open question an orchestrator's chat asks in the conversation, instead of over the message box. */
+/** The open question a chat asks in the conversation, instead of over the message box: an orchestrator's, or any agent's about a review. */
 export function questionInChat(snapshot: ConversationSnapshot | undefined, orchestratorChat: boolean): ConversationActivity | undefined {
-	const input = orchestratorChat && snapshot ? newestQuestion(snapshot.items) : undefined;
-	return input?.requestId && cardQuestions(input, snapshot?.harness) ? input : undefined;
+	const input = snapshot ? newestQuestion(snapshot.items) : undefined;
+	if (!input?.requestId) return undefined;
+	return reviewOffer(input) || (orchestratorChat && cardQuestions(input, snapshot?.harness)) ? input : undefined;
+}
+
+/**
+ * The question an orchestrator's chat opens at, as it stood when `opening` was
+ * first live. `readOlder` finds one older than the loaded history, where the
+ * snapshot does not carry it.
+ */
+export function useOpeningQuestion(opening: string, snapshot: ConversationSnapshot | undefined, live: boolean, readOlder?: () => Promise<ConversationSnapshot | undefined>): string | undefined {
+	const [found, setFound] = useState<{ opening: string; id?: string; older?: boolean }>();
+	const looksOlder = found?.opening === opening && found.older === true;
+	const latestReadOlder = useRef(readOlder);
+	useEffect(() => { latestReadOlder.current = readOlder; });
+	useEffect(() => {
+		if (!looksOlder) return;
+		let current = true;
+		void latestReadOlder.current?.().then((older) => { if (current) setFound({ opening, id: questionInChat(older, true)?.id }); }, () => {});
+		return () => { current = false; };
+	}, [looksOlder, opening]);
+	if (found?.opening === opening) return found.id;
+	if (!snapshot || !live) return undefined;
+	const id = questionInChat({ ...snapshot, items: [...(snapshot.openQuestions ?? []), ...snapshot.items] }, true)?.id;
+	setFound({ opening, id, older: !id && snapshot.hasMoreBefore && Boolean(readOlder) });
+	return id;
 }
 
 export type InputAnswers = Record<string, unknown>;

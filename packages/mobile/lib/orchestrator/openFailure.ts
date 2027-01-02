@@ -8,3 +8,11 @@ export function alertOpenFailure(message: string, code: string | undefined, conn
 		{ text: "Connect an agent", onPress: connectAgent },
 	] : undefined);
 }
+
+/** What an orchestrator's move out of its terminal waits for, with the way to that terminal. */
+export function alertHeldInTerminal(reason: string, openTerminal: (() => void) | undefined): void {
+	Alert.alert("Waiting on its terminal", reason, openTerminal ? [
+		{ text: "Not now", style: "cancel" },
+		{ text: "Open terminal", onPress: openTerminal },
+	] : undefined);
+}

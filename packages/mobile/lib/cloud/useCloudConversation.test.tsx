@@ -574,6 +574,22 @@ describe("a shared session's owner-set settings", () => {
 		expect(sendMessage.mock.calls[0]?.[2]).not.toHaveProperty("reasoningEffort", "default");
 	});
 
+	it("puts a quoted message into the running turn from the queue, and still counts as sent when that is refused", async () => {
+		const sendMessage = vi.fn(async () => ({ event: { payload: { turnId: "quoted" } } }));
+		const steerQueuedMessage = vi.fn(async () => ({}));
+		await open(Object.assign(withSettings(), { sendMessage, steerQueuedMessage }) as unknown as CloudClient);
+		await settle();
+		act(() => streams.onLive?.(live({ chatSettings: { model: "opus" } })));
+		const excerpt = { conversationId: "s1", messageId: "m1", revision: 1, text: "Two need a screenshot" };
+		await act(async () => { await chat.send("Yes", [], { excerpt }); });
+		expect(steerQueuedMessage).not.toHaveBeenCalled();
+		await act(async () => { await chat.send("Yes", [], { excerpt, joinsTurn: true }); });
+		expect(steerQueuedMessage).toHaveBeenCalledWith("org", "s1", "quoted", undefined);
+		steerQueuedMessage.mockRejectedValueOnce(new CloudError("Turn not queued", { status: 409, code: "TURN_NOT_QUEUED" }));
+		await act(async () => { await chat.send("Yes", [], { excerpt, joinsTurn: true }); });
+		expect(sendMessage).toHaveBeenCalledTimes(3);
+	});
+
 	it("shows the account default and keeps locked models before and after the AGY worker answers", async () => {
 		const reason = "Needs Google AI Pro or Ultra";
 		const model = "gemini-4-neon-high";

@@ -1,7 +1,7 @@
 // A V2 orchestrator's details, as desktop's orchestrator panel: its face and
 // look, its name, its objective, its routines, the workers it started and the
 // repos they work in. Each change saves to the machine at once.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Alert, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 import { botLookToken, parseBotLook, type BotCharacter, type BotColor } from "../../../shared/orchestrator/bot-look";
@@ -59,7 +59,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 	const [routinesRevision, setRoutinesRevision] = useState(0);
 
 	// The identity the machine stored, or null for a save it did not take; undefined when its answer names none.
-	const save = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
+	const send = async (body: Parameters<OrchestratorBackend["saveIdentity"]>[1], undo: () => void): Promise<OrchestratorIdentity | undefined | null> => {
 		setError(undefined);
 		setSaving(true);
 		try {
@@ -75,6 +75,12 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			setSaving(false);
 		}
 	};
+	const pendingSave = useRef<ReturnType<typeof send>>(undefined);
+	const save = (...args: Parameters<typeof send>) => {
+		const sent = send(...args).finally(() => { if (pendingSave.current === sent) pendingSave.current = undefined; });
+		pendingSave.current = sent;
+		return sent;
+	};
 	const changeLook = (next: { color: BotColor; character: BotCharacter }) => {
 		const before = look;
 		setLook(next);
@@ -87,6 +93,16 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			return;
 		}
 		if ((await save({ name: trimmed }, () => setName(savedName))) !== null) setSavedName(trimmed);
+	};
+	// Opening completes its setup, so a name or look on its way has to land first.
+	const waitingToOpen = useRef(false);
+	const openChat = async () => {
+		if (waitingToOpen.current) return;
+		waitingToOpen.current = true;
+		if (!pendingSave.current) void commitName();
+		const saved = await pendingSave.current;
+		waitingToOpen.current = false;
+		if (saved !== null) onOpenChat();
 	};
 	const objectiveText = objective.trim();
 	const objectiveChanged = objectiveText !== savedObjective.trim();
@@ -153,7 +169,7 @@ export function OrchestratorDetails({ backend, config, projectId, presentation, 
 			</View>
 			{picking ? <LookPicker color={look.color} character={look.character} onChange={changeLook} disabled={saving} /> : null}
 			{error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
-			<Button title="Open chat" onPress={onOpenChat} />
+			<Button title="Open chat" onPress={() => void openChat()} />
 
 			<Text style={styles.section}>Objective</Text>
 			<TextInput

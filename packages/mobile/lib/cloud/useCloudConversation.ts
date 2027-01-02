@@ -12,7 +12,7 @@ import { keepUnchanged, useKeepUnchanged } from "../keepUnchanged";
 import { isCloudAgent } from "./agents";
 import { useShownCloudChat } from "./chatBranches";
 import type { CloudClient } from "./client";
-import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
+import { CLOUD_CHAT_NEWEST, CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
 import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
@@ -22,7 +22,7 @@ import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAcc
 import { cloudMessageReference } from "./messageReference";
 import { legacySettingsKey, settingsKey } from "./turnSettings";
 import { cloudLifecycleStage, cloudWakeOnOpen } from "./lifecycle";
-import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, STEER_UNCONFIRMED } from "./queuedMessages";
+import { ALREADY_DELIVERED, DELETE_UNCONFIRMED, nextQueuedSteerDeadline, QUEUED_STEER_STALE_MS, queuedDeleteOutcome, queuedDeleteRefusal, queuedSteerOutcome, queuedSteerRefusal, sentTurnId, STEER_UNCONFIRMED } from "./queuedMessages";
 import { checkoutOnOpen, recoverCloudStartup } from "./recovery";
 import { cloudTurnSettings, withSessionEffort } from "./turnEffort";
 import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEvent, CloudSession, CloudSessionChatSettings, CloudSessionLive } from "./types";
@@ -32,6 +32,9 @@ import type { CloudApprovalMode, CloudChatModel, CloudChatModels, CloudClientEve
 // stream is down or still opening (a carrier proxy can cut or hold one), and
 // every ten seconds while it is up.
 const EVENT_POLL_MS = 1_000;
+const QUESTION_EVENTS = 500;
+// A turn's end closes a question it asked, without an answer.
+const QUESTION_EVENT_TYPES = "chat.input_requested,chat.input_resolved,chat.turn_completed,chat.turn_interrupted,chat.turn_aborted";
 const QUEUED_OUTCOME_POLL_MS = 750;
 const EVENT_SAFETY_POLL_MS = 10_000;
 const SESSION_POLL_MS = 5_000;
@@ -105,6 +108,8 @@ export type CloudSendOptions = {
 	afterSwitch?: boolean;
 	/** The other Cloud orchestrators the text names. */
 	mentions?: readonly BotMention[];
+	/** Goes into the running turn from the queue, as a Cloud steer carries no quote. One the agent does not take stays queued. */
+	joinsTurn?: boolean;
 	/** Carries on with the turn the person stopped, under the one key its Continue sends with. */
 	continuation?: { idempotencyKey: string };
 };
@@ -209,6 +214,10 @@ const LATE_ANSWER_CODES = new Set(["TURN_FINISHED", "turn_finished", "STALE_TURN
 export type CloudConversation = {
 	session: CloudSession | null;
 	snapshot: ConversationSnapshot | null;
+	/** Cloud has answered since this session opened: what shows is no longer only what was remembered. */
+	fresh: boolean;
+	/** The chat's newest questions and their answers alone, however far back they are. */
+	readQuestions(): Promise<ConversationSnapshot | undefined>;
 	loading: boolean;
 	error: string | null;
 	wake: CloudWake;
@@ -286,6 +295,7 @@ export function useCloudConversation(input: {
 	const [history, setHistory] = useState<CloudChatHistory | undefined>(() => chatKey ? retainedCloudChat(chatKey)?.history : undefined);
 	// Whether the history was read, or could not be, since this chat was opened: a held list may lack its newest messages.
 	const [historyRead, setHistoryRead] = useState(false);
+	const [readFor, setReadFor] = useState<string>();
 	const [eventsLoaded, setEventsLoaded] = useState(() => Boolean(chatKey && retainedCloudChat(chatKey)));
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
@@ -423,6 +433,7 @@ export function useCloudConversation(input: {
 		setHistory(held?.history);
 		setEventsLoaded(Boolean(held));
 		setHistoryRead(false);
+		setReadFor(undefined);
 		setError(null);
 		setWake({ phase: "idle" });
 		resumed.current = false;
@@ -511,6 +522,7 @@ export function useCloudConversation(input: {
 			}
 			setEventsLoaded(true);
 			setHistoryRead(true);
+			setReadFor(`${orgId}/${sessionId}`);
 		} catch (cause) {
 			if (own === generation.current) setHistoryRead(true);
 			setError(cloudErrorMessage(cause));
@@ -768,6 +780,14 @@ export function useCloudConversation(input: {
 	}, [eventsLoaded, hiddenTurnIds, history?.hasOlder, models, session, settings, steerClock, viewerUserId]);
 	const conversation = useMemo(() => project && shown ? project(shown.events) : null, [project, shown]);
 
+	const readQuestions = useCallback(async () => {
+		if (!orgId || !session) return undefined;
+		const page = await client.listChatEvents(orgId, sessionId, { before: CLOUD_CHAT_NEWEST, limit: QUESTION_EVENTS, types: QUESTION_EVENT_TYPES });
+		// An older control plane answers with the chat's start.
+		if (page.hasOlder === undefined) return undefined;
+		return cloudConversationSnapshot(session, page.events ?? [], { partial: true, hiddenTurnIds });
+	}, [client, hiddenTurnIds, orgId, session, sessionId]);
+
 	// Newest events that show none of the conversation (a paused session's pull
 	// request updates can fill a page and its half hour; comments between people,
 	// or an edit whose message is older, show none either) read further back, a
@@ -869,7 +889,7 @@ export function useCloudConversation(input: {
 		setSending(true);
 		try {
 			const { models, session: current, settings } = sendOptions.afterSwitch ? latest.current : await settingsToSend();
-			await client.sendMessage(orgId, sessionId, {
+			const sent = await client.sendMessage(orgId, sessionId, {
 				...(sendOptions.excerpt ? cloudMessageReference(body, sendOptions.excerpt) : { text: body }),
 				...(attachmentIds.length ? { attachmentIds: [...attachmentIds] } : {}),
 				// The model and effort the composer shows, so a woken worker does not run its own.
@@ -881,6 +901,8 @@ export function useCloudConversation(input: {
 				...(sendOptions.continuation ? { continuation: true } : {}),
 				...(sendOptions.mentions?.length ? { mentions: sendOptions.mentions.map(({ projectId }) => ({ kind: "orchestrator" as const, projectId })) } : {}),
 			}, ...(sendOptions.continuation ? [sendOptions.continuation.idempotencyKey] : []));
+			const queued = sendOptions.joinsTurn ? sentTurnId(sent.event) : undefined;
+			if (queued) await client.steerQueuedMessage(orgId, sessionId, queued, sendOptions.composerEpoch).catch(() => {});
 			await loadEvents();
 		} catch (cause) {
 			// A message to a paused session wakes it, so it meets the same plan
@@ -1178,6 +1200,8 @@ export function useCloudConversation(input: {
 	return {
 		session,
 		snapshot,
+		fresh: readFor === sessionKey && !history?.recentPending && !loadingOlder,
+		readQuestions,
 		loading: !snapshot && !error && !branchesError,
 		error: error ?? (snapshot ? null : branchesError ?? null),
 		wake,

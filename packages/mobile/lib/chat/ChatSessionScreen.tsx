@@ -5,7 +5,7 @@ import { useHeaderHeight } from "expo-router/react-navigation";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import { Alert, Keyboard, Platform, StyleSheet, View, type LayoutChangeEvent } from "react-native";
 import { useSharedValue } from "react-native-reanimated";
-import { ensureOrchestratorChat, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, type DashboardSession, type OrchestratorLink } from "../api";
+import { ApiError, ensureOrchestratorChat, getProject, getSessionReviews, mobileReachablePreviewURL, restoreSession, resumeSessionAgent, triggerSessionReview, type DashboardSession, type OrchestratorLink } from "../api";
 import { canRestore } from "../sessionStatus";
 import { haptics } from "../haptics";
 import { openGitHub } from "../openGitHub";
@@ -35,7 +35,9 @@ import { stackScreenOptions, SYSTEM_GLASS_HEADER } from "../stackScreenOptions";
 import { useTheme, useThemedStyles, useThemeState } from "../ThemeProvider";
 import { getWorkspacePaths, openSessionShell, forkSession, resolveWorkspacePath } from "./api";
 import { useForkOptions } from "./useForkOptions";
-import { questionInChat } from "./orchestratorQuestion";
+import { questionInChat, useOpeningQuestion } from "./orchestratorQuestion";
+import { ReviewQuestionContext, reviewUnderWay, type ReviewQuestionActions } from "./reviewQuestion";
+import { defaultReviewerHarness, inheritedReviewerConfig } from "../reviewerControls";
 import { useWaitsOnAgents } from "./useWaitsOnAgents";
 import { requestDockModel } from "./requestDockModel";
 import { useConnectorRequests } from "./useConnectorRequests";
@@ -723,6 +725,27 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	// Kept by identity while its data is the same, so the composer (which shows
 	// it) is not re-rendered by every snapshot.
 	const chatQuestion = questionInChat(conversation.snapshot, Boolean(orchestratorFace));
+	const openAtQuestion = useOpeningQuestion(JSON.stringify([machine, session.id]), orchestratorFace ? conversation.snapshot : undefined, conversation.fresh);
+	const reviewQuestion = useMemo<ReviewQuestionActions | undefined>(() => config && currentHostId ? {
+		hostId: currentHostId,
+		reviewerFor: async (offer) => {
+			const project = await getProject(config, offer.projectId);
+			const harness = offer.reviewerHarness || defaultReviewerHarness(project?.config?.reviewers, offer.harness);
+			const inherited = inheritedReviewerConfig(project?.config, harness);
+			const own = offer.reviewerConfig ?? {};
+			const model = own.model || (own.mode ? undefined : inherited.model);
+			const mode = own.mode || (own.model ? undefined : inherited.mode);
+			const effort = own.effort || inherited.effort;
+			return { harness, agentConfig: { ...(model ? { model } : {}), ...(mode ? { mode } : {}), ...(effort ? { effort } : {}) } };
+		},
+		start: async (pr, reviewer) => {
+			await triggerSessionReview(config, pr.sessionId, { ...reviewer, prUrl: pr.url, rejectReviewedHead: true }).catch(async (cause: unknown) => {
+				// One started elsewhere is the review that was asked for.
+				const reviews = cause instanceof ApiError && cause.code === "REVIEW_ALREADY_RUNNING" ? await getSessionReviews(config, pr.sessionId).catch(() => undefined) : undefined;
+				if (!reviews || !reviewUnderWay(reviews.runs, pr)) throw cause;
+			});
+		},
+	} : undefined, [config, currentHostId]);
 	const request = useKeepUnchanged(requestDockModel(conversation.snapshot, {
 		inputInChat: Boolean(chatQuestion),
 		approval: conversation.pendingActions.includes("approval"),
@@ -1497,6 +1520,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 				<TurnArtifactsContext.Provider value={turnArtifacts}>
 				<TurnRecoveryContext.Provider value={turnRecovery}>
 				<MessageActionsContext.Provider value={messageActions}>
+				<ReviewQuestionContext.Provider value={reviewQuestion}>
 				{timelineMounted ? <ChatTimeline
 					snapshot={snapshot}
 					visit={visit}
@@ -1517,6 +1541,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					onEditingChange={setEditingMessage}
 					jumpToSequence={jumpToSequence}
 					onJumpHandled={clearJumpToSequence}
+					openAtQuestion={openAtQuestion}
 					answeredBelow={answeredBelow}
 					startup={timelineStartup}
 					nextTurnId={sentTurnId}
@@ -1533,6 +1558,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 					sendAnchor={sendAnchor}
 					emptyHeading={emptyHeading}
 				/> : null}
+				</ReviewQuestionContext.Provider>
 				</MessageActionsContext.Provider>
 				</TurnRecoveryContext.Provider>
 				</TurnArtifactsContext.Provider>

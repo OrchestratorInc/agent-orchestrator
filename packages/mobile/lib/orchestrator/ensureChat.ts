@@ -29,10 +29,17 @@ export const CLOUD_AGENT_NEEDED_TEXT = "Connect a coding agent to run this orche
 
 export type EnsureChatStep =
 	| { kind: "open"; sessionId: string }
-	| { kind: "wait" }
+	| { kind: "wait"; reason?: string }
+	/** Its terminal holds the move until someone acts there. */
+	| { kind: "held"; reason: string; sessionId?: string }
 	/** Its agent cannot chat: V2 shows it as a project, so it opens as one. */
 	| { kind: "project" }
 	| { kind: "fail"; message: string; code: "ORCHESTRATOR_CHAT_OPEN_FAILED" | typeof CLOUD_AGENT_NEEDED };
+
+const HELD_BY_TERMINAL: Readonly<Record<string, string>> = {
+	TERMINAL_DRAFT: "Its terminal has text you haven't sent. Send or clear it, and it opens in Chat.",
+	SESSION_AWAITING_DECISION: "It's waiting for an answer in its terminal. Answer there, and it opens in Chat.",
+};
 
 export function ensureChatStep(answer: EnsureChatAnswer): EnsureChatStep {
 	if (answer.state === "ready") return answer.sessionId ? { kind: "open", sessionId: answer.sessionId } : { kind: "wait" };
@@ -40,28 +47,31 @@ export function ensureChatStep(answer: EnsureChatAnswer): EnsureChatStep {
 		if (answer.reasonCode?.toUpperCase() === "CHAT_UNSUPPORTED") return { kind: "project" };
 		return { kind: "fail", message: answer.reason ?? "The orchestrator couldn't open in Chat.", code: answer.reasonCode === CLOUD_AGENT_NEEDED ? CLOUD_AGENT_NEEDED : "ORCHESTRATOR_CHAT_OPEN_FAILED" };
 	}
-	return { kind: "wait" };
+	const held = answer.state === "waiting" && answer.reasonCode ? HELD_BY_TERMINAL[answer.reasonCode] : undefined;
+	if (held) return { kind: "held", reason: held, ...(answer.sessionId ? { sessionId: answer.sessionId } : {}) };
+	return { kind: "wait", ...(answer.state === "waiting" && answer.reason ? { reason: answer.reason } : {}) };
 }
 
 /** How often to ask again, and for how long, before saying it is taking too long. */
 export const ENSURE_CHAT_POLL_MS = 1_000;
 export const ENSURE_CHAT_GIVE_UP_MS = 90_000;
+export const ENSURE_CHAT_SLOW_TEXT = "The orchestrator is taking a while to open in Chat. Try again in a moment.";
 
 /**
- * Asks until the orchestrator's chat is ready, and answers its session, or
- * `project` when its agent cannot chat. Throws with the machine's reason when it
+ * Asks until the orchestrator's chat is ready, and answers its session,
+ * `project` when its agent cannot chat, or `held` when its terminal needs someone. Throws with the machine's reason when it
  * fails, or when it is still not ready after `giveUpMs`.
  */
 export async function waitForOrchestratorChat(
 	ask: () => Promise<EnsureChatAnswer>,
 	{ pollMs = ENSURE_CHAT_POLL_MS, giveUpMs = ENSURE_CHAT_GIVE_UP_MS, sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)), now = Date.now } = {},
-): Promise<{ kind: "open"; sessionId: string } | { kind: "project" }> {
+): Promise<Extract<EnsureChatStep, { kind: "open" | "project" | "held" }>> {
 	const giveUpAt = now() + giveUpMs;
 	for (;;) {
 		const step = ensureChatStep(await ask());
-		if (step.kind === "open" || step.kind === "project") return step;
+		if (step.kind === "open" || step.kind === "project" || step.kind === "held") return step;
 		if (step.kind === "fail") throw new AoError(step.code, step.message);
-		if (now() > giveUpAt) throw new AoError("ORCHESTRATOR_CHAT_OPEN_TIMEOUT", "The orchestrator is taking a while to open in Chat. Try again in a moment.");
+		if (now() > giveUpAt) throw new AoError("ORCHESTRATOR_CHAT_OPEN_TIMEOUT", step.reason ?? ENSURE_CHAT_SLOW_TEXT);
 		await sleep(pollMs);
 	}
 }

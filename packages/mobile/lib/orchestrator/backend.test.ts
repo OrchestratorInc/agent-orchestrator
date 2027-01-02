@@ -11,6 +11,7 @@ vi.mock("../cloud/mapping", async (original) => ({ ...(await original<typeof imp
 import { CloudError } from "../cloud/errors";
 import { CLOUD_AGENT_NEEDED } from "./ensureChat";
 import { canManageCloudOrchestrator, cloudOrchestrators, sameTimeZone } from "./backend";
+import { needsFirstOpenSetup } from "./firstOpenSetup";
 
 const input = { name: "QA", color: "blue.drummer", objective: "Test it.", objectiveTemplate: "qa-engineer" };
 const backendWith = (client: object, features: string[] = []) => cloudOrchestrators({ client: client as never, orgId: "org", connections: [], features, scoped: () => ({ upsertProject: vi.fn() }) });
@@ -72,6 +73,14 @@ describe("Cloud orchestrators", () => {
 		expect(canManageCloudOrchestrator({ privateOrchestrator: true }, "member")).toBe(true);
 		expect(canManageCloudOrchestrator({}, "member")).toBe(false);
 		expect(canManageCloudOrchestrator({}, "admin")).toBe(true);
+	});
+
+	it("offers the first-open setup only to a creator who may save it", () => {
+		const offered = (project: { privateOrchestrator?: boolean }, role: string, userId = "u1") => needsFirstOpenSetup({ setUp: false } as Parameters<typeof needsFirstOpenSetup>[0], { project: { createdByUserId: "u1", ...project }, userId, role });
+		expect(offered({}, "member")).toBe(false);
+		expect(offered({}, "admin")).toBe(true);
+		expect(offered({ privateOrchestrator: true }, "member")).toBe(true);
+		expect(offered({}, "admin", "u2")).toBe(false);
 	});
 
 	it("knows one zone by its old and new names", () => {

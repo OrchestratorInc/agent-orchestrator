@@ -6,7 +6,10 @@ vi.mock("react-native", () => ({
 	View: "View", Text: "Text", TextInput: "TextInput", Pressable: "Pressable", Platform: { OS: "ios" },
 	StyleSheet: { create: (styles: object) => styles, hairlineWidth: 1 },
 }));
+const { stored, storage } = vi.hoisted(() => ({ stored: new Map<string, string>(), storage: { fails: false } }));
+vi.mock("../syncStorage", () => ({ getSyncItem: (key: string) => stored.get(key) ?? null, setSyncItem: (key: string, value: string) => { if (!storage.fails) stored.set(key, value); return !storage.fails; }, removeSyncItem: (key: string) => { if (storage.fails) throw new Error("Storage failed"); return stored.delete(key); } }));
 vi.mock("../AppSymbol", () => ({ AppSymbol: "AppSymbol" }));
+vi.mock("../AgentLogo", () => ({ AgentLogo: "AgentLogo" }));
 vi.mock("../icons", () => ({ Feather: "Feather" }));
 vi.mock("../Spinner", () => ({ Spinner: "Spinner" }));
 vi.mock("../haptics", () => ({ haptics: { select: vi.fn(), error: vi.fn(), success: vi.fn() } }));
@@ -22,6 +25,8 @@ vi.mock("../ThemeProvider", () => {
 
 import { OrchestratorQuestionCard, OrchestratorQuestionRecord } from "./OrchestratorQuestionCard";
 import { cardQuestions, forgetQuestionDraft, questionInChat } from "./orchestratorQuestion";
+import { answerReviewOnce, forgetStartedReviews, forgetStartedReviewsOf, reviewAnswer, ReviewQuestionContext, startOfferedReviews, type ReviewOffer } from "./reviewQuestion";
+import { ReviewQuestionCard } from "./ReviewQuestionCard";
 import type { ConversationActivity, ConversationItem, ConversationSnapshot, InputProperty } from "./types";
 
 const choice = (...labels: string[]) => labels.map((label) => ({ const: label.toLowerCase(), title: label }));
@@ -88,6 +93,19 @@ describe("an orchestrator's question in its chat", () => {
 	});
 });
 
+describe("a review question whose reviewer cannot be read", () => {
+	it("offers another try instead of starting on a different reviewer", async () => {
+		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
+		const reviewerFor = vi.fn().mockRejectedValueOnce(new Error("Offline")).mockResolvedValue({ harness: "claude-code", agentConfig: {} });
+		const actions = { hostId: "a", reviewerFor, start: vi.fn() };
+		await act(async () => { tree = create(<ReviewQuestionContext.Provider value={actions}><ReviewQuestionCard activity={ask({}, { requestId: "r11" })} offer={offer} onResolve={resolve} /></ReviewQuestionContext.Provider>); });
+		expect(shown()).toContain("Offline");
+		await press("Try again");
+		expect(row("Review").props.disabled).toBe(false);
+		expect(shown()).not.toContain("Offline");
+	});
+});
+
 describe("which questions the chat asks itself", () => {
 	it("draws choices only: links, plain forms and unmarked text fields stay with the request card", () => {
 		expect(cardQuestions(ask(two))).toHaveLength(2);
@@ -106,6 +124,54 @@ describe("which questions the chat asks itself", () => {
 		const snapshot = { harness: "claude-code", items: [ask(two)] } as unknown as ConversationSnapshot;
 		expect(questionInChat(snapshot, true)?.id).toBe("q");
 		expect(questionInChat(snapshot, false)).toBeUndefined();
+	});
+
+	it("starts each offered review once, and never answers no to one that started", async () => {
+		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }, { sessionId: "s2", url: "u2", number: 2 }] };
+		const reviewer = { harness: "claude-code", agentConfig: {} };
+		const start = vi.fn(async (_pr: { number: number }) => {});
+		const review = () => startOfferedReviews("r9", offer, reviewer, { hostId: "a", start }, (cause) => (cause as Error).message);
+		start.mockImplementation(async (pr) => { if (pr.number === 2) throw new Error("Offline"); });
+		await expect(review()).rejects.toThrow("#2: Offline");
+		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1", prs: ["u1"], offered: ["u1", "u2"], reviewer });
+		vi.resetModules();
+		const reopened = await import("./reviewQuestion");
+		expect(reopened.reviewAnswer("r9", offer, "Claude")).toMatchObject({ prs: ["u1"], reviewer });
+		start.mockImplementation(async () => {});
+		await review();
+		expect(start.mock.calls.map(([pr]) => pr.number)).toEqual([1, 2, 2]);
+		expect(reviewAnswer("r9", offer, "Claude")).toMatchObject({ question_0: "Review started with Claude for #1, #2", prs: ["u1", "u2"] });
+		forgetStartedReviews("r9");
+	});
+
+	it("forgets only a forgotten machine's started reviews, failing while they are still kept, and answers nothing for a start that lands later", async () => {
+		const offer: ReviewOffer = { projectId: "app", harness: "codex", prs: [{ sessionId: "s1", url: "u1", number: 1 }] };
+		const review = (requestId: string, hostId: string, start: () => Promise<void>) => startOfferedReviews(requestId, offer, { harness: "claude-code", agentConfig: {} }, { hostId, start }, String);
+		await review("kept", "a", async () => {});
+		await review("gone", "b", async () => {});
+		let land!: () => void;
+		const late = review("late", "b", () => new Promise<void>((done) => { land = done; }));
+		storage.fails = true;
+		expect(() => forgetStartedReviewsOf("b")).toThrow("Storage failed");
+		storage.fails = false;
+		forgetStartedReviewsOf("b");
+		land();
+		await expect(late).rejects.toThrow("removed from the phone");
+		expect([...stored.values()].join()).toContain("kept");
+		expect([...stored.values()].join()).not.toMatch(/gone|late/);
+		forgetStartedReviews("kept");
+	});
+
+	it("sends one answer at a time, so a card drawn again cannot answer no while a review starts", async () => {
+		let finish!: () => void;
+		const no = vi.fn(async () => {});
+		const yes = answerReviewOnce("r10", "yes", () => new Promise<void>((done) => { finish = done; }));
+		expect(answerReviewOnce("r10", "no", no)).toBe(yes);
+		expect(no).not.toHaveBeenCalled();
+		finish();
+		await yes.done;
+		await answerReviewOnce("r10", "no", no).done;
+		expect(no).toHaveBeenCalledOnce();
 	});
 
 	it("asks the newest of several open questions, and a turn's before one asked between turns", () => {

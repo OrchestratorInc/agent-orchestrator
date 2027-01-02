@@ -31,7 +31,7 @@ export type OrchestratorBackend = {
 	refused(cause: unknown): boolean;
 	listProjects(): Promise<ProjectInfo[]>;
 	/** Resolves to what was stored, when the answer says. */
-	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string; objectiveRules?: string }): Promise<OrchestratorIdentity | undefined>;
+	saveIdentity(projectId: string, body: { name?: string; color?: string; objective?: string; objectiveRules?: string; setUp?: boolean }): Promise<OrchestratorIdentity | undefined>;
 	/** Sets the agent it runs, or its machine's default when none; not offered for Cloud. */
 	setAgent?(projectId: string, agent: NewOrchestratorInput["agent"]): Promise<void>;
 	ensureChat(projectId: string): Promise<EnsureChatAnswer>;

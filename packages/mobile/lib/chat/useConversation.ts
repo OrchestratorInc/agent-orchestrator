@@ -147,6 +147,8 @@ export type MobileConversation = {
 	 * nothing but that text is published here rather than re-rendering the screen.
 	 */
 	liveReplies: LiveReplies;
+	/** The machine has answered since this conversation opened: what shows is no longer only what was remembered. */
+	fresh: boolean;
 	/**
 	 * The snapshot is the page saved on the phone (see savedPageView), shown
 	 * read-only until the first live read replaces it.
@@ -343,6 +345,7 @@ export function useMobileConversation(
 	const [loading, setLoading] = useState(initialState.loading);
 	// The page loaded from the phone, and whether no live read has answered since.
 	const [savedShown, setSavedShown] = useState(false);
+	const [readKey, setReadKey] = useState<string>();
 	const [shownReply, setShownReplyState] = useState<{ key: string; replyAt: string }>();
 	const shownReplyAtRef = useRef<string | undefined>(undefined);
 	const setShownReplyAt = useCallback((key: string, value: string | undefined) => {
@@ -537,6 +540,7 @@ export function useMobileConversation(
 				liveArrived.current = true;
 				savedPage.current = undefined;
 				setSavedShown(false);
+				setReadKey(cacheKey);
 				savedShownNow.current = false;
 				if (replyAtSent) setShownReplyAt(cacheKey, replyAtSent);
 				setUnavailable(undefined);
@@ -675,6 +679,7 @@ export function useMobileConversation(
 		setLoading(cached.loading);
 		setUnavailable(undefined);
 		setSavedShown(false);
+		setReadKey(undefined);
 		setShownReplyAt(cacheKey, undefined);
 		// Another chat's saved page is not this one's.
 		savedPage.current = undefined;
@@ -1337,7 +1342,7 @@ export function useMobileConversation(
 	const resolveInputAction = useCallback(
 		(requestId: string, action: "accept" | "decline" | "cancel", given?: Record<string, unknown>) => {
 			const offered = offeredPullRequests(itemsRef.current, requestId);
-			const content = given && offered ? { ...given, offered } : given;
+			const content = given && offered ? { offered, ...given } : given;
 			return runAction("input", () => withConnection((c) => options?.reviewId
 				? resolveReviewerInput(c, options.reviewId, requestId, action, content)
 				: resolveInput(c, sessionId, requestId, action, content)));
@@ -1458,6 +1463,7 @@ export function useMobileConversation(
 	return {
 		snapshot,
 		liveReplies,
+		fresh: readKey === cacheKey,
 		saved: savedShown && pages[0] !== undefined && pages[0] === savedPage.current,
 		shownReplyAt: shownReply?.key === cacheKey ? shownReply.replyAt : undefined,
 		loading,

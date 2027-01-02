@@ -2058,8 +2058,8 @@ export async function getSessionReviews(cfg: ServerConfig, sessionId: string): P
 	};
 }
 
-export async function triggerSessionReview(cfg: ServerConfig, sessionId: string): Promise<SessionReviews & { created: boolean }> {
-	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/reviews/trigger`, { method: "POST" });
+export async function triggerSessionReview(cfg: ServerConfig, sessionId: string, input?: { harness: string; agentConfig: ReviewerAgentConfig; prUrl: string; rejectReviewedHead: boolean }): Promise<SessionReviews & { created: boolean }> {
+	const res = await req(cfg, `${API}/sessions/${encodeURIComponent(sessionId)}/reviews/trigger`, { method: "POST", ...(input ? { body: JSON.stringify(input) } : {}) });
 	const data = await res.json();
 	return { ...mapSessionReviews(data), created: data?.created === true };
 }
