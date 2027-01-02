@@ -5,6 +5,16 @@ description: What changed in recent Orchestrator releases, with links to the ful
 
 Read the [Orchestrator changelog](https://orchestrator.inc/changelog/) for product updates. For version numbers, downloads, and every pull request in a release, see the [GitHub releases](https://github.com/OrchestratorInc/agent-orchestrator/releases). `ao version` prints the version you have.
 
+## v0.16.3
+
+Released 28 December 2026. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.3).
+
+- **Bots continue in Orchestrator V2.** Use your project's orchestrator as a bot. If you enabled **Bots Experience** in Developer Mode in v0.16.2, the upgrade removes those standalone bots and their settings. Neither carries over to V2. Find their conversations in [Archived sessions](/dashboard#archive-and-restore-sessions) at the bottom of the **Sessions** list.
+- **Archive on merge.** When you merge a pull request yourself in the desktop inspector, the local worker stays open for follow-up work. It can still archive automatically after 7 days of inactivity.
+- **Routines.** On restart, Orchestrator checks each missed routine once, even if several runs were due. With `onlyIfChanged` enabled, it skips the run if the project hasn't changed.
+- **Chat.** Drag a session or pull request into the composer to reference it in your message. Drag in an artifact to attach the file.
+- **Artifact comments.** Comment on an [artifact](/guides/artifacts#open-and-edit) without publishing it, then send all open threads to the agent in chat.
+
 ## v0.16.2
 
 Released 19 December 2026. [Release notes](https://github.com/OrchestratorInc/agent-orchestrator/releases/tag/v0.16.2).
