@@ -622,12 +622,17 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	const visit = useReadingVisit(orchestratorFace && conversation.snapshot?.conversationId, chatViewing && foreground, conversation.snapshot?.latestSequence);
 	const syncSettings = chatFocused && foreground && providerLive === true;
 	const { syncTurnSettings } = conversation;
+	const refreshOnReturn = useRef(false);
 	useEffect(() => {
-		if (!syncSettings) return;
-		syncTurnSettings();
+		if (!syncSettings) {
+			if (!chatFocused || !foreground || providerLive === false) refreshOnReturn.current = true;
+			return;
+		}
+		syncTurnSettings(refreshOnReturn.current ? undefined : "optionsOnly");
+		refreshOnReturn.current = false;
 		const timer = setInterval(syncTurnSettings, TURN_SETTINGS_POLL_MS);
 		return () => clearInterval(timer);
-	}, [syncSettings, syncTurnSettings]);
+	}, [syncSettings, syncTurnSettings, chatFocused, foreground, providerLive]);
 	useEffect(() => {
 		const load = turnOptionsLoadFor(turnOptionsRequestedFor.current, session.id, providerLive);
 		if (!load) return;
