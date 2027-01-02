@@ -401,6 +401,7 @@ export function SideComposer({
 							if (event.key === "ArrowDown" || event.key === "ArrowUp") {
 								const liveTrigger = editor.current?.getSnapshot().trigger;
 								const liveSuggestions = liveTrigger && liveTrigger.key !== dismissed ? rank(liveTrigger) : [];
+								if (liveSuggestions.length === 0) return;
 								event.preventDefault();
 								const next = moveHighlight(
 									Math.min(highlightedRef.current, Math.max(0, liveSuggestions.length - 1)),
