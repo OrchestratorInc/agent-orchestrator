@@ -7793,7 +7793,7 @@ export function Timeline({
 		// A disclosure the reader is opening: following the end would pull it out from
 		// under them. Menu triggers (aria-haspopup) open a popup, not content, so they
 		// keep the follow; so do clicks on empty margins.
-		if ((event.target as HTMLElement).closest("[aria-expanded]:not([aria-haspopup])")) {
+		if ((event.target as HTMLElement).closest("[aria-expanded]:not([aria-haspopup]), [data-disclosure]")) {
 			clearRelatch();
 			releaseFollow();
 		}

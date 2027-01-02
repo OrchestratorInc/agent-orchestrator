@@ -494,18 +494,23 @@ describe("drawing PR feedback", () => {
 		expect(line).toHaveTextContent("renderer-smoke");
 	});
 
-	it("opens a comment's changes from anywhere on its row, outside a chat that can open the file", async () => {
+	it("opens a comment in place from its row, and its changes from the file label, outside a chat that can open the file", async () => {
 		vi.mocked(openLinkInSystemBrowser).mockClear();
 		draw(reviewComment);
 
 		const line = screen.getByTestId("pull-request-feedback");
 		await userEvent.click(within(line).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+		expect(line).not.toHaveTextContent("The switch then shows off.");
 		await userEvent.click(within(line).getByText("A failed turn-on does not undo what it started."));
+		expect(line).toHaveTextContent("The switch then shows off.");
+		expect(openLinkInSystemBrowser).not.toHaveBeenCalled();
+
+		await userEvent.click(within(line).getByRole("button", { name: "ThisComputerAccess.tsx:97" }));
+		expect(openLinkInSystemBrowser).toHaveBeenCalledTimes(1);
 		expect(openLinkInSystemBrowser).toHaveBeenLastCalledWith(`${URL}/files`);
 
-		// The file label is the same control, for the keyboard.
-		await userEvent.click(within(line).getByRole("button", { name: "ThisComputerAccess.tsx:97" }));
-		expect(openLinkInSystemBrowser).toHaveBeenCalledTimes(2);
+		await userEvent.click(within(line).getByRole("button", { name: "A failed turn-on does not undo what it started." }));
+		expect(line).not.toHaveTextContent("The switch then shows off.");
 	});
 
 	it("names the reviewers and says whose each comment is when there are several", async () => {
@@ -662,6 +667,40 @@ describe("drawing PR feedback", () => {
 		expect(line).not.toHaveTextContent("Thread ID");
 	});
 
+	it("takes only a one-line opening paragraph as a comment's title, and loses none of the comment", async () => {
+		const open = async (body: string) => {
+			cleanup();
+			draw(reviewComment.replace("A failed turn-on does not undo what it started.\n\nThe switch then shows **off**.", body));
+			const line = screen.getByTestId("pull-request-feedback");
+			await userEvent.click(within(line).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
+			return line;
+		};
+
+		const linked = await open("Same fix as [the earlier PR](https://github.com/o/r/pull/12).");
+		expect(within(linked).getByRole("link", { name: "the earlier PR" })).toHaveAttribute(
+			"href",
+			"https://github.com/o/r/pull/12",
+		);
+
+		const referenced = await open("Same fix as [the earlier PR][prior].\n\n[prior]: https://github.com/o/r/pull/12");
+		expect(within(referenced).getByRole("link", { name: "the earlier PR" })).toHaveAttribute(
+			"href",
+			"https://github.com/o/r/pull/12",
+		);
+
+		const listed = await open("Fix these:\n- First\n- Second");
+		expect(within(listed).getAllByRole("listitem")).toHaveLength(2);
+
+		const windows = await open("Fix the bug.\r\n\r\nExplanation.");
+		await userEvent.click(within(windows).getByRole("button", { name: "Fix the bug." }));
+		expect(windows).toHaveTextContent("Explanation.");
+
+		const prompted = await open(["Bind the root.", "", "<details>", "<summary><b>Fix</b> if retries < 3</summary>", "<dl>", "<dd>", "", "```", "Keep `<dl>` and `</dl>` in the output.", "[prior]: https://github.com/o/r/pull/12", "```", "", "</dd>", "</dl>", "</details>"].join("\n"));
+		await userEvent.click(within(prompted).getByRole("button", { name: "Bind the root." }));
+		await userEvent.click(within(prompted).getByRole("button", { name: "Fix if retries < 3" }));
+		expect(prompted).toHaveTextContent("Keep `<dl>` and `</dl>` in the output.");
+	});
+
 	it("draws a review comment's HTML the way GitHub does, without remote images", async () => {
 		const body = [
 			"<!-- coderabbit-ai-generated:v1 -->",
@@ -698,6 +737,8 @@ describe("drawing PR feedback", () => {
 		await userEvent.click(within(event).getByRole("button", { name: /1 comment from illegalcall on #6974/ }));
 		expect(event).toHaveTextContent("Minor · Quick win");
 		expect(event).toHaveTextContent("Inserting the path into '<root>' breaks the query.");
+		const comment = within(event).getByRole("button", { name: /^Inserting the path into/ });
+		await userEvent.click(comment);
 		expect(event).not.toHaveTextContent("<!--");
 		expect(event).not.toHaveTextContent("<picture");
 		expect(event).not.toHaveTextContent("storage.googleapis.com");
@@ -715,8 +756,8 @@ describe("drawing PR feedback", () => {
 
 		await userEvent.click(within(details as HTMLElement).getByText("Prompt for AI Agents"));
 		expect(details).toHaveAttribute("open");
-		await userEvent.click(await within(event).findByRole("button", { name: "Show less" }));
-		expect(details).not.toHaveAttribute("open");
+		await userEvent.click(comment);
+		expect(event.querySelector("details")).toBeNull();
 	});
 });
 
