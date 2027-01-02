@@ -6,6 +6,7 @@ import {
 	CLOUD_CHAT_SEARCH_DEBOUNCE_MS,
 	COMMAND_PALETTE_FILE_SEARCH_LIMIT,
 	commandPaletteCloudChatSearchQueryOptions,
+	commandPaletteExactFileSearchQueryOptions,
 	commandPaletteFileSearchAvailable,
 	commandPaletteFileSearchQueryOptions,
 	markSearchMatches,
@@ -46,6 +47,22 @@ describe("command palette file search", () => {
 		expect(commandPaletteFileSearchAvailable({ projectId: "p", sessionId: "s" }, false)).toBe(true);
 		expect(commandPaletteFileSearchAvailable({ projectId: "p", sessionId: "s", cloudOrgId: "org" }, false)).toBe(false);
 		expect(commandPaletteFileSearchAvailable({ projectId: "p", sessionId: "s", cloudOrgId: "org" }, true)).toBe(true);
+	});
+
+	it("follows nextCursor pages to find an exact colon filename match", async () => {
+		localGet
+			.mockResolvedValueOnce({ data: { results: [{ path: "a00/foo:120" }], truncated: false, nextCursor: "20" } })
+			.mockResolvedValueOnce({ data: { results: [{ path: "z/foo:12" }], truncated: false } });
+		const exact = commandPaletteExactFileSearchQueryOptions({
+			target: { projectId: "p", sessionId: "s" }, query: "./foo:12", errorMessage: "failed",
+		});
+		expect(exact.queryKey).toEqual(["session-workspace-search", "s", "./foo:12", "exact"]);
+		expect((await exact.queryFn()).results.map((item) => item.path)).toEqual(["z/foo:12"]);
+		expect(localGet).toHaveBeenNthCalledWith(
+			2,
+			"/api/v1/sessions/{sessionId}/workspace/search",
+			expect.objectContaining({ params: { path: { sessionId: "s" }, query: { query: "./foo:12", limit: 100, cursor: "20" } } }),
+		);
 	});
 });
 

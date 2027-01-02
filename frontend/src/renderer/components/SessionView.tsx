@@ -3935,7 +3935,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 			handleOpenArtifact({ path });
 		} else if (session.cloud) {
 			prepareFilesInspector();
-			openCenterFile(path, { mode: "file" });
+			openCenterFile(path, { mode: "file", ...(line !== undefined ? { line } : {}) });
 		} else {
 			handleOpenFile(path, line);
 		}

@@ -330,9 +330,27 @@ function workspacePathParts(path: string): { basename: string; directory?: strin
 	return { basename, ...(directory ? { directory } : {}) };
 }
 
+export function normalizeFileSearchQuery(query: string): string {
+	return query.replace(/^\.\//, "").replace(/^\.\\/, "");
+}
+
+export function isExactWorkspaceFileMatch(path: string, query: string): boolean {
+	const normalized = normalizeFileSearchQuery(query);
+	return path === normalized || path.split("/").pop() === normalized;
+}
+
+export function parseFileSearchQuery(query: string): { path: string; line?: number } {
+	const match = /^(.+?):(\d+)(?::(\d+))?$/.exec(query);
+	if (!match) return { path: query };
+	const line = Number(match[2]);
+	if (!Number.isSafeInteger(line) || line < 1) return { path: query };
+	return { path: match[1], line };
+}
+
 export function buildWorkspaceFileCommands(
 	target: WorkspaceFileSearchTarget,
 	files: readonly WorkspaceFileSearchItem[],
+	line?: number,
 ): CommandItem[] {
 	return files.map((file) => {
 		const { basename, directory } = workspacePathParts(file.path);
@@ -342,7 +360,7 @@ export function buildWorkspaceFileCommands(
 			title: basename,
 			subtitle: directory,
 			keywords: [file.path, directory ?? "", file.status ?? ""],
-			action: { kind: "open-workspace-file", target, path: file.path },
+			action: { kind: "open-workspace-file", target, path: file.path, ...(line ? { line } : {}) },
 		};
 	});
 }
