@@ -50,6 +50,7 @@ import { OrchestratorTurnContext, useOrchestratorChat } from "./orchestratorChat
 import { OrchestratorFace } from "../orchestrator/OrchestratorFace";
 import { SettingUpOrchestrator } from "../orchestrator/SettingUpOrchestrator";
 import { OrchestratorWorkingRow } from "./OrchestratorWorkingRow";
+import { TurnFollowUps } from "./TurnFollowUps";
 import { botReplyOf } from "./botMentions";
 import { BotReplyRow } from "./BotReplyRow";
 import { type Join, type Joins, joinsBetween, joinsWithin } from "./bubbleRuns";
@@ -1691,12 +1692,13 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 	const waiting = !bubbles ? null
 		: awaiting ? <OrchestratorWorkingRow text="Thinking" />
 		: waitsOnAgents ? <OrchestratorWorkingRow text="Waiting for its agents" /> : null;
+	const followUps = bubbles && group.turnId && group.endsTurn !== false && group.turn?.state !== "running" ? <TurnFollowUps turnId={group.turnId} /> : null;
 	// An orchestrator's wake shows only what it told the user, and a failure on their account: no status row, no actions.
 	if (orchestratorOn && isBareOrchestratorTurn(items)) {
 		const roomStyle = roomStyleFor(true);
 		const last = items[items.length - 1];
 		const told = bubbles && !joinBelow ? orchestratorMessageOf(last) : undefined;
-		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{waiting}{roomEnd(roomStyle)}</View>;
+		return <View style={roomStyle}>{renderRows(items)}{told ? <ToldActions message={told} at={last.createdAt} /> : null}{group.turn && group.endsTurn !== false && accountFailure(group.turn) ? <TurnSummary turn={group.turn} /> : null}{followUps}{waiting}{roomEnd(roomStyle)}</View>;
 	}
 	const partition = partitionTurnItems(items, group.turn, group.replyStart);
 	if (bubbles) {
@@ -1718,6 +1720,7 @@ const ConversationTurnGroup = memo(function ConversationTurnGroup({ group, onFol
 				{working ? <OrchestratorWorkingRow {...working} /> : null}
 				{ended && group.turn && !joinBelow ? reply ? <TurnActions turn={group.turn} reply={reply} /> : <TurnAgainRow turnId={group.turn.id} /> : null}
 				{group.turn && group.endsTurn !== false ? <TurnSummary turn={group.turn} plan={group.plan} replyText={reply?.text} /> : null}
+				{followUps}
 				{waiting}
 				{roomEnd(roomStyle)}
 			</View>

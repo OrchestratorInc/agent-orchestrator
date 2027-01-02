@@ -36,6 +36,7 @@ import type {
 	CloudProject,
 	CloudProjectConfig,
 	CloudProjectRepository,
+	CloudFollowUp,
 	CloudProjectRoutine,
 	CloudProviderConnection,
 	CloudMentionOrchestrator,
@@ -348,6 +349,10 @@ export function createCloudClient(options: CloudClientOptions) {
 			json<unknown>("DELETE", `${org(orgId)}/projects/${seg(projectId)}/repos/${seg(name)}`),
 		listProjectRoutines: (orgId: string, projectId: string) =>
 			json<{ routines: CloudProjectRoutine[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/routines`),
+		listProjectFollowUps: (orgId: string, projectId: string) =>
+			json<{ followUps: CloudFollowUp[] }>("GET", `${org(orgId)}/projects/${seg(projectId)}/follow-ups`),
+		cancelProjectFollowUp: (orgId: string, projectId: string, followUpId: string) =>
+			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/follow-ups/${seg(followUpId)}/cancel`),
 		pauseProjectRoutine: (orgId: string, projectId: string, routineId: string, paused: boolean) =>
 			json<unknown>("POST", `${org(orgId)}/projects/${seg(projectId)}/routines/${seg(routineId)}/pause`, { body: { paused } }),
 		deleteProject: (orgId: string, projectId: string) =>

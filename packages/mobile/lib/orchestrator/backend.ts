@@ -3,7 +3,7 @@
 // screens, and only this file knows the difference.
 import * as Crypto from "expo-crypto";
 import { useMemo } from "react";
-import { addProjectRepo, ApiError, createOrchestratorProject, ensureOrchestratorChat, getProjects, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
+import { addProjectRepo, ApiError, cancelFollowUp, createOrchestratorProject, ensureOrchestratorChat, getProjects, listFollowUps, listProjectRepos, listProjectRoutines, removeProjectRepo, setOrchestratorAgent, setOrchestratorIdentity, setRoutinePaused, type NewOrchestratorInput, type OrchestratorRoutine, type ProjectInfo } from "../api";
 import { defaultCloudAgent } from "../cloud/agents";
 import { useCloud, type CloudScopedWrites } from "../cloud/CloudProvider";
 import { collectPages, type CloudClient } from "../cloud/client";
@@ -12,11 +12,13 @@ import { cloudProjectInfo, staysV1 } from "../cloud/mapping";
 import type { CloudProject, CloudProviderConnection } from "../cloud/types";
 import type { ServerConfig } from "../config";
 import { CLOUD_AGENT_NEEDED, CLOUD_AGENT_NEEDED_TEXT, parseEnsureChat, type EnsureChatAnswer } from "./ensureChat";
+import type { FollowUp } from "./followUps";
 import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./identity";
 
 /** The offering feature a control plane that makes orchestrators sends. */
 export const CLOUD_ORCHESTRATORS_FEATURE = "orchestrators";
 const CLOUD_OBJECTIVES_FEATURE = "orchestrator.objectives";
+const CLOUD_FOLLOW_UPS_FEATURE = "orchestrator.follow-ups";
 
 /** `source` is what adding it again would take: a folder's path, or a GitHub repository's id. */
 export type OrchestratorRepo = { name: string; source?: string; detail?: string; fixed: boolean };
@@ -42,6 +44,9 @@ export type OrchestratorBackend = {
 	/** Without those Orchestrator runs for its objective. */
 	listRoutines(projectId: string): Promise<OrchestratorRoutine[]>;
 	setRoutinePaused(projectId: string, routineId: string, paused: boolean): Promise<void>;
+	/** Its reminders and watches, where its control plane keeps them. */
+	listFollowUps?(projectId: string): Promise<FollowUp[]>;
+	cancelFollowUp?(projectId: string, id: string): Promise<void>;
 };
 
 const wasRefused = (status: number) => status >= 400 && status < 500 && status !== 408;
@@ -61,6 +66,8 @@ export function machineOrchestrators(config: ServerConfig): OrchestratorBackend 
 		removeRepo: (projectId, name) => removeProjectRepo(config, projectId, name),
 		listRoutines: (projectId) => listProjectRoutines(config, projectId),
 		setRoutinePaused: (projectId, routineId, paused) => setRoutinePaused(config, projectId, routineId, paused),
+		listFollowUps: (projectId) => listFollowUps(config, projectId),
+		cancelFollowUp: (projectId, id) => cancelFollowUp(config, projectId, id),
 	};
 }
 
@@ -148,6 +155,18 @@ export function cloudOrchestrators({ client, orgId, connections, connectionsLoad
 				}));
 		},
 		setRoutinePaused: async (projectId, routineId, paused) => { await client.pauseProjectRoutine(orgId, projectId, routineId, paused); },
+		...(features.includes(CLOUD_FOLLOW_UPS_FEATURE) ? {
+			listFollowUps: async (projectId: string) => {
+				try {
+					return (await client.listProjectFollowUps(orgId, projectId)).followUps.map(({ match, ...followUp }) => ({ ...followUp, event: match }));
+				} catch (cause) {
+					// Not this person's to read.
+					if (cause instanceof CloudError && (cause.status === 403 || cause.status === 404)) return [];
+					throw cause;
+				}
+			},
+			cancelFollowUp: async (projectId: string, id: string) => { await client.cancelProjectFollowUp(orgId, projectId, id); },
+		} : {}),
 	};
 }
 

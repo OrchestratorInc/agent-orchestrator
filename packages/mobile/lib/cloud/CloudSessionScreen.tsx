@@ -94,6 +94,9 @@ import { MessageActionsContext, useMessageActions, useSwipeToReply } from "../ch
 import { useReadingVisit } from "../chat/newMessages";
 import { useOnScreen } from "../chat/useChatViewLease";
 import { useForeground } from "../useForeground";
+import { canManageCloudOrchestrator, useCloudOrchestrators } from "../orchestrator/backend";
+import { FollowUpsContext } from "../orchestrator/useFollowUps";
+import { useChatFollowUps } from "../chat/useChatFollowUps";
 import { OrchestratorChatContext } from "../chat/orchestratorChatContext";
 import type { ResponseQuoteRequest } from "../chat/responseQuotes";
 import { SettingUpPage } from "../orchestrator/SettingUpPage";
@@ -347,6 +350,9 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 		face: faceName !== undefined && faceLook && faceCharacter ? { name: faceName, look: faceLook, character: faceCharacter } : undefined,
 		settingUp,
 	}), [bots, faceCharacter, faceLook, faceName, orchestratorOn, scheme, settingUp]);
+	const orchestrators = useCloudOrchestrators();
+	const ownOrchestrator = orchestratorFace && ownOrgId ? sessionProject : undefined;
+	const followUps = useChatFollowUps({ backend: ownOrchestrator && orchestrators, projectId: ownOrchestrator?.id, hostId: CLOUD_HOST_ID, turns: snapshot?.turns, active: onScreen && foreground, readOnly: !canManageCloudOrchestrator(ownOrchestrator, org?.role) });
 	// This phone remembers what it showed, so its own count clears at once.
 	const shownReplyAt = useMemo(() => (orchestratorFace && snapshot ? Math.max(0, ...snapshot.items.map((item) => Date.parse(item.createdAt) || 0)) : 0), [orchestratorFace, snapshot]);
 	const readingId = focused ? session?.id : undefined;
@@ -1181,6 +1187,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 	// (see KeyboardMotionScope).
 	return (
 		<OrchestratorChatContext.Provider value={orchestratorChat}>
+		<FollowUpsContext.Provider value={followUps}>
 		{/* Not padded for the keyboard: the timeline makes its own room, and the
 		    composer floats and rides the keys, as a local chat's do (FloatingComposerLayout). */}
 		<FloatingComposerLayout
@@ -1325,6 +1332,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			}
 			overlay={switchCard}
 		/>
+		</FollowUpsContext.Provider>
 		</OrchestratorChatContext.Provider>
 	);
 }

@@ -120,6 +120,9 @@ import { rememberChatSkills } from "./rememberedSkills";
 import { orchestratorEmptyHeading, orchestratorIdlePlaceholder } from "./orchestratorChatCopy";
 import type { MessageSource } from "./messageFinder";
 import { MessageActionsContext, useMessageActions, useSwipeToReply } from "./messageActions";
+import { machineOrchestrators } from "../orchestrator/backend";
+import { FollowUpsContext } from "../orchestrator/useFollowUps";
+import { useChatFollowUps } from "./useChatFollowUps";
 import { OrchestratorChatContext } from "./orchestratorChatContext";
 import { isCloudHost } from "../cloud/mapping";
 import { useOrchestratorPresentation, useShownOrchestratorModes } from "../orchestrator/useOrchestratorPresentation";
@@ -936,6 +939,9 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 		ensureOrchestratorChat(config, markable).catch(() => { marked.current = ""; });
 	}, [config, markable, session.id]);
 	const waitsOnAgents = useWaitsOnAgents(orchestratorFace && orchestratorLink, conversation.snapshot);
+	const ownProjectId = orchestratorFace && !isCloudHost(currentHostId) ? orchestratorLink?.projectId : undefined;
+	const orchestrators = useMemo(() => (ownProjectId && config ? machineOrchestrators(config) : undefined), [config, ownProjectId]);
+	const followUps = useChatFollowUps({ backend: orchestrators, projectId: ownProjectId, hostId: currentHostId ?? undefined, turns: conversation.snapshot?.turns, active: chatViewing && foreground });
 	const orchestratorChat = useMemo(() => ({
 		on: orchestratorOn,
 		v2: Boolean(orchestratorLink) && orchestratorV2,
@@ -1460,6 +1466,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 	return (
 		<ScreenActiveContext.Provider value={chatViewing}>
 		<OrchestratorChatContext.Provider value={orchestratorChat}>
+		<FollowUpsContext.Provider value={followUps}>
 		{/* Not padded for the keyboard: the timeline moves its content with the
 		    keyboard on the UI thread (ChatTimeline's `keyboardOffset`).
 		    A drag down the conversation that reaches the keyboard moves it with
@@ -1668,6 +1675,7 @@ export function ChatSessionScreen({ session: boardSession, justMade = false }: {
 			</View>
 			</>}
 		/>
+		</FollowUpsContext.Provider>
 		</OrchestratorChatContext.Provider>
 		</ScreenActiveContext.Provider>
 	);

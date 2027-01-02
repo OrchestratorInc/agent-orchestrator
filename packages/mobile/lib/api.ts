@@ -1,4 +1,5 @@
 import { artifactFilePath, artifactFilesPath, contentRangeTotal, parseArtifacts, sortArtifacts, type SessionArtifact } from "./artifacts";
+import type { FollowUp } from "./orchestrator/followUps";
 import { parseOrchestratorIdentity, type OrchestratorIdentity } from "./orchestrator/identity";
 import { parseEnsureChat, type EnsureChatAnswer } from "./orchestrator/ensureChat";
 import { claimOrchestratorModeRefresh, parseOrchestratorMode, releaseOrchestratorModeRefresh, setOrchestratorMode, type OrchestratorMode } from "./orchestratorMode";
@@ -2525,6 +2526,27 @@ export async function listProjectRoutines(cfg: ServerConfig, projectId: string):
 
 export async function setRoutinePaused(cfg: ServerConfig, projectId: string, routineId: string, paused: boolean): Promise<void> {
 	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/routines/${encodeURIComponent(routineId)}/pause`, { method: "POST", body: JSON.stringify({ paused }) });
+}
+
+type FollowUpRow = { id: string; kind: string; targetKind: FollowUp["target"]; targetSessionId?: string; event?: string; state?: string; relatedRef?: string; instruction: string; status: FollowUp["status"]; dueAt?: string; createdTurnId?: string; firedTurnId?: string };
+
+/** The reminders and watches an orchestrator set up. A machine too old for them lists none. */
+export async function listFollowUps(cfg: ServerConfig, projectId: string): Promise<FollowUp[]> {
+	try {
+		const res = await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/follow-ups`);
+		const { followUps } = (await res.json()) as { followUps?: FollowUpRow[] | null };
+		return (followUps ?? []).map(({ id, kind, targetKind, targetSessionId, event, state, relatedRef, instruction, status, dueAt, createdTurnId, firedTurnId }) => ({
+			id, kind: kind === "event_watch" ? "event_watch" : "timer", target: targetKind, workerSessionId: targetSessionId, event: event || state,
+			...(targetKind === "pr" ? { pr: relatedRef } : {}), instruction, status, dueAt, createdTurnId, firedTurnId,
+		}));
+	} catch (cause) {
+		if (cause instanceof ApiError && (cause.status === 404 || cause.status === 501)) return [];
+		throw cause;
+	}
+}
+
+export async function cancelFollowUp(cfg: ServerConfig, projectId: string, followUpId: string): Promise<void> {
+	await req(cfg, `${API}/projects/${encodeURIComponent(projectId)}/follow-ups/${encodeURIComponent(followUpId)}/cancel`, { method: "POST" });
 }
 
 export async function mergePR(cfg: ServerConfig, pr: DashboardPR): Promise<void> {

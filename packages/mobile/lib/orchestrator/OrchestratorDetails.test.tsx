@@ -1,12 +1,14 @@
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-const backend = vi.hoisted(() => ({ cloud: false, objectiveRules: true, create: vi.fn(), refused: vi.fn(), listProjects: vi.fn(), ensureChat: vi.fn(), saveIdentity: vi.fn(), listRepos: vi.fn(), addRepo: vi.fn(), removeRepo: vi.fn(), listRoutines: vi.fn(), setRoutinePaused: vi.fn() }));
+const backend = vi.hoisted(() => ({ cloud: false, objectiveRules: true, create: vi.fn(), refused: vi.fn(), listProjects: vi.fn(), ensureChat: vi.fn(), saveIdentity: vi.fn(), listRepos: vi.fn(), addRepo: vi.fn(), removeRepo: vi.fn(), listRoutines: vi.fn(), setRoutinePaused: vi.fn(), listFollowUps: vi.fn(), cancelFollowUp: vi.fn() }));
 const cloneOntoMachine = vi.hoisted(() => vi.fn());
 const gitHub = vi.hoisted(() => ({ signedIn: true, loading: false, connected: true, awaiting: [], connecting: false, retry: vi.fn(), connect: vi.fn(), error: undefined, repos: [{ githubRepositoryId: "gh_1", fullName: "acme/api", name: "api", htmlUrl: "https://github.com/acme/api" }] }));
 const alert = vi.hoisted(() => vi.fn());
 const listDirectories = vi.hoisted(() => vi.fn());
 vi.mock("../api", () => ({ ApiError: class ApiError extends Error {} }));
+vi.mock("../chat/useChatViewLease", () => ({ useOnScreen: () => true }));
+vi.mock("../useForeground", () => ({ useForeground: () => true }));
 vi.mock("./cloneRepo", () => ({ cloneOntoMachine }));
 vi.mock("./useGitHubRepoSource", () => ({ useGitHubRepoSource: () => gitHub }));
 vi.mock("../cloud/newProject", () => ({}));
@@ -45,7 +47,7 @@ async function render(element: React.ReactElement): Promise<ReactTestRenderer> {
 
 const presentation = { kind: "orchestrator" as const, name: "Release Captain", look: "orange.drummer", character: "drummer" as const, objective: "Ship it." };
 const props = (extra = {}) => ({
-	backend, config: {} as never, projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never,
+	backend, config: {} as never, projectId: "release", presentation, machineName: "Mac", projects: [{ id: "site", name: "site", path: "/repos/site" }] as never, workers: [{ id: "w-1", displayName: "Fix flaky test", status: "working" }] as never, sessions: [{ id: "w-9", displayName: "Draft the guide", status: "working" }] as never,
 	onSaved: vi.fn(), onOpenChat: vi.fn(), onOpenWorker: vi.fn(), ...extra,
 });
 const texts = (tree: ReactTestRenderer) => tree.root.findAll((node) => node.type === ("Text" as never)).flatMap((node) => node.children).filter((child) => typeof child === "string");
@@ -56,6 +58,7 @@ describe("OrchestratorDetails", () => {
 		listDirectories.mockResolvedValue({ entries: [] });
 		backend.listRepos.mockResolvedValue([{ name: "release-app", source: "/repos/release-app", fixed: true }]);
 		backend.listRoutines.mockResolvedValue([]);
+		backend.listFollowUps.mockResolvedValue([]);
 	});
 
 	it("lists its workers and repos", async () => {
@@ -65,6 +68,25 @@ describe("OrchestratorDetails", () => {
 		expect(texts(tree)).not.toContain("/repos/release-app");
 		act(() => tree.root.findByProps({ testID: "details-worker-w-1" }).props.onPress());
 		expect(p.onOpenWorker).toHaveBeenCalledWith(expect.objectContaining({ id: "w-1" }));
+	});
+
+	it("lists open reminders and watches, removes one, and only reads them in someone else's", async () => {
+		const open = [
+			{ id: "f1", kind: "timer", target: "user", instruction: "Send the release notes", status: "open" },
+			{ id: "f2", kind: "event_watch", target: "worker", workerSessionId: "w-9", event: "done", instruction: "Tell me", status: "open" },
+			{ id: "f3", kind: "timer", target: "user", instruction: "Gone off", status: "fired", firedTurnId: "t1" },
+		];
+		backend.listFollowUps.mockResolvedValue(open);
+		const tree = await render(<OrchestratorDetails {...props()} />);
+		expect(texts(tree)).toEqual(expect.arrayContaining(["Reminders & watches", "Send the release notes", "Draft the guide", "Watch · until it finishes"]));
+		expect(texts(tree)).not.toContain("Gone off");
+		backend.listFollowUps.mockResolvedValue(open.slice(1));
+		await act(async () => tree.root.findByProps({ accessibilityLabel: "Remove Send the release notes" }).props.onPress());
+		expect(backend.cancelFollowUp).toHaveBeenCalledWith("release", "f1");
+		expect(texts(tree)).not.toContain("Send the release notes");
+		const theirs = await render(<OrchestratorDetails {...props({ readOnly: true })} />);
+		expect(texts(theirs)).toContain("Watch · until it finishes");
+		expect(theirs.root.findAllByProps({ accessibilityLabel: "Remove Draft the guide" })).toHaveLength(0);
 	});
 
 	it("saves a new look at once, and puts the old one back when the save fails", async () => {
