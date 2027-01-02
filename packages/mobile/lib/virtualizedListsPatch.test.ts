@@ -51,6 +51,7 @@ type Aggregator = {
 	notifyCellUnmounted(cellKey: string): void;
 	notifyListContentLayout(args: { layout: { width: number; height: number }; orientation: { horizontal: boolean; rtl: boolean } }): void;
 	notifyPrepended(count: number): void;
+	notifyReordered(props: Props): void;
 	awaitsPrependedLayout(): boolean;
 	awaitsPrependedMount(): boolean;
 	takeShiftDistance(): number;
@@ -452,6 +453,50 @@ describe("ListMetricsAggregator rows put in above", () => {
 });
 
 describe("VirtualizedList rows put in above", () => {
+	it("keeps separated visible turns through a mixed history page and an immediate new message", () => {
+		type Region = { first: number; last: number };
+		type Mask = {
+			addCells(cells: Region): void;
+			enumerateRegions(): (Region & { isSpacer: boolean })[];
+			retainMovedCells(
+				previous: Mask,
+				before: (index: number) => string,
+				after: (index: number) => string,
+				shift: number,
+				holding: boolean,
+				budget: number,
+			): string | null;
+		};
+		const Mask = loadListModule("CellRenderMask").CellRenderMask as new (count: number) => Mask;
+		const old = items(16);
+		const page = items(35, "history");
+		[26, 27, 8, 24, 28, 29, 30, 31, 32, 33, 34, 6, 13, 16, 18, 21].forEach((next, i) => {
+			page[next] = old[i];
+		});
+		const before = new Mask(old.length);
+		before.addCells({ first: 2, last: 10 });
+		const after = new Mask(page.length);
+		after.addCells({ first: 28, last: 34 });
+		const mounted = (mask: Mask) => mask.enumerateRegions().filter((region) => !region.isSpacer);
+		const key = (i: number) => page[i].key;
+		expect(after.retainMovedCells(before, (i) => old[i].key, key, 26, false, 4)).toBe("moved");
+		expect(mounted(after)).toMatchObject([{ first: 8, last: 8 }, { first: 24, last: 34 }]);
+		const appended = new Mask(page.length + 1);
+		expect(appended.retainMovedCells(after, key, key, 0, true, 4)).toBe("held");
+		expect(mounted(appended)).toEqual(mounted(after));
+	});
+
+	it("reindexes a tall turn that moved without a new layout and cancels the previous page shift", () => {
+		const metrics = new ListMetricsAggregator();
+		const data = items(6);
+		layOut(metrics, data, 2, 140, 4500);
+		metrics.notifyPrepended(2);
+		const next = listProps([data[3], data[2], data[0], data[1], data[4], data[5], { key: "new" }]);
+		metrics.notifyReordered(next);
+		expect(metrics.awaitsPrependedLayout()).toBe(false);
+		expect(metrics.getCellMetrics(1, next)).toMatchObject({ index: 1, offset: 140, length: 4500, isMounted: true });
+	});
+
 	// React Native 0.88 sets the count to 1 instead. `componentDidUpdate` tells
 	// a second page put in while the first still settles by the count rising.
 	it("counts each insert, so a second one during a wait is noticed", () => {

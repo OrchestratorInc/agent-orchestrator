@@ -1,0 +1,254 @@
+diff --git a/node_modules/@react-native/virtualized-lists/Lists/CellRenderMask.js b/node_modules/@react-native/virtualized-lists/Lists/CellRenderMask.js
+index 8c7e110..d1c743f 100644
+--- a/node_modules/@react-native/virtualized-lists/Lists/CellRenderMask.js
++++ b/node_modules/@react-native/virtualized-lists/Lists/CellRenderMask.js
+@@ -116,6 +116,65 @@ export class CellRenderMask {
+     );
+   }
+
++  retainMovedCells(
++    previous: CellRenderMask,
++    previousKey: number => string,
++    currentKey: number => string,
++    shift: number,
++    holding: boolean,
++    gapBudget: number,
++  ): 'moved' | 'held' | null {
++    const keys: Set<string> = new Set();
++    let changed = false;
++    for (const region of previous.enumerateRegions()) {
++      if (region.isSpacer) {
++        continue;
++      }
++      for (let i = region.first; i <= region.last; i++) {
++        const key = previousKey(i);
++        keys.add(key);
++        const next = i + shift;
++        if (next < 0 || next >= this._numCells || currentKey(next) !== key) {
++          changed = true;
++        }
++      }
++    }
++    if (!changed) {
++      if (!holding) {
++        return null;
++      }
++      for (const region of previous.enumerateRegions()) {
++        if (!region.isSpacer) {
++          this.addCells({first: region.first + shift, last: region.last + shift});
++        }
++      }
++      return 'held';
++    }
++
++    let first = -1;
++    let last = -1;
++    for (let i = 0; i < this._numCells; i++) {
++      if (!keys.has(currentKey(i))) {
++        continue;
++      }
++      const gap = i - last - 1;
++      if (first === -1 || gap > gapBudget) {
++        if (first !== -1) {
++          this.addCells({first, last});
++        }
++        first = i;
++      } else {
++        gapBudget -= gap;
++      }
++      last = i;
++    }
++    if (first === -1) {
++      return null;
++    }
++    this.addCells({first, last});
++    return 'moved';
++  }
++
+   numCells(): number {
+     return this._numCells;
+   }
+diff --git a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
+index 81757af..99356b3 100644
+--- a/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
++++ b/node_modules/@react-native/virtualized-lists/Lists/ListMetricsAggregator.js
+@@ -196,6 +196,25 @@ export default class ListMetricsAggregator {
+     }
+   }
+
++  notifyReordered(props: CellMetricProps): void {
++    this._prependedPending = 0;
++    this._shiftedBy = 0;
++    this._measuredSincePrepend.clear();
++    const {index} = this._lengthSumsFor(props);
++    for (const key of this._mountedKeys) {
++      const frame = this._cellMetrics.get(key);
++      const next = index.get(key);
++      if (frame && next != null) {
++        frame.index = next;
++        this._highestMeasuredCellIndex = Math.max(
++          this._highestMeasuredCellIndex,
++          next,
++        );
++      }
++    }
++    this._mountedVersion++;
++  }
++
+   /**
+    * Notify ListMetricsAggregator that `count` rows were put in above the rows
+    * it has measured. Every row measured before moved down by `count` places
+diff --git a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
+index 235f15d..fa5bd9a 100644
+--- a/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
++++ b/node_modules/@react-native/virtualized-lists/Lists/VirtualizedList.js
+@@ -115,6 +115,8 @@ function isSamePosition(a: DrawnPosition, b: DrawnPosition): boolean {
+ }
+
+ type State = {
++  anchorData: ?VirtualizedListProps['data'],
++  reordered: boolean,
+   renderMask: CellRenderMask,
+   cellsAroundViewport: {first: number, last: number},
+   // Used to track items added at the start of the list for maintainVisibleContentPosition.
+@@ -436,6 +438,8 @@ class VirtualizedList extends StateSafePureComponent<
+       this.props.maintainVisibleContentPosition?.minIndexForVisible ?? 0;
+
+     this.state = {
++      anchorData: props.maintainVisibleContentPosition != null ? props.data : null,
++      reordered: false,
+       cellsAroundViewport: initialRenderRegion,
+       renderMask: VirtualizedList._createRenderMask(props, initialRenderRegion),
+       firstVisibleItemKey:
+@@ -764,6 +768,8 @@ class VirtualizedList extends StateSafePureComponent<
+     // first and last could be stale (e.g. if a new, shorter items props is passed in), so we make
+     // sure we're rendering a reasonable range here.
+     const itemCount = newProps.getItemCount(newProps.data);
++    const anchorData =
++      newProps.maintainVisibleContentPosition != null ? newProps.data : null;
+     if (itemCount === prevState.renderMask.numCells()) {
+       // Rows can change without their count changing (a fresher copy of
+       // what is loaded replacing a cached one). The held key must follow, or
+@@ -776,9 +782,10 @@ class VirtualizedList extends StateSafePureComponent<
+         itemCount > sameCountMinIndex
+           ? VirtualizedList._getItemKey(newProps, sameCountMinIndex)
+           : null;
+-      return sameCountKey === prevState.firstVisibleItemKey
++      return sameCountKey === prevState.firstVisibleItemKey &&
++        prevState.anchorData === anchorData
+         ? prevState
+-        : {...prevState, firstVisibleItemKey: sameCountKey};
++        : {...prevState, firstVisibleItemKey: sameCountKey, anchorData};
+     }
+
+     let maintainVisibleContentPositionAdjustment: ?number = null;
+@@ -841,12 +848,57 @@ class VirtualizedList extends StateSafePureComponent<
+       newProps,
+     );
+
++    const renderMask = VirtualizedList._createRenderMask(
++      newProps,
++      constrainedCells,
++    );
++    let retained = null;
++    if (
++      (Platform.OS === 'android' || Platform.OS === 'ios') &&
++      !newProps.horizontal &&
++      anchorData != null &&
++      prevState.anchorData != null &&
++      anchorData !== prevState.anchorData &&
++      itemCount > prevState.renderMask.numCells() &&
++      newProps.getItemCount(prevState.anchorData) === prevState.renderMask.numCells()
++    ) {
++      const old = {...newProps, data: prevState.anchorData};
++      retained = renderMask.retainMovedCells(
++        prevState.renderMask,
++        index => VirtualizedList._getItemKey(old, index),
++        index => VirtualizedList._getItemKey(newProps, index),
++        maintainVisibleContentPositionAdjustment ?? 0,
++        prevState.reordered,
++        maxToRenderPerBatchOrDefault(newProps.maxToRenderPerBatch),
++      );
++      if (retained === 'moved' && Platform.OS === 'android' && insertedLead === 0) {
++        for (const region of renderMask.enumerateRegions()) {
++          if (
++            !region.isSpacer &&
++            region.first > 0 &&
++            region.first <= constrainedCells.first &&
++            region.last >= constrainedCells.first
++          ) {
++            renderMask.addCells({
++              first: Math.max(
++                0,
++                region.first - maxToRenderPerBatchOrDefault(newProps.maxToRenderPerBatch),
++              ),
++              last: region.first - 1,
++            });
++            break;
++          }
++        }
++      }
++    }
+     return {
++      anchorData,
++      reordered: retained != null,
+       cellsAroundViewport: constrainedCells,
+-      renderMask: VirtualizedList._createRenderMask(newProps, constrainedCells),
++      renderMask,
+       firstVisibleItemKey: newFirstVisibleItemKey,
+       pendingScrollUpdateCount:
+-        maintainVisibleContentPositionAdjustment != null
++        retained === 'moved' || maintainVisibleContentPositionAdjustment != null
+           ? // Counted up, not set to 1: `componentDidUpdate` tells rows put in
+             // above while a wait is already on by the count rising.
+             prevState.pendingScrollUpdateCount + 1
+@@ -1326,7 +1378,10 @@ class VirtualizedList extends StateSafePureComponent<
+         prevKey != null
+           ? VirtualizedList._findItemIndexWithKey(this.props, prevKey)
+           : null;
+-      if (now != null) {
++      if (this.state.reordered) {
++        this._listMetrics.notifyReordered(this.props);
++        this._takeDrawnPosition();
++      } else if (now != null) {
+         this._listMetrics.notifyPrepended(
+           now -
+             (this.props.maintainVisibleContentPosition?.minIndexForVisible ??
+@@ -2526,7 +2581,10 @@ class VirtualizedList extends StateSafePureComponent<
+   _updateCellsToRender = () => {
+     this._updateViewableItems(this.props, this.state.cellsAroundViewport);
+
+-    this.setState<'cellsAroundViewport' | 'renderMask'>((state, props) => {
++    this.setState<'cellsAroundViewport' | 'renderMask' | 'reordered'>((
++      state,
++      props,
++    ) => {
+       // Rows put in or taken out since the last render are for
+       // `getDerivedStateFromProps`, which runs after this and holds the rows
+       // on screen. A window taken here first counted them already: it saw
+@@ -2540,6 +2598,9 @@ class VirtualizedList extends StateSafePureComponent<
+         state.cellsAroundViewport,
+         state.pendingScrollUpdateCount,
+       );
++      if (state.reordered && cellsAroundViewport === state.cellsAroundViewport) {
++        return null;
++      }
+       const renderMask = VirtualizedList._createRenderMask(
+         props,
+         cellsAroundViewport,
+@@ -2547,6 +2608,7 @@ class VirtualizedList extends StateSafePureComponent<
+       );
+
+       if (
++        !state.reordered &&
+         cellsAroundViewport.first === state.cellsAroundViewport.first &&
+         cellsAroundViewport.last === state.cellsAroundViewport.last &&
+         renderMask.equals(state.renderMask)
+@@ -2554,6 +2616,6 @@ class VirtualizedList extends StateSafePureComponent<
+         return null;
+       }
+
+-      return {cellsAroundViewport, renderMask};
++      return {cellsAroundViewport, renderMask, reordered: false};
+     });
+   };
