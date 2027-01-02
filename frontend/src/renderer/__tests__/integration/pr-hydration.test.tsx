@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render as rtlRender, screen } from "@testing-library/react";
+import { render as rtlRender, screen, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ReactNode } from "react";
 import { TooltipProvider } from "../../components/ui/tooltip";
@@ -239,7 +239,10 @@ describe("PR hydration for a normal project (#251)", () => {
 		);
 		expect(screen.queryByText("review pending")).not.toBeInTheDocument();
 		expect(screen.queryByText("CI")).not.toBeInTheDocument();
-		expect(screen.queryByText("Needs attention")).not.toBeInTheDocument();
+		// "Needs attention" names a lane; no card says it.
+		for (const card of screen.getAllByTestId("board-session-card")) {
+			expect(within(card).queryByText("Needs attention")).not.toBeInTheDocument();
+		}
 		expect(screen.queryByText("no PR yet")).not.toBeInTheDocument();
 	});
 

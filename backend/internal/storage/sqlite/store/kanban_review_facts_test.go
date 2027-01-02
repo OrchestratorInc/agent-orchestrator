@@ -629,3 +629,98 @@ func TestListPRFactsForSessionsSplitExternalCommentsFromAOInjectedComments(t *te
 		t.Fatalf("AO batch comments should stay non-external while review comments remain true: %+v", facts)
 	}
 }
+
+// A review thread only bots wrote (Copilot, or a GitHub App replying for a
+// person) still blocks the merge while it is open, so the board sees it even
+// though the human-comment flags leave it out. Both PR-facts reads agree.
+func TestListPRFactsReportsUnresolvedThreadsBotsWrote(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+
+	write := func(url string, number int, resolved bool) {
+		t.Helper()
+		thread := "th-" + url
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, Review: domain.ReviewRequired,
+			HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
+		}, nil, nil, []domain.PullRequestReviewThread{
+			{ThreadID: thread, Path: "main.go", Line: 3, Resolved: resolved, IsBot: true, UpdatedAt: now},
+		}, []domain.PullRequestComment{{
+			ThreadID: thread, ID: "c-" + url, Author: "copilot-pull-request-reviewer", Body: "not archived",
+			Resolved: resolved, IsBot: true, CreatedAt: now,
+		}}, ports.ReviewWriteReplace); err != nil {
+			t.Fatalf("write %s: %v", url, err)
+		}
+	}
+	write("pr/bot-open", 1, false)
+	write("pr/bot-resolved", 2, true)
+
+	check := func(read string, facts []domain.PRFacts) {
+		t.Helper()
+		byURL := map[string]domain.PRFacts{}
+		for _, f := range facts {
+			byURL[f.URL] = f
+		}
+		if got := byURL["pr/bot-open"]; !got.UnresolvedThreads || got.ReviewComments {
+			t.Fatalf("%s: open bot thread = threads %v, review comments %v; want true, false", read, got.UnresolvedThreads, got.ReviewComments)
+		}
+		if got := byURL["pr/bot-resolved"]; got.UnresolvedThreads {
+			t.Fatalf("%s: resolved bot thread reported as unresolved", read)
+		}
+	}
+	single, err := s.ListPRFactsForSession(ctx, r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("single", single)
+	batch, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("batch", batch[r.ID])
+}
+
+// HasChecks follows the checks recorded for the PR, so the board can tell a
+// repository with no checks from a run that lists its checks (a cancelled one).
+func TestListPRFactsReportsWhetherChecksExist(t *testing.T) {
+	s := newTestStore(t)
+	ctx := context.Background()
+	seedProject(t, s, "mer")
+	r, _ := s.CreateSession(ctx, sampleRecord("mer"))
+	now := time.Now().UTC().Truncate(time.Second)
+	write := func(url string, number int, checks []domain.PullRequestCheck) {
+		t.Helper()
+		if err := s.WriteSCMObservation(ctx, domain.PullRequest{
+			URL: url, SessionID: r.ID, Number: number, CI: domain.CIUnknown,
+			HeadSHA: "head1", UpdatedAt: now, ObservedAt: now,
+		}, checks, nil, nil, nil, ports.ReviewWritePreserve); err != nil {
+			t.Fatalf("write %s: %v", url, err)
+		}
+	}
+	write("pr/none", 1, nil)
+	write("pr/cancelled", 2, []domain.PullRequestCheck{{Name: "build", CommitHash: "head1", Status: domain.PRCheckCancelled, CreatedAt: now}})
+	// Checks of an earlier head are kept, but say nothing about this one.
+	write("pr/older", 3, []domain.PullRequestCheck{{Name: "build", CommitHash: "head0", Status: domain.PRCheckPassed, CreatedAt: now}})
+	for name, read := range map[string]func() ([]domain.PRFacts, error){
+		"single": func() ([]domain.PRFacts, error) { return s.ListPRFactsForSession(ctx, r.ID) },
+		"batch": func() ([]domain.PRFacts, error) {
+			facts, err := s.ListPRFactsForSessions(ctx, []domain.SessionID{r.ID})
+			return facts[r.ID], err
+		},
+	} {
+		facts, err := read()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]bool{}
+		for _, f := range facts {
+			got[f.URL] = f.HasChecks
+		}
+		if got["pr/none"] || !got["pr/cancelled"] || got["pr/older"] {
+			t.Fatalf("%s: has checks = %v, want only the cancelled run on the current head", name, got)
+		}
+	}
+}

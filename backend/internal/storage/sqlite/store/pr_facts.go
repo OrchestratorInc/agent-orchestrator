@@ -114,6 +114,8 @@ func prFactsFromListRow(r gen.ListPRFactsBySessionRow) (domain.PRFacts, error) {
 		Review:                   r.ReviewDecision,
 		Mergeability:             r.Mergeability,
 		ReviewComments:           r.ReviewComments,
+		UnresolvedThreads:        r.UnresolvedThreads,
+		HasChecks:                r.HasChecks,
 		SourceBranch:             r.SourceBranch,
 		TargetBranch:             r.TargetBranch,
 		HeadSHA:                  r.HeadSha,

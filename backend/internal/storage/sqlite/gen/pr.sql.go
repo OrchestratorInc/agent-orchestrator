@@ -644,6 +644,24 @@ SELECT
           AND pr_comment.resolved = 0
           AND pr_comment.is_bot = 0
     ) AS review_comments,
+    -- Any unresolved review thread, whoever wrote it: a bot's open thread
+    -- still blocks the merge and still needs a decision.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads
+        WHERE pr_review_threads.pr_url = pr.url
+          AND pr_review_threads.resolved = 0
+    ) AS unresolved_threads,
+    -- A check is recorded for the PR's current head. Without one the rollup
+    -- is empty, which is how a repository with no checks reads; a cancelled
+    -- run still lists its checks. Checks of earlier heads are kept, so they
+    -- are left out here, as the merge action reads only the head's.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
+    ) AS has_checks,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -768,6 +786,8 @@ type ListPRFactsBySessionRow struct {
 	ChangedFiles             int64
 	ExternalComments         bool
 	ReviewComments           bool
+	UnresolvedThreads        bool
+	HasChecks                bool
 	ExternalApproved         bool
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
@@ -812,6 +832,8 @@ func (q *Queries) ListPRFactsBySession(ctx context.Context, sessionID domain.Ses
 			&i.ChangedFiles,
 			&i.ExternalComments,
 			&i.ReviewComments,
+			&i.UnresolvedThreads,
+			&i.HasChecks,
 			&i.ExternalApproved,
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,
@@ -936,6 +958,24 @@ SELECT
           AND pr_comment.resolved = 0
           AND pr_comment.is_bot = 0
     ) AS review_comments,
+    -- Any unresolved review thread, whoever wrote it: a bot's open thread
+    -- still blocks the merge and still needs a decision.
+    EXISTS (
+        SELECT 1
+        FROM pr_review_threads
+        WHERE pr_review_threads.pr_url = pr.url
+          AND pr_review_threads.resolved = 0
+    ) AS unresolved_threads,
+    -- A check is recorded for the PR's current head. Without one the rollup
+    -- is empty, which is how a repository with no checks reads; a cancelled
+    -- run still lists its checks. Checks of earlier heads are kept, so they
+    -- are left out here, as the merge action reads only the head's.
+    EXISTS (
+        SELECT 1
+        FROM pr_checks
+        WHERE pr_checks.pr_url = pr.url
+          AND (pr.head_sha = '' OR pr_checks.commit_hash = pr.head_sha)
+    ) AS has_checks,
     EXISTS (
         SELECT 1
         FROM external_review
@@ -1061,6 +1101,8 @@ type ListPRFactsBySessionsRow struct {
 	ChangedFiles             int64
 	ExternalComments         bool
 	ReviewComments           bool
+	UnresolvedThreads        bool
+	HasChecks                bool
 	ExternalApproved         bool
 	ExternalChangesRequested bool
 	StaleChangesRequested    int64
@@ -1103,6 +1145,8 @@ func (q *Queries) ListPRFactsBySessions(ctx context.Context, jsonEach interface{
 			&i.ChangedFiles,
 			&i.ExternalComments,
 			&i.ReviewComments,
+			&i.UnresolvedThreads,
+			&i.HasChecks,
 			&i.ExternalApproved,
 			&i.ExternalChangesRequested,
 			&i.StaleChangesRequested,

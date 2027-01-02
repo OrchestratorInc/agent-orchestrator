@@ -26,8 +26,13 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 		wantPRs bool
 	}{
 		{
-			name:   "no pr is building",
+			name:   "no pr with its agent stopped needs attention",
 			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"},
+			want:   domain.KanbanNeedsAttention,
+		},
+		{
+			name:   "no pr with its agent working is working",
+			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer", Activity: domain.Activity{State: domain.ActivityActive}},
 			want:   domain.KanbanBuilding,
 		},
 		{
@@ -44,13 +49,13 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 			want:   domain.KanbanValidating,
 		},
 		{
-			name:   "a finished pass with auto review off hands over to a person",
+			name:   "a finished pass with auto review off leaves a clean pr ready to merge",
 			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"},
 			pr:     &domain.PRFacts{URL: "pr1", HeadSHA: "head1"},
 			runs: []domain.CurrentHeadReviewRun{
 				{PRURL: "pr1", Status: domain.ReviewRunCompleted, Verdict: domain.VerdictApproved},
 			},
-			want: domain.KanbanNeedsReview,
+			want: domain.KanbanReady,
 		},
 		{
 			name:   "auto review keeps a changes-requested head validating, even without auto-inject",
@@ -82,13 +87,13 @@ func TestSessionListDerivesKanbanColumn(t *testing.T) {
 			want: domain.KanbanReady,
 		},
 		{
-			name:   "a mergeable pr stacked on an open pr waits in review",
+			name:   "a mergeable pr stacked on an open pr stays ready to merge, waiting on its base",
 			record: domain.SessionRecord{ID: "mer-1", ProjectID: "mer"},
 			pr: &domain.PRFacts{
 				URL: "pr1", HeadSHA: "head1", Mergeability: domain.MergeMergeable,
 				CI: domain.CIPassing, StackParent: 8277,
 			},
-			want: domain.KanbanNeedsReview,
+			want: domain.KanbanReady,
 		},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -218,7 +223,9 @@ func TestSessionListDerivesDisplayStatus(t *testing.T) {
 	}
 }
 
-func TestSessionKanbanExternalChangesStayPersonOwned(t *testing.T) {
+// A reviewer's changes request leaves the worker a change to make, so the PR
+// is validating rather than waiting on a person's approval.
+func TestSessionKanbanExternalChangesAreValidating(t *testing.T) {
 	st := newFakeStore()
 	st.sessions["mer-1"] = domain.SessionRecord{
 		ID: "mer-1", ProjectID: "mer", AutoInjectReview: true,
@@ -232,36 +239,58 @@ func TestSessionKanbanExternalChangesStayPersonOwned(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsReview {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanNeedsReview)
+	// The worker is on it right now, so the card is in the working lane.
+	if got.KanbanColumn != domain.KanbanBuilding {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanBuilding)
 	}
 	if got.DisplayStatus != contract.DisplayAddressingComments {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayAddressingComments)
 	}
 }
 
-func TestSessionKanbanExternalCommentsDriveNeedsReviewDisplayStatus(t *testing.T) {
+// An open thread only bots wrote (here Copilot, answered by a GitHub App
+// account) still holds a PR out of ready to merge.
+func TestSessionKanbanBotOnlyUnresolvedThreadHoldsPROutOfReady(t *testing.T) {
 	st := newFakeStore()
-	st.sessions["mer-1"] = domain.SessionRecord{
-		ID: "mer-1", ProjectID: "mer",
-	}
+	st.sessions["mer-1"] = domain.SessionRecord{ID: "mer-1", ProjectID: "mer"}
 	st.pr["mer-1"] = domain.PRFacts{
-		URL: "pr1", HeadSHA: "head1", ReviewComments: true, ExternalComments: true,
+		URL: "pr1", HeadSHA: "head1", CI: domain.CIPassing, Mergeability: domain.MergeBlocked,
+		Review: domain.ReviewNone, UnresolvedThreads: true,
 	}
 
 	got, err := (&Service{store: st}).Get(context.Background(), "mer-1")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsReview {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanNeedsReview)
+	if got.KanbanColumn != domain.KanbanValidating || got.DisplayStatus != contract.DisplayCommented {
+		t.Fatalf("presentation = %q/%q, want %q/%q", got.KanbanColumn, got.DisplayStatus, domain.KanbanValidating, contract.DisplayCommented)
+	}
+}
+
+// Unresolved review threads (the THREADS count, AO's own included) hold a PR
+// out of review until someone resolves them.
+func TestSessionKanbanUnresolvedThreadsHoldPROutOfReview(t *testing.T) {
+	st := newFakeStore()
+	st.sessions["mer-1"] = domain.SessionRecord{
+		ID: "mer-1", ProjectID: "mer",
+	}
+	st.pr["mer-1"] = domain.PRFacts{
+		URL: "pr1", HeadSHA: "head1", CI: domain.CIPassing, ReviewComments: true,
+	}
+
+	got, err := (&Service{store: st}).Get(context.Background(), "mer-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.KanbanColumn != domain.KanbanValidating {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanValidating)
 	}
 	if got.DisplayStatus != contract.DisplayCommented {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayCommented)
 	}
 }
 
-func TestSessionGetInfersArtifactOutputAndValidatingKanban(t *testing.T) {
+func TestSessionGetInfersArtifactOutputAndPlacesItsWorkingAgent(t *testing.T) {
 	artifactDir := t.TempDir()
 	writeArtifact := func(rel, content string) {
 		t.Helper()
@@ -297,8 +326,9 @@ func TestSessionGetInfersArtifactOutputAndValidatingKanban(t *testing.T) {
 	if got.OutputType != domain.SessionOutputArtifact {
 		t.Fatalf("outputType = %q, want %q", got.OutputType, domain.SessionOutputArtifact)
 	}
-	if got.KanbanColumn != domain.KanbanValidating {
-		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanValidating)
+	// Its agent is working, so it is in the working lane.
+	if got.KanbanColumn != domain.KanbanBuilding {
+		t.Fatalf("kanban column = %q, want %q", got.KanbanColumn, domain.KanbanBuilding)
 	}
 	if got.DisplayStatus != contract.DisplayWorking {
 		t.Fatalf("display status = %q, want %q", got.DisplayStatus, contract.DisplayWorking)
@@ -363,11 +393,11 @@ func TestSessionGetUsesLatestCurrentHeadRunPerHarness(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.KanbanColumn != domain.KanbanNeedsReview {
-		t.Fatalf("kanban column = %q, want %q after approved rerun on same head", got.KanbanColumn, domain.KanbanNeedsReview)
+	if got.KanbanColumn != domain.KanbanReady {
+		t.Fatalf("kanban column = %q, want %q after approved rerun on same head", got.KanbanColumn, domain.KanbanReady)
 	}
-	if got.DisplayStatus != contract.DisplayAwaitingReview {
-		t.Fatalf("display status = %q, want %q after approved rerun on same head", got.DisplayStatus, contract.DisplayAwaitingReview)
+	if got.DisplayStatus != contract.DisplayNeedsApproval {
+		t.Fatalf("display status = %q, want %q after approved rerun on same head", got.DisplayStatus, contract.DisplayNeedsApproval)
 	}
 }
 
