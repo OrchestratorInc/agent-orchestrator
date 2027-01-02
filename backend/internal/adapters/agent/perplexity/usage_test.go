@@ -64,6 +64,16 @@ func TestParseUsage(t *testing.T) {
 			text:   "Included weekly usage: 95% left\nBalance: couldn't be read. timed out\n",
 			want:   `null`,
 		},
+		"weekly usage only in the text": {
+			output: `{"balance":{"kind":"credits","credits":0},"included":null}`,
+			text:   "Included weekly usage: 95% left\nBalance: 0.00 credits\n",
+			want:   `null`,
+		},
+		"mode allowance only in the text": {
+			output: `{"balance":{"kind":"credits","credits":0},"included":{"kind":"weekly","percent_used":5}}`,
+			text:   "Included weekly usage: 95% left\nIncluded weekly usage (higher modes): 10% left\nBalance: 0.00 credits\n",
+			want:   `null`,
+		},
 		"seat without its pool": {output: `{"balance":{"kind":"seat","seat_used":1,"seat_total":5},"included":null}`, want: `null`},
 		"nothing reported":      {output: `{"balance":null,"included":null}`, want: `null`},
 		"not JSON":              {output: `usage`, want: `null`},

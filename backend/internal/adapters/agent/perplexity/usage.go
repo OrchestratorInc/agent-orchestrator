@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -87,8 +88,28 @@ func (r *includedReport) usage(kind domain.AgentIncludedUsageKind) (domain.Agent
 
 var engineeringLine = regexp.MustCompile(`^Perplexity for Engineering: ([\d,]+(?:\.\d+)?) credits? used, ([\d,]+(?:\.\d+)?) credits? total$`)
 
-// coveredLine matches the lines whose amounts the JSON also has.
-var coveredLine = regexp.MustCompile(`^(?:This seat: |Organization pool: |Included weekly usage|Limit reached: |Nearing your limit: |Balance: -?[\d,]+(?:\.\d+)? credits?$)`)
+var balanceLine = regexp.MustCompile(`^Balance: -?[\d,]+(?:\.\d+)? credits?$`)
+
+// coversLine reports whether usage already has what a line of the CLI's text says.
+func coversLine(usage domain.AgentAccountBalance, line string) bool {
+	has := func(kind domain.AgentIncludedUsageKind) bool {
+		return slices.ContainsFunc(usage.Included, func(item domain.AgentIncludedUsage) bool { return item.Kind == kind })
+	}
+	label, _, _ := strings.Cut(line, ":")
+	switch label {
+	case "This seat", "Organization pool", "Limit reached", "Nearing your limit":
+		return usage.Seat != nil
+	case "Included weekly usage":
+		return usage.IncludedUnavailable || has(domain.AgentIncludedUsageWeekly)
+	case "Included weekly usage (Instant mode)":
+		return has(domain.AgentIncludedUsageInstant)
+	case "Included weekly usage (higher modes)":
+		return has(domain.AgentIncludedUsageHigherModes)
+	case "Balance":
+		return usage.Credits != nil && balanceLine.MatchString(line)
+	}
+	return false
+}
 
 // parseUsage is nil when any part of the balance is not recognized, so that the
 // CLI's own words are shown instead of an incomplete breakdown.
@@ -148,7 +169,7 @@ func parseUsage(output []byte, lines []string) *domain.AgentAccountBalance {
 	}
 	usage.IncludedUnavailable = len(report.IncludedError) > 0 && string(report.IncludedError) != "null"
 	for _, line := range lines {
-		if coveredLine.MatchString(line) {
+		if coversLine(usage, line) {
 			continue
 		}
 		match := engineeringLine.FindStringSubmatch(line)
