@@ -57,6 +57,11 @@ func TestPostToolUseHookReportsCreatedPRs(t *testing.T) {
 		name, event, command, result string
 		want                         []string
 	}{
+		{"literal argv", "post-tool-use", `["printf","%s\n","gh","pr","create"]`, `"tool_response":{"stdout":"` + pr7 + `"}`, nil},
+		{"global repo argv", "post-tool-use", `["gh","--repo","acme/repo","pr","create"]`, `"tool_response":{"stdout":"` + pr7 + `"}`, []string{pr7}},
+		{"repo after pr", "post-tool-use", `["gh","pr","--repo","acme/repo","create"]`, `"tool_response":"` + pr7 + `"`, []string{pr7}},
+		{"multiline shell argv", "post-tool-use", `["/bin/bash","-lc","git push\ngh pr create --fill"]`, `"tool_response":"` + pr7 + `"`, []string{pr7}},
+		{"shell positional argument", "post-tool-use", `["sh","-c","echo \"$1\"","sh","gh pr create"]`, `"tool_response":"` + pr7 + `"`, nil},
 		{"claude result", "post-tool-use", `"gh pr create --draft --fill"`, `"tool_response":{"stdout":"` + pr7 + `\n","stderr":"","interrupted":false}`, []string{pr7}},
 		{"shell wrapper with a variable", "post-tool-use", `"bash -lc \"gh pr create --title \\\"$T\\\" --fill\""`, `"tool_response":{"stdout":"` + pr7 + `\n"}`, []string{pr7}},
 		{"shell wrapper with a substitution", "post-tool-use", `"/bin/bash -c \"gh pr create --body \\\"$(cat b.md)\\\"\""`, `"tool_response":{"stdout":"` + pr7 + `\n"}`, []string{pr7}},
