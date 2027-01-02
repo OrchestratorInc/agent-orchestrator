@@ -202,7 +202,7 @@ import {
 import { withOptimisticSessionTitle } from "../hooks/optimistic-session-titles";
 import { subscribeChatReveal } from "../lib/chat-context-bus";
 import { cloudCheckoutOnOpen } from "../../../../packages/shared/cloud/session-lifecycle";
-import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
+import { cloudChatStartingInPlace, cloudLifecycleStage, cloudSessionFacts, cloudStartupProblem, cloudWaitingOnProvider, onCloudVm, isCloudPausedStage, isWorkspaceFailure, requestCloudWorkspaceCheckout, resumeCloudSession } from "../lib/cloud-lifecycle";
 import { cloudWorkerStartingWait, recordCloudWorkspaceStartupEvent } from "../lib/cloud-worker-starting";
 import { CLOUD_DESKTOP_FEATURE, SHARE_FEATURE, startsInPlace } from "../lib/cloud-offering";
 import { takeCloudPaneSplit } from "../lib/cloud-pane";
@@ -769,7 +769,7 @@ function CloudInterfaceSwitchLoader({ target, agent }: { target: "chat" | "tui";
  * the startup screen: paused (by AO or by Coder), or a boat or Freestyle Chat session
  * waiting on its sandbox provider while the control plane retries.
  */
-function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "waiting_on_provider" }) {
+function CloudPausedStatus({ stage, cloudVm = false }: { stage: "paused" | "paused_by_coder" | "waiting_on_provider"; cloudVm?: boolean }) {
 	const { t } = useTranslation();
 	return (
 		<motion.div
@@ -788,7 +788,7 @@ function CloudPausedStatus({ stage }: { stage: "paused" | "paused_by_coder" | "w
 				aria-hidden="true"
 				className="size-1.5 rounded-full bg-warning"
 			/>
-			{stage === "paused_by_coder" ? t("cloud.lifecycle.pausedByCoder") : stage === "waiting_on_provider" ? t("cloud.lifecycle.waitingOnProvider") : t("cloud.lifecycle.paused")}
+			{stage === "paused_by_coder" ? t("cloud.lifecycle.pausedByCoder") : stage === "waiting_on_provider" ? t(cloudVm ? "cloud.lifecycle.cloudVmsSlow" : "cloud.lifecycle.waitingOnProvider") : t("cloud.lifecycle.paused")}
 		</motion.div>
 	);
 }
@@ -4559,7 +4559,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 								ref={splitScreenRef}
 								style={shownLayout?.vars as CSSProperties | undefined}
 							>
-							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
+							{freeCloudReason ? null : isCloudPausedStage(cloudStage) ? <CloudPausedStatus stage={cloudStage} /> : chatStartingInPlace && waitingOnProvider ? <CloudPausedStatus cloudVm={onCloudVm(session)} stage="waiting_on_provider" /> : chatWaking ? <CloudPausedStatus stage="paused" /> : null}
 							{coveringFailure && session?.cloud ? (
 								<CloudSessionStartupError coderWorkspaceUrl={session.cloud.coderWorkspaceUrl} compute={session.cloud.compute} startupError={session.cloud.startupError} ended={terminated} orgId={session.cloud.orgId} problem={coveringFailure} sessionId={session.id} />
 							) : null}
@@ -5074,7 +5074,7 @@ export function SessionView({ sessionId, cloudOrgId, projectId, hostId, linkScop
 						workerConnected={Boolean(session?.runtimeConnected)}
 						terminalOnly={cloudReconnecting && !workspaceRestarting}
 						completed={showCompletedLoader}
-						startupNote={waitingOnProvider ? t("cloud.startupError.providerWaiting") : startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
+						startupNote={waitingOnProvider ? t(onCloudVm(session) ? "cloud.startupError.cloudVmsSlow" : "cloud.startupError.providerWaiting") : startupProblem?.phase === "retrying" ? startupProblem.message : undefined}
 						coderWorkspaceUrl={session?.cloud?.coderWorkspaceUrl}
 						eventsFromChat={!session || Boolean(showChatSurface && session.cloud)}
 						queuedMessage={startupQueuedMessage}

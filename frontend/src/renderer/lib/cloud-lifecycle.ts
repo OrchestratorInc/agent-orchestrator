@@ -160,6 +160,11 @@ export function cloudWaitingOnProvider(session?: WorkspaceSession): boolean {
 	return problem?.phase === "retrying" && problem.code === PROVIDER_UNAVAILABLE_CODE;
 }
 
+/** Whether the session runs on an AO Cloud VM: "ao_cloud" alone also covers AO's own Coder. */
+export function onCloudVm(session?: WorkspaceSession): boolean {
+	return session?.cloud?.compute?.kind === "ao_cloud" && startsInPlace(session.cloud.sandboxProvider);
+}
+
 /**
  * Whether the session's worker can answer workspace reads: it is connected and
  * its sandbox runs. A worker that has just connected can still be preparing

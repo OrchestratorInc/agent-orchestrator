@@ -134,6 +134,7 @@ function mobileItem(item: ConversationItem, session: CloudSession, events: reado
 			delete detail.mentions;
 			delete detail.asideId;
 		}
+		if (detail.event === "session.notice" && typeof detail.text === "string") return { ...item, summary: detail.text, detail: { event: "session.notice" } };
 		if (detail.event === "workspace.script.run" && detail.scriptRun) return scriptActivity(item, detail.scriptRun as ScriptRun, events);
 		if (detail.event === "render") {
 			const render = readCloudRenderRef(detail, session.orgId, session.id);
