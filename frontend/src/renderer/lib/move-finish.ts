@@ -7,7 +7,7 @@ import { aoBridge } from "./bridge";
 import { CloudCpError, type CloudCpClient } from "./cloud-cp";
 import { PLAN_REFUSAL_CODES } from "./cloud-cp/client";
 import { clientForSessionHost } from "./host-clients";
-import type { CloudSessionRequest, MoveArtifacts, MovePushed } from "./move-session";
+import { completeMove, type CloudSessionRequest, type MoveArtifacts, type MovePushed } from "./move-session";
 import { useCloudCp } from "../hooks/useCloudCp";
 
 /**
@@ -87,7 +87,6 @@ const STORAGE_KEY = "ao.move.unfinished";
 /** Apart from the others: an app from before Cancel would take one for a Cloud session to delete. */
 const CANCELLED_KEY = "ao.move.cancelled";
 const RETRY_MS = 30_000;
-/** Retries stop after a day, or after this many tries, whichever comes first. */
 export const MAX_FINISH_AGE_MS = 24 * 60 * 60 * 1000;
 export const MAX_FINISH_ATTEMPTS = 200;
 
@@ -154,7 +153,7 @@ export const useUnfinishedMoveStore = create<UnfinishedMoveStore>((set, get) => 
 
 /**
  * One try of a move's last step: "done" when it is done or no longer needed,
- * "retry" when it may work later, busy when it also waits for the person, or a
+ * "retry" when it may work later, busy while settlement is pending, or a
  * permanent failure (a refusal such as 403, 409 or 422) with its reason.
  */
 export type FinishOutcome = "done" | "retry" | "other-account" | "kept" | { busy: string } | { failed: string };
@@ -179,17 +178,17 @@ export async function finishMove(
 	},
 ): Promise<FinishOutcome> {
 	if (move.kind === "complete") {
-		const { error, response } = await deps.daemon(move.host).POST("/api/v1/sessions/{sessionId}/move/complete", {
-			params: { path: { sessionId: move.sessionId } },
-			body: { moveId: move.moveId, orgId: move.orgId, sessionId: move.cloudSessionId },
+		const { error, response } = await completeMove(deps.daemon(move.host), move.sessionId, {
+			moveId: move.moveId, orgId: move.orgId, sessionId: move.cloudSessionId,
 		});
 		if (!error) return "done";
 		// A session that is gone, or moved under another move, has nothing left to record.
-		if (["SESSION_NOT_FOUND", "SESSION_MOVED"].includes(apiErrorCode(error) ?? "")) return "done";
+		const code = apiErrorCode(error);
+		if (code === "SESSION_NOT_FOUND" || code === "SESSION_MOVED") return "done";
 		const reason = apiErrorMessage(error, "Could not mark the session as moved");
-		if (apiErrorCode(error) === "MOVE_FOLDER_BUSY") return { busy: reason };
+		if (code === "MOVE_FOLDER_BUSY" || code === "MOVE_NOT_SETTLED" || (error instanceof DOMException && error.name === "TimeoutError")) return { busy: reason };
 		const status = (response as { status?: number } | undefined)?.status;
-		return permanent(status, apiErrorCode(error)) ? { failed: reason } : "retry";
+		return permanent(status, code) ? { failed: reason } : "retry";
 	}
 	if (move.accountId && move.accountId !== deps.accountId) return "other-account";
 	if (!deps.cloud) return "retry";
@@ -444,21 +443,20 @@ export function useFinishUnfinishedMoves() {
 	const hasMoves = useUnfinishedMoveStore((state) => state.moves.length > 0);
 	useEffect(() => {
 		if (!hasMoves) return;
-		const run = async () => {
-			// One loop at a time across effect re-runs (a new account, a new
-			// client): an overlap would repeat move/complete and deleteSession,
-			// count each try twice, and say a give-up twice.
-			if (finishLoopRunning) return;
-			finishLoopRunning = true;
-			try {
-				const store = useUnfinishedMoveStore.getState;
-				const deps = { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" };
-				for (const move of store().moves) {
+		const run = () => {
+			const store = useUnfinishedMoveStore.getState;
+			const deps = { daemon: clientForSessionHost, cloud: client, accountId: client ? userId : "" };
+			return Promise.allSettled(store().moves.map(async (move) => {
+				const id = "sessionId" in move ? `host:${unsettledMoveKey(move.host, move.sessionId)}` : `cloud:${unsettledMoveHereKey(move.orgId, move.cloudSessionId)}`;
+				if (finishing.has(id)) return;
+				finishing.add(id);
+				try {
 					if (isCancelled(move)) {
 						await finishCancelLater(move, deps);
-						continue;
+						return;
 					}
 					const outcome = await finishMove(move, deps).catch((): FinishOutcome => "retry");
+					if (!store().moves.includes(move)) return;
 					if (outcome === "other-account") {
 						// Waits for its account without counting tries, but not past a day.
 						if (finishExpired({ ...move, attempts: 0 })) {
@@ -480,14 +478,13 @@ export function useFinishUnfinishedMoves() {
 						store().remove(move);
 						reportGaveUp(move, outcome === "retry" ? undefined : outcome.busy);
 					} else {
-						// Waits for the person to free the folder without counting tries.
 						if (outcome === "retry") store().tried(move);
 						tellBusy(move, outcome === "retry" ? undefined : outcome.busy);
 					}
+				} finally {
+					finishing.delete(id);
 				}
-			} finally {
-				finishLoopRunning = false;
-			}
+			}));
 		};
 		void run();
 		const timer = window.setInterval(() => void run(), RETRY_MS);
@@ -500,6 +497,7 @@ async function finishCancelLater(move: CancelledMove, deps: CancelDeps) {
 	const { moves, tried } = useUnfinishedMoveStore.getState();
 	if (inDialog.has(key(move)) || !moves.some((queued) => key(queued) === key(move))) return;
 	const outcome = await finishCancel(move, deps);
+	if (!useUnfinishedMoveStore.getState().moves.includes(move)) return;
 	if (outcome === "other-account" && !finishExpired({ ...move, attempts: 0 })) {
 		if (toldOtherAccount.has(key(move))) return;
 		toldOtherAccount.add(key(move));
@@ -512,8 +510,7 @@ async function finishCancelLater(move: CancelledMove, deps: CancelDeps) {
 	}
 }
 
-/** A finishing loop is running (useFinishUnfinishedMoves): at most one at a time. */
-let finishLoopRunning = false;
+const finishing = new Set<string>();
 
 /** The moves already said to wait for another account, so that is said once each. */
 const toldOtherAccount = new Set<string>();
@@ -521,7 +518,6 @@ const toldOtherAccount = new Set<string>();
 /** What each move was last said to wait for, so that is said once each. */
 const toldBusy = new Map<string, string>();
 
-/** Says what the person has to end before the move can finish, in place of what was said before; without a reason nothing is left to end. */
 function tellBusy(move: UnfinishedMove | CancelledMove, reason?: string) {
 	if (toldBusy.get(key(move)) === reason) return;
 	const { globalToasts, dismissGlobalToast, showGlobalToast } = useUiStore.getState();
@@ -537,7 +533,7 @@ function tellBusy(move: UnfinishedMove | CancelledMove, reason?: string) {
 
 /** Resets the loop's module state; tests only. */
 export function resetFinishLoopForTests() {
-	finishLoopRunning = false;
+	finishing.clear();
 	toldOtherAccount.clear();
 	toldBusy.clear();
 	cancelledMoves.clear();
