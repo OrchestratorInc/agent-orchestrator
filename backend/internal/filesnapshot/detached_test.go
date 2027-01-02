@@ -266,13 +266,14 @@ func TestExportRefusesASnapshotHoldingAnotherRepository(t *testing.T) {
 // the snapshot limits.
 func TestDetachedSnapshotsLeaveDependenciesOutWhateverTheGitignoreSays(t *testing.T) {
 	folder, _ := plainFolder(t)
+	t.Setenv("GIT_LITERAL_PATHSPECS", "1")
 	write(t, folder, ".gitignore", "!node_modules/\n!.venv/\n*.log\n")
 	write(t, folder, "notes.md", "notes\n")
 	write(t, folder, "debug.log", "noise\n")
 	write(t, folder, "node_modules/dep/index.js", "dep\n")
 	write(t, folder, "pkg/app/node_modules/react/index.js", "react\n")
 	write(t, folder, ".venv/bin/python", "py\n")
-	sparse(t, folder, "node_modules/big.bin", maxUntrackedFileBytes+1)
+	sparse(t, folder, "pkg/app/node_modules/big.bin", maxUntrackedFileBytes+1)
 	ref := Ref("s1", "turn-2")
 	if err := Capture(context.Background(), folder, ref); err != nil {
 		t.Fatalf("Capture = %v; dependency folders counted against the limits", err)
