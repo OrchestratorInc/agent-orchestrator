@@ -1,10 +1,11 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { onScreenPRs } from "../lib/on-screen-prs";
 import { formatTimeCompact, formatTimeTerse } from "../lib/format-time";
 import { type getSessionRowIndicator, isSessionRowWorkingIndicator } from "../lib/session-presentation";
 import { cn } from "../lib/utils";
 import { useSessionUnread } from "../stores/session-read-store";
-import type { WorkspaceSession } from "../types/workspace";
+import { openPRs, type WorkspaceSession } from "../types/workspace";
 import { SessionActivityGlyph, SessionMarkerIcon } from "./SessionMarkerGlyph";
 
 // A row flags only what the user has something to do about, a spinner while
@@ -34,6 +35,7 @@ export function SessionStatusDot({ session, indicator }: {
 	return (
 		<span
 			aria-hidden="true"
+			ref={onScreenPRs(openPRs(session), session.hostId)}
 			className="relative z-[1] inline-flex shrink-0 items-center justify-center px-1.5"
 		>
 			{marker ? (

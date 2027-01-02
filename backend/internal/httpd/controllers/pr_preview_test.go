@@ -22,6 +22,8 @@ type fakePRPreview struct {
 	err     error
 }
 
+func (f fakePRPreview) SetOnScreen(string, []string) {}
+
 func (f fakePRPreview) Preview(_ context.Context, rawURL string) (prpreview.Preview, error) {
 	if _, _, err := prpreview.ParseURL(rawURL); err != nil {
 		return prpreview.Preview{}, err

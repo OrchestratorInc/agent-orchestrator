@@ -3,7 +3,7 @@ import { opensInMainView, type SessionOpenOptions } from "../lib/session-panel";
 import { useQuery } from "@tanstack/react-query";
 import { branchTopic, limitBoardPullRequests } from "@aoagents/product-ui";
 import { useReducedMotion } from "motion/react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type Ref } from "react";
 import { useTranslation } from "react-i18next";
 import {
 	CalendarClock,
@@ -52,6 +52,7 @@ import { usePRNoChecksClock } from "../hooks/usePRNoChecksClock";
 import { useCloudPRAccess } from "../hooks/useCloudPRDetails";
 import { useSessionScmSummary, type SessionPRSummary } from "../hooks/useSessionScmSummary";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
+import { onScreenPR } from "../lib/on-screen-prs";
 import { openPR as openPRInSession } from "../lib/pr-tabs";
 import { markCloudTried, useCloudTried } from "../lib/cloud-tried";
 import { labelForHost } from "../lib/host-clients";
@@ -601,6 +602,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 								title: fullTitle ? `${fullTitle} ${number}` : undefined,
 								onClick: (event) => openPR(pr.url, event, summary?.htmlUrl || pr.url),
 								testId: "quick-details-pr-row",
+								rowRef: onScreenPR(pr.url, hostId),
 								drag: pr.url ? pullRequestDragProps(pr.url) : undefined,
 							};
 							const links = prLinkEntries(pr.url, summary);
@@ -1224,6 +1226,7 @@ type QuickRowProps = {
 	menuLoading?: boolean;
 	/** What the row carries when dragged onto a chat (a pull request); none, it does not drag. */
 	drag?: ReturnType<typeof pullRequestDragProps>;
+	rowRef?: Ref<HTMLButtonElement>;
 };
 
 function QuickRow({
@@ -1245,6 +1248,7 @@ function QuickRow({
 	menuEntries,
 	menuLoading = false,
 	drag,
+	rowRef,
 }: QuickRowProps) {
 	const marquee = useTitleMarquee();
 	const [pendingMenu, setPendingMenu] = useState<{ target: HTMLElement; clientX: number; clientY: number } | null>(null);
@@ -1276,6 +1280,7 @@ function QuickRow({
 			data-quick-details-row=""
 			data-testid={testId}
 			onClick={onClick}
+			ref={rowRef}
 			title={title}
 			type="button"
 			{...drag}

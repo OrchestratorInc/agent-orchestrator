@@ -27,6 +27,7 @@ export function useChatPROwners(current?: WorkspaceSession, sessions?: readonly 
 	const { findPR } = useMemo(() => sessionPRLookup(current, sessions, summaries), [current, sessions, summaries]);
 	return useMemo(() => ({
 		findPR, baseUrl, merged,
+		hostId: current?.hostId,
 		claimantsOf: (url: string, everywhere: readonly WorkspaceSession[]) => current ? sessionPRClaimants(url, current, [...(sessions ?? []), ...everywhere]) : [],
 		rememberMerge(key: string, number: number) {
 			setMerges((previous) => {
@@ -98,7 +99,7 @@ export function usePullRequestPreview(url: string, fetch: boolean) {
 	}
 	const needsDetails = pr && (summaries || isError) && !isFetching &&
 		(!preview?.title || (!pr.headSha && (!pr.sourceBranch || !pr.targetBranch)));
-	return { data: preview, isError, needsDetails };
+	return { data: preview, isError, needsDetails, hostId: session ? session.hostId : scope?.hostId };
 }
 
 // A closed PR can be tracked without a stored title or diff. Only an open

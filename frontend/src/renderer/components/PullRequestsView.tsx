@@ -6,6 +6,7 @@ import { useRemoteWorkspaces, useWorkspaceQuery } from "../hooks/useWorkspaceQue
 import { formatTimeCompact } from "../lib/format-time";
 import { LOCAL_HOST } from "../lib/hosts";
 import { useNavigateToSession } from "../lib/navigate-to-session";
+import { onScreenPR } from "../lib/on-screen-prs";
 import { useShellMaybe } from "../lib/shell-context";
 import { handleTabListKeyDown } from "../lib/terminal-tabs";
 import { collectPullRequests, countPullRequestsByState, PULL_REQUEST_STATES, type PullRequestListRow, sessionPullRequestRows } from "../lib/pull-requests-list";
@@ -210,6 +211,7 @@ function PullRequestRow({ row, compact, onOpen }: { row: PullRequestListRow; com
 				compact ? "gap-x-2 px-2 py-2" : "gap-x-3 px-3 py-2.5",
 			)}
 			data-pull-request-row={row.key}
+			ref={onScreenPR(pr.url, row.hostId)}
 			data-testid="pull-request-list-row"
 			data-pr-state={pr.state}
 			onClick={onOpen}

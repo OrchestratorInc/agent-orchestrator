@@ -167,6 +167,7 @@ import { projectNavigateTarget, sessionNavigateTarget } from "../lib/navigate-to
 import { isNewChatLocation, isNewChatPathname, openNewTask } from "../lib/open-new-task";
 import { savedRemoteHosts } from "../lib/saved-remote-hosts";
 import { LOCAL_HOST, sessionUiKey } from "../lib/hosts";
+import { onScreenPRs } from "../lib/on-screen-prs";
 import { openPR } from "../lib/pr-tabs";
 import { requestSessionSearchReveal } from "../lib/session-search-reveal";
 import { opensInMainView, opensInPanel, sessionTabView, type SessionOpenOptions } from "../lib/session-panel";
@@ -3761,7 +3762,7 @@ function SessionRowDetail({ session, project, cloud, hostLabel, nested = false }
 	} else if (nested) label = session.latestMessage || sessionBranchPresentation(session).branch || "";
 	else label = project?.name ?? session.branch ?? session.latestMessage ?? t("remote.standalone");
 	return (
-		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="">
+		<span className="flex h-4 min-w-0 items-center gap-1.5 text-caption text-muted-foreground" data-session-detail="" ref={onScreenPRs(openPRs(session), session.hostId)}>
 			{project?.botColor ? (
 				<BotMascot color={project.botColor} size="xs" className="size-icon-sm" />
 			) : project ? (

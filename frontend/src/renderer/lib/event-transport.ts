@@ -23,6 +23,7 @@ import { shellTerminalsQueryKey, shellTerminalsQueryKeyForHost } from "../hooks/
 import { baseUrlForHost, connectedHosts, subscribeConnectedHosts } from "./host-clients";
 import { probeRemoteSse } from "./remote-sse-probe";
 import { followBotLastMessages } from "./bot-last-message-live";
+import { applyPullRequestChanged, followPullRequests } from "./pr-facts";
 import { persistLocalChats } from "./local-chat-cache";
 import { persistRemoteCache } from "./remote-chat-cache";
 import { idOnlySessionUpdate as isIdOnlySessionUpdate, sessionUpdateRefreshesChat } from "../../../../packages/shared/chat/conversation-refresh";
@@ -86,7 +87,7 @@ const CHAT_ROWS_DEFAULT_PAGE_SIZE = 30;
 // A remote stream also routes its own frames: the first one says whether the
 // host pushes chat rows (backend/internal/httpd/chat_rows.go), and every one
 // carries the event id a planned reopen resumes from.
-const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "cursor", "heartbeat", "chat_rows_ready", "chat_rows"] as const;
+const REMOTE_EVENT_TYPES = [...CDC_EVENT_TYPES, "pull_request_changed", "cursor", "heartbeat", "chat_rows_ready", "chat_rows"] as const;
 // The most chats one stream follows (the daemon's own cap), how long a closed
 // chat stays followed in case it opens again, and how long a change in the open
 // chats waits before the stream reopens to follow them. The local stream follows
@@ -443,6 +444,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 					})
 					.then(settled, settled);
 			};
+			const stopFollowingPRs = followPullRequests(queryClient);
 			const botRows = followBotLastMessages(queryClient, {
 				pushesChat: (sessionId, hostId) => Boolean((hostId ? remoteSources.get(hostId)?.stream : localStream)?.pushed?.has(sessionId)),
 				delivering: (hostId) => {
@@ -620,6 +622,10 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 							return;
 						}
 						if (event.type === "cursor" || event.type === "heartbeat") return;
+						if (event.type === "pull_request_changed") {
+							applyPullRequestChanged(queryClient, (event as MessageEvent).data);
+							return;
+						}
 						// The same routing as the local stream: a conversation event refreshes
 						// only that chat, and an id-only session update is rate limited.
 						let conversationOnly = false;
@@ -1250,6 +1256,11 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 						pendingTaskSessions.add(id);
 						scheduleFlush();
 					});
+					source.addEventListener("pull_request_changed", (event) => {
+						if (disposed || source !== connectedSource) return;
+						sawFrame();
+						applyPullRequestChanged(queryClient, (event as MessageEvent).data);
+					});
 					source.addEventListener("chat_delta", (event) => {
 						if (disposed || source !== connectedSource) return;
 						sawFrame();
@@ -1382,6 +1393,7 @@ export function createEventTransport(queryClient: QueryClient): EventTransport {
 				for (const timer of localGraceTimers) clearTimeout(timer);
 				localGraceTimers.clear();
 				botRows.stop();
+				stopFollowingPRs();
 				stopPersistingRemoteCache();
 				stopPersistingLocalChats();
 				clearLiveChatDeltas(queryClient);

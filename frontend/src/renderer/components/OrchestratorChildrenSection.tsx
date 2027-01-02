@@ -17,6 +17,7 @@ import {
 } from "@/components/app-icons";
 import { useOrchestratorChildren, type OrchestratorChildView } from "../hooks/useOrchestratorChildren";
 import { useWorkerActions } from "../hooks/useWorkerActions";
+import { onScreenPRs } from "../lib/on-screen-prs";
 import { prRepositoryFromUrl } from "../lib/pr-display";
 import { recordManualWorkerOpen } from "../lib/session-management-telemetry";
 import { captureRendererEvent } from "../lib/telemetry";
@@ -521,6 +522,7 @@ function WorkerRow({
 		<li
 			className={cn("group/row relative hover:bg-foreground/[0.04]", divider && "border-t border-foreground/[0.06]", menuOpen && "bg-foreground/[0.04]")}
 			data-testid="orchestrator-child-row"
+			ref={onScreenPRs(chips)}
 			data-worker-group={group}
 		>
 			<Pressable

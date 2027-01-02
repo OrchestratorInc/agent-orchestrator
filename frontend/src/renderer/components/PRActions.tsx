@@ -1,6 +1,6 @@
 import { apiErrorException } from "../lib/api-error-exception";
 import { AoError } from "../../../../packages/shared/telemetry/ao-error";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { notifyManager, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowDownUp, ArrowUpFromLine, ArrowUpRight, ChevronDown, GitCommitHorizontal, GitMerge, GitPullRequest, GitPullRequestClosed, GitPullRequestDraft, ListEnd, ListX, Loader2, RefreshCw, type LucideIcon } from "lucide-react";
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -13,6 +13,7 @@ import { cloudPRDetailsQueryKey } from "../hooks/useCloudPRDetails";
 import type { WorkspaceSession } from "../types/workspace";
 import { clientForSessionHost } from "../lib/host-clients";
 import { prBrowserUrl, prMergeQueueDetail, prMergeQueueEntry, prSummaryBlockReason, type PRBlockReason, type PRMergeQueueEntry, type PRMergeRoute } from "../lib/pr-display";
+import { showPRStateEarly } from "../lib/pr-facts";
 import { stackBlocker, stackLayersToLand, type StackBlockReason } from "../lib/pr-stack";
 import { usesPreviewWorkspaceData as usePreviewData } from "../lib/preview-mode";
 import { cn } from "../lib/utils";
@@ -193,15 +194,19 @@ function usePRSummaryCache(pr: SessionPRSummary, sessionId: string, hostId?: str
 }
 
 /**
- * Changes a PR's state on the provider. The UI shows the confirmed state at once;
+ * Changes a PR's state on the provider. The app shows the new state at once, and the old one again if it fails;
  * the refetch reconciles the rest (the workspace refetch alone can take several
  * seconds) without holding the control.
  */
 export function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId?: string, onChanged?: () => void, cloud?: WorkspaceSession["cloud"]) {
 	const { t } = useTranslation();
+	const queryClient = useQueryClient();
 	const { refresh, showQueue, showState } = usePRSummaryCache(pr, sessionId, hostId, cloud);
 	const cloudWrites = useCloudPRWrites(cloud, sessionId, pr);
 	const change = useMutation({
+		// One at a time, in the order asked, from whichever place they were asked.
+		scope: { id: `pr-state:${pr.url}` },
+		onMutate: (action: PRStateAction) => showPRStateEarly(queryClient, pr.url, stateAfter[action]),
 		mutationFn: async (action: PRStateAction) => {
 			if (usePreviewData) return undefined;
 			if (cloudWrites) {
@@ -219,11 +224,15 @@ export function usePRStateChange(pr: SessionPRSummary, sessionId: string, hostId
 			if (error) throw apiErrorException(error, t(`pr.state.failed.${action}`, { number: pr.number }));
 			return data;
 		},
-		onSuccess: (result) => {
-			onChanged?.();
-			if (result?.state) showState(result.state, result.stateChangedAt);
+		onSuccess: (result, action, endEarly) => {
+			if (action === "close") onChanged?.();
+			notifyManager.batch(() => {
+				if (result?.state) showState(result.state, result.stateChangedAt);
+				endEarly();
+			});
 			void refresh();
 		},
+		onError: (_error, _action, endEarly) => endEarly?.(),
 	});
 	return { change, refresh, showQueue, showState };
 }

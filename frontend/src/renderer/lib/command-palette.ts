@@ -178,7 +178,7 @@ export type CommandItem = {
 	/** A session row's live status, drawn as the sidebar's dot. */
 	status?: { className: string; breathe: boolean };
 	/** The pull request a row is about; `state` is absent when it is not known to be current. */
-	pullRequest?: PullRequestIdentity & { state?: PRState };
+	pullRequest?: PullRequestIdentity & { state?: PRState; hostId?: string };
 	/** Rows listed after this one only once a search names its pull request. */
 	onceNamed?: () => CommandItem[];
 	/** What a search can name this row by exactly: a session id, an issue, a repository. Lowercase. */
@@ -1003,7 +1003,7 @@ function pullRequestCommands(ctx: CommandPaletteContext, currentProject: Workspa
 		const idFor = (kind: string, session: WorkspaceSession) => [kind, session.id, number, ...(repository ? [entry.repository] : [])].join(":");
 		const subtitleFor = ({ workspace, session }: WorkspaceSessionContext) =>
 			[repository?.toLowerCase() === workspace.name.toLowerCase() ? undefined : repository, session.title, places.get(workspace)].filter(Boolean).join(" · ");
-		const pullRequest = { number, url, repository: entry.repository, ...(state ? { state } : {}) };
+		const pullRequest = { number, url, repository: entry.repository, hostId: owners[0].session.hostId, ...(state ? { state } : {}) };
 		const keywordsFor = ({ workspace, session }: WorkspaceSessionContext) => [
 			`#${number}`,
 			String(number),

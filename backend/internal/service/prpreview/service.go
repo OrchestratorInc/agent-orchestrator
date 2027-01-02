@@ -33,7 +33,7 @@ const (
 	// fetchFailureTTL keeps a failing provider from being asked once per hover.
 	fetchFailureTTL = 20 * time.Second
 	// maxCacheEntries bounds the cache; links are user-driven.
-	maxCacheEntries = 256
+	maxCacheEntries = 512
 )
 
 // ErrFetchFailed marks a provider failure other than the PR not existing. The
@@ -65,6 +65,11 @@ type Preview struct {
 	// StateChangedAt is when it merged or closed, else when it was opened.
 	// Zero when the provider did not say.
 	StateChangedAt time.Time
+	// UpdatedAt is the provider's own time of the PR's last change.
+	UpdatedAt time.Time
+	// ObservedAt is when this was read. Checks finish without moving UpdatedAt.
+	ObservedAt time.Time
+	HeadSHA    string
 }
 
 type failureKind int
@@ -90,6 +95,7 @@ type Service struct {
 	mu      sync.Mutex
 	entries map[string]cacheEntry
 	flight  singleflight.Group
+	live    *live
 }
 
 // New returns a Service that reads through reader.
@@ -115,9 +121,7 @@ func (s *Service) Preview(ctx context.Context, rawURL string) (Preview, error) {
 		defer sentryobs.RecoverBackground()
 		readCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.fetchTimeout)
 		defer cancel()
-		entry := s.read(readCtx, repo, number)
-		s.store(key, entry)
-		return entry, nil
+		return s.store(key, s.read(readCtx, []ports.SCMPRRef{{Repo: repo, Number: number}})[0]), nil
 	})
 	select {
 	case <-ctx.Done():
@@ -139,26 +143,34 @@ func (e cacheEntry) result() (Preview, error) {
 	}
 }
 
-func (s *Service) read(ctx context.Context, repo ports.SCMRepo, number int) cacheEntry {
+// read returns one entry per ref, in order.
+func (s *Service) read(ctx context.Context, refs []ports.SCMPRRef) []cacheEntry {
 	now := s.now()
-	observations, err := s.reader.FetchPullRequests(ctx, []ports.SCMPRRef{{Repo: repo, Number: number}})
-	if err != nil {
-		if errors.Is(err, ports.ErrSCMNotFound) {
-			return cacheEntry{failure: failureNotFound, fetchedAt: now}
+	entries := make([]cacheEntry, len(refs))
+	observations, err := s.reader.FetchPullRequests(ctx, refs)
+	for i, ref := range refs {
+		switch {
+		case err != nil && errors.Is(err, ports.ErrSCMNotFound):
+			entries[i] = cacheEntry{failure: failureNotFound, fetchedAt: now}
+		case err != nil || len(observations) != len(refs):
+			entries[i] = cacheEntry{failure: failureFetch, fetchedAt: now}
+		default:
+			entries[i] = entryOf(observations[i], ref, now)
 		}
-		return cacheEntry{failure: failureFetch, fetchedAt: now}
 	}
-	if len(observations) != 1 {
-		return cacheEntry{failure: failureFetch, fetchedAt: now}
-	}
-	o := observations[0]
+	return entries
+}
+
+func entryOf(o ports.SCMObservation, ref ports.SCMPRRef, now time.Time) cacheEntry {
 	if o.Error != nil || !o.Fetched {
 		if o.Error == nil || errors.Is(o.Error, ports.ErrSCMNotFound) {
 			return cacheEntry{failure: failureNotFound, fetchedAt: now}
 		}
 		return cacheEntry{failure: failureFetch, fetchedAt: now}
 	}
-	return cacheEntry{preview: previewOf(o, repo, number), fetchedAt: now}
+	preview := previewOf(o, ref.Repo, ref.Number)
+	preview.ObservedAt = now
+	return cacheEntry{preview: preview, fetchedAt: now}
 }
 
 func previewOf(o ports.SCMObservation, repo ports.SCMRepo, number int) Preview {
@@ -175,6 +187,8 @@ func previewOf(o ports.SCMObservation, repo ports.SCMRepo, number int) Preview {
 		Additions:    pr.Additions,
 		Deletions:    pr.Deletions,
 		ChangedFiles: pr.ChangedFiles,
+		UpdatedAt:    pr.UpdatedAtProvider,
+		HeadSHA:      pr.HeadSHA,
 	}
 	switch o.CI.Summary {
 	case "passing", "failing", "pending":
@@ -257,10 +271,25 @@ func (s *Service) lookup(key string) (cacheEntry, bool) {
 	return entry, true
 }
 
-func (s *Service) store(key string, entry cacheEntry) {
+// confirm keeps an entry a look found unchanged from going stale.
+func (s *Service) confirm(key string, at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if _, ok := s.entries[key]; !ok && len(s.entries) >= maxCacheEntries {
+	if entry, ok := s.entries[key]; ok && entry.failure == failureNone {
+		entry.fetchedAt = at
+		s.entries[key] = entry
+	}
+}
+
+// store keeps entry unless a read that started later is already there, and returns the one it kept.
+func (s *Service) store(key string, entry cacheEntry) cacheEntry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.entries[key]
+	if ok && current.failure == failureNone && (entry.failure != failureNone || current.preview.ObservedAt.After(entry.preview.ObservedAt)) {
+		return current
+	}
+	if !ok && len(s.entries) >= maxCacheEntries {
 		// Evict the oldest entry; the cache is small, so a scan is fine.
 		var oldest string
 		var oldestAt time.Time
@@ -272,6 +301,7 @@ func (s *Service) store(key string, entry cacheEntry) {
 		delete(s.entries, oldest)
 	}
 	s.entries[key] = entry
+	return entry
 }
 
 func firstNonEmpty(values ...string) string {

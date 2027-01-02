@@ -4149,6 +4149,17 @@ type PRPreviewResponse struct {
 	ChangedFiles int    `json:"changedFiles"`
 	// StateChangedAt is when it merged or closed, else when it was opened.
 	StateChangedAt *time.Time `json:"stateChangedAt,omitempty"`
+	// UpdatedAt is GitHub's time of the last change; ObservedAt is when AO read this. Checks move only the second.
+	UpdatedAt  *time.Time `json:"updatedAt,omitempty"`
+	ObservedAt *time.Time `json:"observedAt,omitempty"`
+}
+
+// SetOnScreenPRsRequest is the body of PUT /api/v1/pr-preview/on-screen: the
+// pull requests one window shows now. It replaces that window's last list and
+// lapses after 75 seconds unless it is sent again.
+type SetOnScreenPRsRequest struct {
+	Viewer string   `json:"viewer" description:"A random ID of the window, at most 64 characters."`
+	URLs   []string `json:"urls" description:"At most 100 pull request URLs. Any that are not on github.com are ignored."`
 }
 
 // MobileStatusResponse is the body of the Connect Mobile status/enable/disable/

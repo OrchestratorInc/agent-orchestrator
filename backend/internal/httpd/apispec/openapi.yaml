@@ -8455,6 +8455,34 @@ paths:
       summary: Read the state and summary of a GitHub pull request a chat links to
       tags:
       - link-preview
+  /api/v1/pr-preview/on-screen:
+    put:
+      operationId: setOnScreenPRs
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SetOnScreenPRsRequest'
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Bad Request
+        "501":
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/APIError'
+          description: Not Implemented
+      summary: Say which pull requests a window shows now, so their changes arrive
+        within seconds on the event stream
+      tags:
+      - link-preview
   /api/v1/projects:
     get:
       operationId: listProjects
@@ -37999,6 +38027,11 @@ components:
           type: integer
         number:
           type: integer
+        observedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         repo:
           description: owner/name
           type: string
@@ -38020,6 +38053,11 @@ components:
           type: string
         title:
           type: string
+        updatedAt:
+          format: date-time
+          type:
+          - "null"
+          - string
         url:
           type: string
       required:
@@ -42377,6 +42415,21 @@ components:
       required:
       - harness
       - accountId
+      type: object
+    SetOnScreenPRsRequest:
+      properties:
+        urls:
+          description: At most 100 pull request URLs. Any that are not on github.com
+            are ignored.
+          items:
+            type: string
+          type: array
+        viewer:
+          description: A random ID of the window, at most 64 characters.
+          type: string
+      required:
+      - viewer
+      - urls
       type: object
     SetOrchestratorIdentityInput:
       properties:

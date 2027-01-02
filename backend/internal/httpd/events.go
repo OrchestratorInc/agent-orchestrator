@@ -16,8 +16,10 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apispec"
+	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/controllers"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/envelope"
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/requestscope"
+	"github.com/aoagents/agent-orchestrator/backend/internal/service/prpreview"
 )
 
 const (
@@ -29,6 +31,7 @@ const (
 var chatDeltaPayloadMarker = []byte(`"chatDelta"`)
 
 type taskSubscription func() (<-chan domain.SessionID, func())
+type prChangeSubscription func() (<-chan prpreview.Preview, func())
 type chatDeltaSubscription func() (<-chan domain.ChatDeltaEvent, func())
 
 type cdcSubscriber interface {
@@ -41,6 +44,7 @@ type EventsController struct {
 	Source      cdc.Source
 	Live        cdcSubscriber
 	TaskChanges taskSubscription
+	PRChanges   prChangeSubscription
 	// ChatPages reads conversation pages for streams that ask for chat rows.
 	// Nil leaves rows off: no stream is told it can have them.
 	ChatPages chatPageReader
@@ -124,6 +128,12 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 		taskChanges, stop = c.TaskChanges()
 		defer stop()
 	}
+	var prChanges <-chan prpreview.Preview
+	if c.PRChanges != nil {
+		var stop func()
+		prChanges, stop = c.PRChanges()
+		defer stop()
+	}
 
 	h := w.Header()
 	h.Set("Content-Type", "text/event-stream; charset=utf-8")
@@ -205,6 +215,18 @@ func (c *EventsController) stream(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if _, err := fmt.Fprintf(w, "event: background_tasks_changed\ndata: %s\n\n", data); err != nil {
+				return
+			}
+			flusher.Flush()
+		case preview, ok := <-prChanges:
+			if !ok {
+				return
+			}
+			data, err := json.Marshal(controllers.NewPRPreviewResponse(preview))
+			if err != nil {
+				return
+			}
+			if _, err := fmt.Fprintf(w, "event: pull_request_changed\ndata: %s\n\n", data); err != nil {
 				return
 			}
 			flusher.Flush()

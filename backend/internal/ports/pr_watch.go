@@ -57,3 +57,23 @@ type WatchedPRThreads map[string]WatchedThreads
 
 // MaxWatchedPRBatch is the most PRs one watch request asks for.
 const MaxWatchedPRBatch = 25
+
+// MaxLivePRBatch is the most PRs one small look asks for.
+const MaxLivePRBatch = 50
+
+// LivePR is one small look at a PR. Mark, Merge and Threads are only for comparing with an earlier look.
+type LivePR struct {
+	Read   WatchedPRRead
+	Merged bool
+	Closed bool
+	// Running is set while checks or a merge queue work on the PR.
+	Running bool
+	Mark    string
+	// Merge is empty while the provider is still working the merge state out.
+	Merge string
+	// Reviews changes when the review decision does, or a review thread is added or resolved.
+	Reviews string
+}
+
+// LivePRs is one batch's looks by domain.PRWatchRef.Key.
+type LivePRs map[string]LivePR

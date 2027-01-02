@@ -3075,6 +3075,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/pr-preview/on-screen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Say which pull requests a window shows now, so their changes arrive within seconds on the event stream */
+        put: operations["setOnScreenPRs"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/projects": {
         parameters: {
             query?: never;
@@ -13162,6 +13179,8 @@ export interface components {
             checks?: "passing" | "failing" | "pending";
             deletions: number;
             number: number;
+            /** Format: date-time */
+            observedAt?: null | string;
             /** @description owner/name */
             repo: string;
             sourceBranch?: string;
@@ -13171,6 +13190,8 @@ export interface components {
             stateChangedAt?: null | string;
             targetBranch?: string;
             title: string;
+            /** Format: date-time */
+            updatedAt?: null | string;
             url: string;
         };
         PRReviewState: {
@@ -14896,6 +14917,12 @@ export interface components {
         SetNextAgentAccountRequest: {
             accountId: string;
             harness: string;
+        };
+        SetOnScreenPRsRequest: {
+            /** @description At most 100 pull request URLs. Any that are not on github.com are ignored. */
+            urls: string[];
+            /** @description A random ID of the window, at most 64 characters. */
+            viewer: string;
         };
         SetOrchestratorIdentityInput: {
             color?: null | string;
@@ -27444,6 +27471,46 @@ export interface operations {
             };
             /** @description Bad Gateway */
             502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+        };
+    };
+    setOnScreenPRs: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetOnScreenPRsRequest"];
+            };
+        };
+        responses: {
+            /** @description No Content */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Bad Request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["APIError"];
+                };
+            };
+            /** @description Not Implemented */
+            501: {
                 headers: {
                     [name: string]: unknown;
                 };

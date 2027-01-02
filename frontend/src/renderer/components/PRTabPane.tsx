@@ -14,6 +14,7 @@ import { flashChatMessage } from "../lib/chat-flash";
 import { formatTimeCompact } from "../lib/format-time";
 import { MainViewVisibleContext, useMainViewVisible } from "../lib/main-view-visibility";
 import { prBrowserUrl, prCanMerge, prChecksUrl, prCommitCount, prDetailsStatus, prDetailsStatusMessage, prHasNoChecks, prMergeQueueEntry, prMergeRoute, prNounKeys, prReviewers, prSummaryBlockReason, samePRUrl, sessionPRDisplaySummaries, type PRDetailsStatus, type PRReviewer } from "../lib/pr-display";
+import { onScreenPR } from "../lib/on-screen-prs";
 import { stackBlocker, stackLayersToLand } from "../lib/pr-stack";
 import { notePRTabSection, type PRTabSection } from "../lib/pr-tabs";
 import { sessionUiKey } from "../lib/hosts";
@@ -551,7 +552,7 @@ export function PRTabPane({ active = true, hostId, onViewInDiff, request, sessio
 			<div className={cn("h-full overflow-y-auto", !sidebar && "pr-tab-scroll")} data-testid="pr-tab-scroll" ref={scrollerRef} tabIndex={-1}>
 				<Tabs className={cn("relative mx-auto w-full max-w-[1080px] min-w-0", shownSection === "summary" ? "flex min-h-full flex-col" : null, sidebar ? "px-4" : "px-6", filesShown ? null : sidebar ? "@3xl:pr-[calc(1rem+252px)]" : "@3xl:pr-[calc(1.5rem+252px)]")} onValueChange={show} value={shownSection}>
 					<header className={cn("flex min-w-0 flex-col gap-2.5 pb-3", sidebar ? "pt-4" : "pt-6")}>
-						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1">
+						<div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1" ref={onScreenPR(pr.url, hostId)}>
 							<PRStateMenu cloud={session.cloud} hostId={hostId} pr={pr} readOnly={!access.writes} sessionId={session.id} />
 							<span className="min-w-0 truncate text-control text-muted-foreground">{pr.repo.split("/").pop()} #{pr.number}</span>
 							<Button asChild className="ml-auto shrink-0" size="sm" variant="secondary">

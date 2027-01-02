@@ -17,6 +17,8 @@ import (
 
 type failingPRPreview struct{ err error }
 
+func (f failingPRPreview) SetOnScreen(string, []string) {}
+
 func (f failingPRPreview) Preview(context.Context, string) (prpreview.Preview, error) {
 	return prpreview.Preview{}, f.err
 }
