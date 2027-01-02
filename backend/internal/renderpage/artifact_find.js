@@ -15,11 +15,20 @@ export function createArtifactSearchEngine(exceptions, options) {
     if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
     return step.value;
   }
-  var cjkChar = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
-  function isSoftPdfWrap(source, index, length) {
-    if (!pdfLineWraps || !/^(?:\r\n|\n|\r)$/.test(source.slice(index, index + length))) return false;
-    var prev = index > 0 ? source[index - 1] : "", next = index + length < source.length ? source[index + length] : "";
-    var before = index > 1 ? source[index - 2] : "";
+  var cjkChar = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}]/u;
+  function narrowChar(c) {
+    var code = c.charCodeAt(0);
+    return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
+      ? String.fromCharCode(code - 0xFEE0) : c;
+  }
+  function baseChar(item) {
+    if (!item) return "";
+    var cp = item.segment.normalize("NFC").codePointAt(0);
+    return cp === undefined ? "" : narrowChar(String.fromCodePoint(cp));
+  }
+  function isSoftPdfWrap(segments, index) {
+    if (!/^(?:\r\n|\n|\r)$/.test(segments[index].segment)) return false;
+    var prev = baseChar(segments[index - 1]), next = baseChar(segments[index + 1]), before = baseChar(segments[index - 2]);
     if (!prev || !next) return false;
     return (cjkChar.test(prev) && cjkChar.test(next)) || (prev === "-" && /[\p{L}\p{N}]/u.test(before) && /[0-9]/.test(next));
   }
@@ -28,15 +37,13 @@ export function createArtifactSearchEngine(exceptions, options) {
       var ascii = source.toLowerCase().replace(/[\t-\r]/g, " ");
       if (!/ {2}/.test(ascii)) return { text: ascii, starts: [], ends: [], identity: true };
     }
-    var text = "", starts = [], ends = [], count = 0;
-    function narrow(c) {
-      var code = c.charCodeAt(0);
-      return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
-        ? String.fromCharCode(code - 0xFEE0) : c;
-    }
-    for (var item of new Intl.Segmenter("und", { granularity: "grapheme" }).segment(source)) {
-      if (isSoftPdfWrap(source, item.index, item.segment.length)) continue;
-      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrow(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
+    var text = "", starts = [], ends = [], count = 0, segIndex = 0;
+    var segmenter = new Intl.Segmenter("und", { granularity: "grapheme" });
+    var segments = pdfLineWraps ? Array.from(segmenter.segment(source)) : segmenter.segment(source);
+    for (var item of segments) {
+      if (pdfLineWraps && isSoftPdfWrap(segments, segIndex)) { segIndex++; continue; }
+      segIndex++;
+      var value = Array.from(item.segment.normalize("NFD"), function (c) { var folded = narrowChar(c); return exceptions[folded] || folded.toLowerCase(); }).join("");
       for (var c of value) {
         var next = /[\p{White_Space}\uFEFF]/u.test(c) ? " " : c;
         if (next === " " && text.endsWith(" ")) { ends[ends.length - 1] = item.index + item.segment.length; continue; }
