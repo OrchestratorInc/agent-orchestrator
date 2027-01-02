@@ -208,6 +208,29 @@ describe("a newest page of only pull request updates", () => {
 		expect(readBacks(client)).toHaveLength(CLOUD_CHAT_READ_BACK_PAGES + 1);
 	});
 
+	it("stops at Retry-After on a quiet page and lets the reader recover the conversation", async () => {
+		const client = serving(chatThen(30, 180));
+		const serve = client.listChatEvents.getMockImplementation()!;
+		let failures = 0;
+		client.listChatEvents.mockImplementation(async (org, id, query) => {
+			if (query.before === 31) {
+				failures++;
+				throw new CloudError("Busy", { status: 503, retryAfterMs: 60_000 });
+			}
+			return serve(org, id, query);
+		});
+		await open(client);
+		await settleLong();
+		expect(failures).toBe(1);
+		expect(chat.snapshot).toMatchObject({ hasMoreBefore: true, turns: [] });
+		expect(chat.olderError).toBeTruthy();
+
+		client.listChatEvents.mockImplementation(serve);
+		await act(async () => { await chat.loadOlder(); });
+		expect(chat.olderError).toBeUndefined();
+		expect(chat.snapshot?.turns.length).toBeGreaterThan(0);
+	});
+
 	it("does not read back a newest page that holds the conversation", async () => {
 		const client = cloud();
 		await open(client);
