@@ -1,8 +1,8 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRendererCloudCpClient } from "../hooks/useCloudCp";
 import type { CloudCpAgentProvider, CloudCpProviderConnection } from "./cloud-cp";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, SESSION_SIGN_IN_AGENT } from "./cloud-agents";
-import { selectActiveOrganization } from "./cloud-offering";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentAvailable, SESSION_SIGN_IN_AGENT } from "./cloud-agents";
+import { resolveCloudOffering, selectActiveOrganization } from "./cloud-offering";
 import { settingsQueryKey, type Settings } from "../hooks/useSettings";
 import { seedCreatedFreestyleSession } from "../hooks/useWorkspaceQuery";
 import { captureRendererEvent } from "./telemetry";
@@ -83,7 +83,8 @@ export async function spawnCloudOrchestrator(queryClient: QueryClient, projectId
 	// was ignored, so a project set to Claude Code still launched Codex whenever
 	// a Codex credential happened to be connected.
 	const { providerConnections } = await client.listUserProviderConnections();
-	const connections = providerConnections.filter((connection) => cloudAgentOffered(connection.provider, me.chatHarnesses));
+	const features = resolveCloudOffering(me, undefined, false, orgId)?.features;
+	const connections = providerConnections.filter((connection) => cloudAgentAvailable(connection.provider, { ...me, features }));
 	// The project's configured orchestrator agent is an optional preference. Load
 	// it separately and tolerate a failure: it must not block a spawn that the
 	// connected-credential priority could still satisfy. A fetch error (or the

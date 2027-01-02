@@ -71,8 +71,16 @@ describe("cloudAgentInfos", () => {
 	});
 
 	it("offers Grok only when the control plane lists it in chatHarnesses", () => {
-		expect(cloudAgentInfos([], undefined, ["claude-code", "codex"]).map((agent) => agent.id)).not.toContain("grok");
-		expect(cloudAgentInfos([], undefined, ["claude-code", "grok"]).map((agent) => agent.id)).toContain("grok");
+		expect(cloudAgentInfos([], undefined, { chatHarnesses: ["claude-code", "codex"] }).map((agent) => agent.id)).not.toContain("grok");
+		expect(cloudAgentInfos([], undefined, { chatHarnesses: ["claude-code", "grok"] }).map((agent) => agent.id)).toContain("grok");
+	});
+
+	it("stops offering a connected Perplexity once the control plane withdraws its sign-in", () => {
+		const offers = (offering: Parameters<typeof cloudAgentInfos>[2]) =>
+			cloudAgentInfos([connection("perplexity")], undefined, offering).some((agent) => agent.id === "perplexity");
+		expect(offers({ agentAccounts: true, features: ["session-sign-in"] })).toBe(true);
+		expect(offers({ agentAccounts: true, features: [] })).toBe(false);
+		expect(offers({ agentAccounts: false, features: ["session-sign-in"] })).toBe(false);
 	});
 
 	it("marks an agent ready only when its connection is valid", () => {

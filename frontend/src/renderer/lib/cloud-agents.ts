@@ -18,8 +18,15 @@ export const SESSION_SIGN_IN_AGENT = "perplexity";
 export const SESSION_SIGN_IN_CREDENTIAL = "session_sign_in";
 export const SESSION_SIGN_IN_FEATURE = "session-sign-in";
 
-export function offeredCloudAgentProviders(chatHarnesses: readonly string[] | undefined): (typeof CLOUD_AGENT_PROVIDERS)[number][] {
-	return CLOUD_AGENT_PROVIDERS.filter((agent) => cloudAgentOffered(agent, chatHarnesses));
+export type CloudAgentOffering = { chatHarnesses?: readonly string[]; agentAccounts?: boolean; features?: readonly string[] };
+
+export function cloudAgentAvailable(agent: string, { chatHarnesses, agentAccounts, features }: CloudAgentOffering): boolean {
+	return cloudAgentOffered(agent, chatHarnesses)
+		&& (agent !== SESSION_SIGN_IN_AGENT || Boolean(agentAccounts && features?.includes(SESSION_SIGN_IN_FEATURE)));
+}
+
+export function offeredCloudAgentProviders(offering: CloudAgentOffering): (typeof CLOUD_AGENT_PROVIDERS)[number][] {
+	return CLOUD_AGENT_PROVIDERS.filter((agent) => cloudAgentAvailable(agent, offering));
 }
 
 /** The cloud harnesses the model warmer loads ahead of time: those whose CLI the
@@ -94,9 +101,9 @@ export function cloudAgentInfos(
 	/** Harnesses a session can start on through a saved custom model endpoint,
 	 * which needs no login of the harness's own. */
 	endpointReady?: ReadonlySet<string>,
-	chatHarnesses?: readonly string[],
+	offering: CloudAgentOffering = {},
 ): AgentInfo[] {
-	return offeredCloudAgentProviders(chatHarnesses).filter((id) => id !== SESSION_SIGN_IN_AGENT || isCloudHarnessConnected(connections, id)).map((id) => {
+	return offeredCloudAgentProviders(offering).filter((id) => id !== SESSION_SIGN_IN_AGENT || isCloudHarnessConnected(connections, id)).map((id) => {
 		const authorized = isCloudHarnessConnected(connections, id) || Boolean(endpointReady?.has(id));
 		return {
 			id,

@@ -11,7 +11,7 @@ import { useCloudOrg } from "../../../hooks/useCloudOrg";
 import { providerConnectionsQueryKey, useProviderConnections } from "../../../hooks/useProviderConnections";
 import { CloudCpError, type CloudCpProviderConnection } from "../../../lib/cloud-cp";
 import { agentLabel } from "../../../lib/agent-options";
-import { CLOUD_AGENT_PROVIDERS, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected, SESSION_SIGN_IN_AGENT, SESSION_SIGN_IN_CREDENTIAL, SESSION_SIGN_IN_FEATURE } from "../../../lib/cloud-agents";
+import { CLOUD_AGENT_PROVIDERS, cloudAgentAvailable, cloudAgentOffered, connectedCredentialType, isCloudHarnessConnected, SESSION_SIGN_IN_AGENT, SESSION_SIGN_IN_CREDENTIAL } from "../../../lib/cloud-agents";
 import { cloudMeQueryKey } from "../../../lib/cloud-offering";
 import { Button } from "../../ui/button";
 import { CloudHarnessLoginPanel, type CloudHarness } from "../CloudHarnessLoginPanel";
@@ -69,8 +69,7 @@ function CloudHarnessPages({ connections, focusAgentId, onDetailChange, orgId, s
 	const [selectedAgentId, setSelectedAgentId] = useState<CloudHarness | null>(null);
 	const [detailTab, setDetailTab] = useState<CloudDetailTab>("account");
 	const focusHandledRef = useRef(false);
-	const offered = (agentId: CloudHarness) => cloudAgentOffered(agentId, chatHarnesses)
-		&& (agentId !== SESSION_SIGN_IN_AGENT || (agentAccounts && features.includes(SESSION_SIGN_IN_FEATURE)));
+	const offered = (agentId: CloudHarness) => cloudAgentAvailable(agentId, { chatHarnesses, agentAccounts, features });
 	// An agent Cloud stopped offering stays listed while it has a saved login, so the login can still be removed.
 	const listed = CLOUD_AGENT_PROVIDERS.filter((agentId) =>
 		offered(agentId) || connections?.some((connection) => connection.provider === agentId));

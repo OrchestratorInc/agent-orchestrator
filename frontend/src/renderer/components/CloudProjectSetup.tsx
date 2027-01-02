@@ -82,8 +82,8 @@ export function CloudAgentSetupStep({
 	const { t } = useTranslation();
 	const connections = useProviderConnections();
 	const openGlobalSettings = useUiStore((state) => state.openGlobalSettings);
-	const { chatHarnesses } = useCloudOffering();
-	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data, undefined, chatHarnesses), [connections.data, chatHarnesses]);
+	const { chatHarnesses, agentAccounts, features } = useCloudOffering();
+	const cloudAgents = useMemo(() => cloudAgentInfos(connections.data, undefined, { chatHarnesses, agentAccounts, features }), [connections.data, chatHarnesses, agentAccounts, features]);
 	const readyAgentId = cloudAgents.find((agent) => agent.authentication.state === "authorized")?.id ?? "";
 	const [workerAgent, setWorkerAgent] = useState(readyAgentId);
 	const [orchestratorAgent, setOrchestratorAgent] = useState(readyAgentId);

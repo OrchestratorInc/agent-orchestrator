@@ -530,10 +530,10 @@ function CloudAgentPicker({ role, draft, value, disabled, chatOnly, onChange }: 
 	const { t } = useTranslation();
 	// Show the agent a reviewer actually runs with when none is chosen.
 	const shown = value || (role === "reviewer" ? defaultReviewerHarness(draft.workerAgent, true) : "");
-	const { chatHarnesses } = useCloudOffering();
+	const offering = useCloudOffering();
 	const connections = useProviderConnections();
 	const offersSessionSignIn = !chatOnly && isCloudHarnessConnected(connections.data, SESSION_SIGN_IN_AGENT);
-	const offered = offeredCloudAgentProviders(chatHarnesses)
+	const offered = offeredCloudAgentProviders(offering)
 		.filter((agent) => role !== "reviewer" || (agent !== "grok" && agent !== SESSION_SIGN_IN_AGENT))
 		.filter((agent) => agent !== SESSION_SIGN_IN_AGENT || offersSessionSignIn);
 	const agents = CLOUD_AGENT_PROVIDERS.filter((agent) => offered.includes(agent) || agent === shown).map((agent) => ({
