@@ -26,7 +26,8 @@ It connects with your system's `ssh`, then:
 
 1. checks the machine
 2. installs Docker with Compose, and lets the user there run it. That user joins
-   the `docker` group, which equals root on that machine. This Docker keeps the
+   the `docker` group, which equals root on that machine: see [One machine, one
+   circle of trust](#one-machine-one-circle-of-trust). This Docker keeps the
    ports of a project to the machine, unless the project names an address, such
    as `0.0.0.0:3000:3000`. A Docker that was there before keeps its settings.
 3. installs Google Chrome, ffmpeg and agent-browser on Ubuntu and Debian, so that
@@ -51,6 +52,17 @@ command again: it skips what is done. Each run copies your settings again, so a
 setting you changed on the machine goes back to yours. Without a terminal, for example when an
 agent runs it, it prints the links and exits with code 10; run it again after you
 approved them.
+
+### One machine, one circle of trust
+
+All sessions, tests and projects on a machine run as the same user. Whatever runs
+there, also the code of a pull request under test, can use the machine's GitHub
+sign-in and the sign-ins of its coding agents, read the other projects there, and
+through Docker change the whole machine. So:
+
+- test only code there that you would run on your own computer
+- use another machine for work that has to stay apart
+- keep passwords and keys of your live systems off it
 
 ### Copy your settings
 
@@ -335,6 +347,11 @@ sessions.
   scoped credential, so re-pair the host with the account afterward. Every
   device signed in to the account holds the same scoped credential, so one of
   them cannot be revoked alone; sign it out of the account.
+- On a computer that is signed in with `ao login`, agents can use that sign-in
+  too: with `--host` they start work on the account's other machines, with
+  `ao verify --on` they run a command there, and with `ao preview forward` they
+  open an app there, all with the rights of the user there. `ao logout` ends
+  that; it also unlinks the computer.
 - Host-ID checks prevent connecting to the wrong host, but not an active
   network attacker or a copied AO data directory. Desktop credentials are stored
   in `~/.ao/remotes.json` (or `AO_DATA_DIR/remotes.json`) with owner-only

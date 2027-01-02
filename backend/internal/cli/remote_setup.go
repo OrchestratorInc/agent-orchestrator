@@ -91,7 +91,9 @@ func newRemoteSetupCommand(ctx *commandContext) *cobra.Command {
 			"secret or names a folder of this computer. It ends with those it copied and with what it\n" +
 			"left out: check both.\n" +
 			"It is safe to run again: it skips what is done.\n\n" +
-			"The user there may use Docker through the docker group. That equals root on that machine.\n\n" +
+			"The user there may use Docker through the docker group. That equals root on that machine.\n" +
+			"All sessions, tests and projects there share that user, and so the GitHub and agent\n" +
+			"sign-ins: run only code there that you trust, and keep keys of live systems off it.\n\n" +
 			"Without a terminal it does not wait for the sign-ins: it prints the links and exits 10. Run\n" +
 			"it again once they are approved.",
 		Args: usageArgs(cobra.ExactArgs(1)),
@@ -499,6 +501,8 @@ func (s *remoteSetup) finish() error {
 	} else {
 		fmt.Fprintf(&text, "\n%s is set up. Left for you:\n  %s\n", s.dest, strings.Join(s.result.ToDo, "\n  "))
 	}
+	text.WriteString("Whatever runs there, also a pull request under test, can use its GitHub and agent sign-ins and, through Docker, the whole machine.\n" +
+		"Test only code there that you trust, and keep passwords and keys of live systems off it.\n")
 	if _, err := io.WriteString(s.out, text.String()); err != nil {
 		return err
 	}

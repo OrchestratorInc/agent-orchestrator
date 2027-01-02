@@ -101,7 +101,8 @@ ends with those it copied and with what it left out: tell the user both. `-i` ta
 read the key.
 
 Before you run it, tell the user that it adds their user on the machine to the
-`docker` group, which equals root on that machine.
+`docker` group, which equals root on that machine, and that everything that runs
+there shares that user, its GitHub sign-in and the agents' sign-ins.
 
 Without a terminal it does not wait. Exit code 10 means a person must act:
 
