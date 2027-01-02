@@ -95,6 +95,12 @@ func TestReviewCommandUsesReadOnlySandbox(t *testing.T) {
 	}
 }
 
+func TestReviewerReportsActivityHooks(t *testing.T) {
+	if !New().ReviewActivityHooks() {
+		t.Fatal("Codex reviewer must advertise its launch-scoped active/idle hooks")
+	}
+}
+
 func TestReviewCommandEmitsConfiguredCodexEffort(t *testing.T) {
 	useFakeCodexBinary(t)
 
