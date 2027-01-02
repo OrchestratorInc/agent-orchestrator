@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -56,6 +57,10 @@ type Service struct {
 	clock     func() time.Time
 	newID     func() string
 	kick      chan struct{}
+
+	launchSlots chan struct{}
+	launchMu    sync.Mutex
+	launching   map[domain.AutomationRunID]int
 }
 
 // New constructs the daemon-owned automation service.
@@ -69,7 +74,7 @@ func New(deps Deps) *Service {
 	if deps.Logger == nil {
 		deps.Logger = slog.Default()
 	}
-	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1)}
+	return &Service{store: deps.Store, telemetry: deps.Telemetry, spawner: deps.Spawner, logger: deps.Logger, clock: deps.Clock, newID: deps.NewID, kick: make(chan struct{}, 1), launching: map[domain.AutomationRunID]int{}, launchSlots: make(chan struct{}, maxConcurrentLaunches)}
 }
 
 // CreateInput is the validated user intent for one recurring definition.

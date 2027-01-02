@@ -3,7 +3,10 @@ import array
 import base64
 import json
 import math
+import queue
 import sys
+import threading
+import time
 
 wire = sys.stdout
 sys.stdout = sys.stderr
@@ -21,6 +24,40 @@ try:
     vad_model = speech.Model(sys.argv[2], backend="cpu")
     vad = vad_model.vad_session(n_threads=1)
 
+    # Reading on a thread shows whether audio or a stop is already waiting.
+    commands = queue.Queue()
+
+    def read():
+        for line in sys.stdin:
+            commands.put(line)
+        commands.put(None)
+
+    class Pace:
+        """Spaces the repeated passes that show live text for models that cannot stream."""
+
+        # A stop or cancel waits for the pass in progress, and the daemon allows a cancel 2.5 s.
+        slowest = 2.0
+
+        def __init__(self):
+            self.gpu = model.backend.lower() != "cpu"
+            self.cold = self.gpu
+            self.fastest = None
+
+        def first(self):
+            """Samples a segment needs before its first pass. A CPU must prove fast enough on a final pass."""
+            usable = self.gpu if self.fastest is None else self.fastest <= self.slowest
+            return 16000 if usable else math.inf
+
+        def after(self, seconds):
+            """Samples to add before the next pass, leaving at least half the time idle."""
+            if self.cold:  # The first GPU pass also compiles shaders.
+                self.cold = False
+                return 16000
+            self.fastest = seconds if self.fastest is None else min(self.fastest, seconds)
+            return max(16000, 2 * seconds * 16000) if seconds <= self.slowest else math.inf
+
+    pace = Pace()
+
     class Recording:
         def __init__(self, language=""):
             self.language = language or None
@@ -31,6 +68,7 @@ try:
             self.finals = []
             self.quiet = 0
             self.fed = 0
+            self.gap = pace.first()
             self.session = None
             self.stream = None
             limit = model.capabilities.max_audio_ms
@@ -48,6 +86,20 @@ try:
                 middle = len(pcm) // 2
                 return " ".join(filter(None, [self.batch(pcm[:middle]), self.batch(pcm[middle:])]))
 
+        def preview(self):
+            """Shows the open segment so far; its final pass replaces this text."""
+            if self.session is None:
+                self.session = model.session()
+            self.fed = len(self.segment)
+            began = time.monotonic()
+            try:
+                text = self.session.run(self.segment, language=self.language).text.strip()
+            except (speech.OutputTruncated, speech.InputTooLong):
+                text = ""
+            self.gap = pace.after(time.monotonic() - began)
+            if text:
+                emit("text", text=self.text(text))
+
         def decode(self, final=False):
             if not self.segment:
                 return
@@ -63,7 +115,9 @@ try:
                     self.stream.finalize()
                 text = self.stream.text().full.strip()
             elif final:
+                began = time.monotonic()
                 text = self.batch(self.segment)
+                pace.after(time.monotonic() - began)
             else:
                 return
             if final:
@@ -74,6 +128,7 @@ try:
                 self.session = self.stream = None
                 self.segment = array.array("f")
                 self.quiet = self.fed = 0
+                self.gap = pace.first()
                 emit("text", text=self.text())
             else:
                 emit("text", text=self.text(text))
@@ -91,8 +146,11 @@ try:
             self.quiet = 0 if voiced else self.quiet + len(frame)
             if self.quiet >= 11200 or len(self.segment) >= self.limit - 512:
                 self.decode(final=True)
-            elif model.capabilities.supports_streaming and len(self.segment) - self.fed >= 8000:
-                self.decode()
+            elif model.capabilities.supports_streaming:
+                if len(self.segment) - self.fed >= 8000:
+                    self.decode()
+            elif voiced and len(self.segment) - self.fed >= self.gap and commands.empty():
+                self.preview()
 
         def feed(self, block):
             self.pending.extend(block)
@@ -119,7 +177,8 @@ try:
 
     recording = None
     emit("ready")
-    for line in sys.stdin:
+    threading.Thread(target=read, daemon=True).start()
+    for line in iter(commands.get, None):
         command = json.loads(line)
         kind = command["type"]
         if kind == "start":
