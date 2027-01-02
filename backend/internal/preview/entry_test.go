@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 )
@@ -318,4 +319,105 @@ func TestStoredArtifactPreviewKeepsItsScope(t *testing.T) {
 	if _, ok := StoredEntryFromPreview(raw, "ao-2"); ok {
 		t.Fatal("accepted another session's artifact")
 	}
+}
+
+func FuzzPreviewHostRoundTrip(f *testing.F) {
+	f.Add("ao-1", "ao-preview.mfxs2mi.localhost:3001")
+	f.Add("worker-雪-42", "ao-preview-artifact.mfxs2mi.localhost:3001")
+	f.Add(strings.Repeat("x", 142), "ao-inline-artifact.mfxs2mi.localhost:3001")
+	f.Add(strings.Repeat("x", 143), "ao-preview..localhost")
+	f.Add("", "localhost:3001")
+	f.Fuzz(func(t *testing.T, rawID, rawHost string) {
+		_, isPreview := SessionIDFromHost(rawHost)
+		_, isArtifact := SessionIDFromArtifactHost(rawHost)
+		_, isInline := SessionIDFromInlineArtifactHost(rawHost)
+		matches := 0
+		if isPreview {
+			matches++
+		}
+		if isArtifact {
+			matches++
+		}
+		if isInline {
+			matches++
+		}
+		if matches > 1 {
+			t.Fatalf("host %q matched %d preview host scopes simultaneously", rawHost, matches)
+		}
+
+		if rawID == "" || !utf8.ValidString(rawID) {
+			return
+		}
+		id := domain.SessionID(rawID)
+		type codec struct {
+			name   string
+			encode func(string, domain.SessionID, string) (string, error)
+			decode func(string) (domain.SessionID, bool)
+		}
+		codecs := []codec{
+			{"preview", FileURL, SessionIDFromHost},
+			{"artifact", ArtifactFileURL, SessionIDFromArtifactHost},
+			{"inline", InlineArtifactFileURL, SessionIDFromInlineArtifactHost},
+		}
+		for i, c := range codecs {
+			rawURL, err := c.encode("http://127.0.0.1:3001", id, "index.html")
+			if err != nil {
+				continue
+			}
+			parsed, err := url.Parse(rawURL)
+			if err != nil {
+				t.Fatalf("%s(%q) produced unparseable URL %q: %v", c.name, rawID, rawURL, err)
+			}
+			if len(parsed.Hostname()) > 253 {
+				t.Fatalf("%s(%q) hostname length %d > 253", c.name, rawID, len(parsed.Hostname()))
+			}
+			for _, label := range strings.Split(parsed.Hostname(), ".") {
+				if label == "" || len(label) > 63 {
+					t.Fatalf("%s(%q) invalid DNS label %q", c.name, rawID, label)
+				}
+			}
+			got, ok := c.decode(parsed.Host)
+			if !ok || got != id {
+				t.Fatalf("%s round-trip(%q): got (%q, %v)", c.name, rawID, got, ok)
+			}
+			for j, other := range codecs {
+				if i == j {
+					continue
+				}
+				if _, leaked := other.decode(parsed.Host); leaked {
+					t.Fatalf("%s host %q was also accepted by %s", c.name, parsed.Host, other.name)
+				}
+			}
+		}
+	})
+}
+
+func FuzzConfinedPath(f *testing.F) {
+	for _, seed := range []string{
+		"index.html", "/index.html", "dist/app.js", "../secret", "a/../../secret",
+		`..\secret`, `a\b\c.html`, "/a/b/..%2fsecret", ".", "", "///", "dir/file with spaces.html",
+	} {
+		f.Add(seed)
+	}
+	root := filepath.Join(f.TempDir(), "workspace")
+	f.Fuzz(func(t *testing.T, assetPath string) {
+		if clean, ok := CleanWorkspacePath(assetPath); ok {
+			if clean == "" || clean == "." || strings.HasPrefix(clean, "/") || strings.Contains(clean, `\`) {
+				t.Fatalf("CleanWorkspacePath(%q) = %q, invalid normalized path", assetPath, clean)
+			}
+			for _, seg := range strings.Split(clean, "/") {
+				if seg == ".." {
+					t.Fatalf("CleanWorkspacePath(%q) = %q, contains parent traversal", assetPath, clean)
+				}
+			}
+		}
+		absPath, ok := ConfinedPath(root, assetPath)
+		if !ok {
+			return
+		}
+		rel, err := filepath.Rel(root, absPath)
+		if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+			t.Fatalf("ConfinedPath(%q, %q) = %q escaped root (rel=%q, err=%v)", root, assetPath, absPath, rel, err)
+		}
+	})
 }

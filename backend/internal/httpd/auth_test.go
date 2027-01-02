@@ -2,8 +2,10 @@ package httpd
 
 import (
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -662,4 +664,64 @@ func TestViewOnlyLetsDevicesReadButNotChange(t *testing.T) {
 	if w := call(http.MethodPost, "/api/v1/sessions", "account-token", ""); w.Code != http.StatusOK || viewOnly {
 		t.Fatalf("full access refused a change: %d viewOnly=%v", w.Code, viewOnly)
 	}
+}
+
+func FuzzPreviewFilesCookiePath(f *testing.F) {
+	for _, seed := range []string{
+		"/api/v1/sessions/s1/preview/files/index.html",
+		"/api/v1/sessions/s1/preview/files/a/b.js",
+		"/api/v1/sessions/s1/preview/files/../kill",
+		"/api/v1/sessions/s1/kill",
+		"/api/v1/projects/p1/preview/files/x",
+		"/preview/files/x",
+		"/api/v1/sessions//preview/files/x",
+		"",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, rawPath string) {
+		got := previewFilesCookiePath(rawPath)
+		if got == "" {
+			return
+		}
+		if !strings.HasPrefix(got, "/api/v1/sessions/") || !strings.HasSuffix(got, previewFilesMarker) {
+			t.Fatalf("previewFilesCookiePath(%q) = %q, outside session preview files scope", rawPath, got)
+		}
+		for _, seg := range strings.Split(rawPath, "/") {
+			if seg == ".." {
+				t.Fatalf("previewFilesCookiePath(%q) = %q, accepted parent traversal", rawPath, got)
+			}
+		}
+		rest := strings.TrimPrefix(got, "/api/v1/sessions/")
+		sessionSeg := strings.TrimSuffix(rest, previewFilesMarker)
+		if sessionSeg == "" || strings.Contains(sessionSeg, "/") {
+			t.Fatalf("previewFilesCookiePath(%q) = %q, invalid session segment %q", rawPath, got, sessionSeg)
+		}
+	})
+}
+
+func FuzzClientSource(f *testing.F) {
+	f.Add("192.168.1.50:5555", "203.0.113.9")
+	f.Add("127.0.0.1:4444", "203.0.113.9")
+	f.Add("[::1]:4444", "2001:db8::1")
+	f.Add("10.0.0.5:1234", "127.0.0.1")
+	f.Add("127.0.0.1:4444", "not-an-ip")
+	f.Fuzz(func(t *testing.T, remoteAddr, cfIP string) {
+		r := &http.Request{
+			RemoteAddr: remoteAddr,
+			URL:        &url.URL{Path: "/api/v1/sessions"},
+			Header:     http.Header{},
+		}
+		if cfIP != "" {
+			r.Header.Set("CF-Connecting-IP", cfIP)
+		}
+		got := clientSource(r)
+		direct := sourceKey(r)
+		directIP := net.ParseIP(direct)
+		if directIP == nil || !directIP.IsLoopback() {
+			if got != direct {
+				t.Fatalf("non-loopback client %q spoofed source to %q via CF-Connecting-IP %q", remoteAddr, got, cfIP)
+			}
+		}
+	})
 }
