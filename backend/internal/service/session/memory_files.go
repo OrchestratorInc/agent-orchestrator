@@ -147,6 +147,20 @@ func (s *Service) sessionMemoryRoots(ctx context.Context, rec domain.SessionReco
 	return roots
 }
 
+// MemoryRootDirs returns the allowed agent memory directories for a session.
+func (s *Service) MemoryRootDirs(ctx context.Context, id domain.SessionID) ([]string, error) {
+	rec, err := s.sessionWorkspaceRecord(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	roots := s.sessionMemoryRoots(ctx, rec)
+	dirs := make([]string, len(roots))
+	for i, root := range roots {
+		dirs[i] = root.dir
+	}
+	return dirs, nil
+}
+
 // isValidMemoryRoot rejects candidate roots where projects/, the project key
 // directory, or memory/ itself is a symlink so an arbitrary symlink target is
 // never authorized as a session memory root.

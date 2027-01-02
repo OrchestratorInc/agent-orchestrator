@@ -5062,7 +5062,7 @@ func (c *Controller) apply(ctx context.Context, event ports.ChatEvent) error {
 				Status:    file.Status,
 				OldPath:   file.OldPath,
 
-				OutsideWorkspace: pathOutsideSession(c.workspaceDir, c.artifactDir, file.Path),
+				OutsideWorkspace: pathOutsideSession(c.workspaceDir, c.artifactDir, nil, file.Path),
 			})
 		}
 		found, err := c.store.SetTurnDiff(ctx, c.conversation.ID, event.ProviderTurnID, diff, now)

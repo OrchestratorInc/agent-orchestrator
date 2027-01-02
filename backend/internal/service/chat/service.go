@@ -20,6 +20,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/httpd/apierr"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 	reportsvc "github.com/aoagents/agent-orchestrator/backend/internal/service/report"
+	"github.com/aoagents/agent-orchestrator/backend/internal/sessionartifacts"
 )
 
 // ErrNoController reports a command for a session with no live Chat controller.
@@ -196,6 +197,7 @@ type Service struct {
 	mcpOriginsMu       sync.Mutex
 	mcpOriginsGen      uint64
 	mcpOriginsCache    map[mcpOriginsKey]mcpOriginsEntry
+	memoryRoots        func(context.Context, domain.SessionID) ([]string, error)
 	aoMCPMu            sync.Mutex
 	aoMCP              func(sessionID, computerUseTarget string) (ports.ChatMCPServerConfig, bool)
 }
@@ -216,6 +218,49 @@ type mcpOriginsEntry struct {
 }
 
 const mcpOriginsCacheTTL = 30 * time.Second
+
+// SetMemoryRoots installs the lookup for a session's allowed memory directories.
+func (s *Service) SetMemoryRoots(lookup func(context.Context, domain.SessionID) ([]string, error)) {
+	s.mu.Lock()
+	s.memoryRoots = lookup
+	s.mu.Unlock()
+}
+
+func (s *Service) effectiveWorkspaceRecord(ctx context.Context, record domain.SessionRecord) domain.SessionRecord {
+	if s.sessions == nil {
+		return record
+	}
+	for seen := map[domain.SessionID]bool{}; record.BorrowsWorkspace() && record.ParentSessionID != "" && !seen[record.ID]; {
+		seen[record.ID] = true
+		parent, found, err := s.sessions.GetSession(ctx, record.ParentSessionID)
+		if err != nil || !found {
+			break
+		}
+		record = parent
+	}
+	return record
+}
+
+func (s *Service) deriveTurnDiffOutside(ctx context.Context, record domain.SessionRecord, turns []domain.ConversationTurn) []domain.ConversationTurn {
+	workspaceRec := s.effectiveWorkspaceRecord(ctx, record)
+	artifactDir := cmp.Or(workspaceRec.Metadata.ArtifactDir, sessionartifacts.Dir(s.dataDir, workspaceRec.ID))
+	return deriveTurnDiffOutsideWorkspace(turns, workspaceRec.Metadata.WorkspacePath, artifactDir, func() []string {
+		s.mu.RLock()
+		lookup := s.memoryRoots
+		s.mu.RUnlock()
+		if lookup == nil {
+			return nil
+		}
+		dirs, err := lookup(ctx, record.ID)
+		if err != nil {
+			if s.log != nil {
+				s.log.Debug("memory root lookup failed for turn diff", "session", record.ID, "err", err)
+			}
+			return nil
+		}
+		return dirs
+	})
+}
 
 // SetMCPServerOrigins installs the fallback lookup for missing MCP server origins.
 func (s *Service) SetMCPServerOrigins(lookup MCPServerOrigins) {
@@ -2899,6 +2944,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
 	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
+	turns := s.deriveTurnDiffOutside(ctx, record, rows.Turns)
 
 	return Snapshot{
 		Conversation:                     rows.Conversation,
@@ -2909,7 +2955,7 @@ func (s *Service) Snapshot(ctx context.Context, id domain.SessionID) (Snapshot, 
 		Harness:                          record.Harness,
 		Mode:                             domain.NormalizeSessionMode(record.Mode),
 		Controller:                       state,
-		Turns:                            withDispatchingTurnRunning(rows.Turns, dispatching...),
+		Turns:                            withDispatchingTurnRunning(turns, dispatching...),
 		Messages:                         rows.Messages,
 		Activities:                       rows.Activities,
 		BranchPoints:                     rows.BranchPoints,
@@ -3021,6 +3067,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		rows.Conversation.Settings.FastMode, rows.Conversation.Settings.PlanMode = live.FastMode, live.PlanMode
 	}
 	rows.Conversation.MCPServers = s.fillMCPServerOrigins(ctx, id, record.Harness, record.Metadata.WorkspacePath, record.Metadata.WorkspaceRepoPath, rows.Conversation.MCPServers)
+	turns := s.deriveTurnDiffOutside(ctx, record, rows.Turns)
 	return Snapshot{
 		Conversation:                     rows.Conversation,
 		ActiveBranch:                     rows.ActiveBranch,
@@ -3030,7 +3077,7 @@ func (s *Service) SnapshotPage(ctx context.Context, id domain.SessionID, beforeS
 		Harness:                          record.Harness,
 		Mode:                             domain.NormalizeSessionMode(record.Mode),
 		Controller:                       state,
-		Turns:                            withDispatchingTurnRunning(rows.Turns, dispatching...),
+		Turns:                            withDispatchingTurnRunning(turns, dispatching...),
 		Messages:                         rows.Messages,
 		Activities:                       rows.Activities,
 		BranchPoints:                     rows.BranchPoints,
