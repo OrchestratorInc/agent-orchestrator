@@ -16,6 +16,8 @@ import (
 
 var _ ports.ChatInputResponder = (*conversation)(nil)
 
+const skipNoticeText = "Skipping this question — please continue without an answer."
+
 type parkedInput struct {
 	codexreader.Form
 	result   chan inputResult
@@ -310,11 +312,36 @@ func (c *conversation) resolveAsyncQuestion(requestID string, response ports.Cha
 		return true, errors.Errorf("%w: %w", ports.ErrChatDecisionNotOffered, err)
 	}
 	if response.Action != ports.ChatInputActionAccept {
-		delete(c.asyncQuestions, requestID)
-		c.mu.Unlock()
 		detail, _ := json.Marshal(map[string]any{"action": response.Action})
-		c.emitAsyncResolution(requestID, detail)
-		return true, nil
+		steerTurn := ""
+		if response.Action == ports.ChatInputActionDecline && response.AllowSteer &&
+			c.activeTurn != "" && c.activeTurn == question.parked.Params.TurnID {
+			steerTurn = c.scopedID(c.activeTurn)
+		}
+		if steerTurn == "" {
+			delete(c.asyncQuestions, requestID)
+			c.mu.Unlock()
+			c.emitAsyncResolution(requestID, detail)
+			return true, nil
+		}
+		question.sending = true
+		attempt := question.attempt
+		c.mu.Unlock()
+		return true, &ports.ChatInputAnswerMessage{
+			Text:        skipNoticeText,
+			Attempt:     attempt,
+			SteerTurnID: steerTurn,
+			FinishSend: func(error) {
+				c.mu.Lock()
+				if c.asyncQuestions[requestID] != question {
+					c.mu.Unlock()
+					return
+				}
+				delete(c.asyncQuestions, requestID)
+				c.mu.Unlock()
+				c.emitAsyncResolution(requestID, detail)
+			},
+		}
 	}
 	question.sending = true
 	detail, _ := json.Marshal(map[string]any{"action": response.Action, "content": response.Content})

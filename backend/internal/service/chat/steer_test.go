@@ -1744,6 +1744,89 @@ func TestAnAnswerToAQuestionAskedMidTurnSteersThatTurn(t *testing.T) {
 	}
 }
 
+func TestSkippedAsyncQuestionDeliveryStaysWithinItsAskingTurn(t *testing.T) {
+	const notice = "Skipping this question."
+	skip := ports.ChatInputResponse{Action: ports.ChatInputActionDecline}
+	setup := func(t *testing.T, steerTurnID string) (*harness, *steerRecorder, *error, *bool) {
+		t.Helper()
+		h, provider := steerHarness(t)
+		provider.emit(ports.ChatEvent{
+			Kind: ports.ChatEventInputRequested, ProviderItemID: "q1", RequestID: "q1",
+			Input: &ports.ChatInputRequest{Mode: ports.ChatInputModeForm, Message: "Pick one"},
+		})
+		h.awaitSnapshot(t, func(s store.ConversationSnapshot) bool {
+			return len(s.Activities) == 1 && s.Activities[0].Status == domain.ActivityStatusPending
+		})
+		outcome, finished := new(error), new(bool)
+		provider.fakeConversation.mu.Lock()
+		provider.inputErr = &ports.ChatInputAnswerMessage{
+			SteerTurnID: steerTurnID, Text: notice,
+			FinishSend: func(err error) { *outcome, *finished = err, true },
+		}
+		provider.fakeConversation.mu.Unlock()
+		return h, provider, outcome, finished
+	}
+	assertSkipped := func(t *testing.T, h *harness, outcome *error, finished *bool) {
+		t.Helper()
+		if !*finished || *outcome != nil {
+			t.Fatalf("skip delivery reported %v (finished %v)", *outcome, *finished)
+		}
+		snapshot, err := h.st.LoadConversationSnapshot(context.Background(), h.ctrl.ConversationID())
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, turn := range snapshot.Turns {
+			if turn.State == domain.TurnStateQueued {
+				t.Fatalf("a skip left a turn queued: %+v", turn)
+			}
+		}
+	}
+
+	t.Run("steers the running asking turn", func(t *testing.T) {
+		h, provider, outcome, finished := setup(t, "provider-turn-1")
+		if err := h.svc.ResolveInput(context.Background(), testSession, "q1", skip); err != nil {
+			t.Fatalf("ResolveInput: %v", err)
+		}
+		steers := provider.steers()
+		if len(steers) != 1 || steers[0].turnID != "provider-turn-1" || steers[0].msg.Text != notice {
+			t.Fatalf("steers = %+v, want the notice in the asking turn", steers)
+		}
+		assertSkipped(t, h, outcome, finished)
+	})
+
+	t.Run("stays local once the asking turn ended", func(t *testing.T) {
+		h, provider, outcome, finished := setup(t, "provider-turn-1")
+		failSteerHarnessTurn(t, h, provider)
+		if err := h.svc.ResolveInput(context.Background(), testSession, "q1", skip); err != nil {
+			t.Fatalf("ResolveInput: %v", err)
+		}
+		if steers := provider.steers(); len(steers) != 0 {
+			t.Fatalf("steers = %+v, want none once the turn ended", steers)
+		}
+		assertSkipped(t, h, outcome, finished)
+	})
+
+	t.Run("a refused steer leaves nothing queued", func(t *testing.T) {
+		h, provider, outcome, finished := setup(t, "provider-turn-1")
+		provider.failWith(refusedError{msg: "steer refused"})
+		if err := h.svc.ResolveInput(context.Background(), testSession, "q1", skip); err != nil {
+			t.Fatalf("ResolveInput: %v", err)
+		}
+		assertSkipped(t, h, outcome, finished)
+	})
+
+	t.Run("a turn that is not running is never steered", func(t *testing.T) {
+		h, provider, outcome, finished := setup(t, "provider-turn-2")
+		if err := h.svc.ResolveInput(context.Background(), testSession, "q1", skip); err != nil {
+			t.Fatalf("ResolveInput: %v", err)
+		}
+		if steers := provider.steers(); len(steers) != 0 {
+			t.Fatalf("steers = %+v, want none for a turn that is not running", steers)
+		}
+		assertSkipped(t, h, outcome, finished)
+	})
+}
+
 type fileSteerFailureStore struct {
 	*store.Store
 	failRead bool
