@@ -1910,11 +1910,14 @@ describe("a session Cloud can't find", () => {
 		}
 	});
 
-	it("opens once Cloud finds it again", async () => {
+	it("stays missing through an outage and opens once Cloud finds it again", async () => {
 		const client = cloud();
-		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValueOnce(gone());
+		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValueOnce(gone()).mockRejectedValueOnce(new CloudError("offline", { status: 0 }));
 		await open(client);
 		await settle();
+		expect(chat.missing).toBe(true);
+		await act(async () => { await chat.refresh(); });
+		expect(client.getSession).toHaveBeenCalledTimes(2);
 		expect(chat.missing).toBe(true);
 		await act(async () => { await chat.refresh(); });
 		expect(chat.missing).toBe(false);
