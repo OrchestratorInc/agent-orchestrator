@@ -153,6 +153,7 @@ import { NAV_ROW_HIGHLIGHT_HOST_CLASS, NavRowHighlight } from "./NavRowHighlight
 import { observeWorkingRow, SessionActivityGlyph } from "./SessionMarkerGlyph";
 import { SessionMessageAge, SessionStatusDot } from "./SessionRowStatus";
 import { BotMascot } from "./bots/BotMascot";
+import { BotRowWords, useBotRowWords } from "./BotRowWords";
 import { projectBotViewId } from "./bots/bot-ops";
 import { useNewOrchestratorEntry } from "./projectbots/NewOrchestratorOnboarding";
 import { type BotWorkspace, isProjectBotWorkspace, orchestratorPlaceKey, orchestratorPlacesLabelled, orchestratorSidebarLayout, type OrchestratorPlace, ProjectOrchestratorsRail, shownSidebarOrchestrators, sidebarOrchestrators, sidebarWorkerOwners, projectBotTarget, useOpenProjectBotView, useProjectBotViewActive } from "./projectbots/ProjectBotsSidebar";
@@ -2552,6 +2553,8 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 	const busy = action.isSpawning || action.isProvisioning || action.isProjectRestarting;
 	// The face moves only while the one in its open chat types.
 	const sharedFace = useBotFace(orchestrator ? botFaceKey(project.hostId, orchestrator.id) : undefined);
+	const work = busy || indicator === "input" ? undefined : lastMessage?.work;
+	const workWords = useBotRowWords(work, lastMessage?.fromUser ? Date.parse(lastMessage.at) || 0 : 0);
 	const faceWorking = sharedFace === "working";
 	const cloud = Boolean(orchestrator?.cloud) || project.kind === CLOUD_PROJECT_KIND;
 	const openQuestion = useBotOpenQuestion(orchestrator?.id, project.hostId, indicator === "input" && !cloud).data ?? undefined;
@@ -2696,7 +2699,7 @@ const OrchestratorListRow = memo(function OrchestratorListRow({
 									</span>
 									{detailed ? (
 										<span className={cn("absolute bottom-1.5 left-13 right-10 truncate text-caption", unreadCount > 0 ? "text-foreground" : "text-passive")} data-orchestrator-detail="">
-											{detailText}
+											{workWords ? <BotRowWords text={workWords} /> : detailText}
 										</span>
 									) : null}
 								</span>

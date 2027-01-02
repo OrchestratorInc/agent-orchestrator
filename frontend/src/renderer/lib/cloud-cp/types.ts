@@ -435,7 +435,7 @@ export type CloudCpCreateComputeConnectionRequest = CreateComputeConnectionInput
 export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput;
 /** Where a session runs: AO Cloud, or one of the org's own compute connections. */
 export type CloudCpSessionCompute = SessionCompute;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput, SlackConnection, SlackConnectionResponse, SlackAuthorization, ConnectSlackInput, SlackBot, SlackBotResponse, UpdateSlackBotInput, SlackBotList, SlackBotPlace, SlackChannel, SlackChannelList } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList, NeedsYouList as CloudCpNeedsYouList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -471,6 +471,18 @@ export type CloudCpServiceKeyComputer = ServiceKeyComputer;
 export type CloudCpSetServiceKeyComputersInput = SetServiceKeyComputersInput;
 export type CloudCpCreateServiceKeyRequest = CreateServiceKeyInput;
 export type CloudCpCreatedServiceKey = CreatedServiceKey;
+/** The signed-in person's Slack workspace connection, and the bot they gave an orchestrator there. */
+export type CloudCpSlackConnection = SlackConnection;
+export type CloudCpSlackConnectionResponse = SlackConnectionResponse;
+export type CloudCpSlackAuthorization = SlackAuthorization;
+export type CloudCpConnectSlackRequest = ConnectSlackInput;
+export type CloudCpSlackBot = SlackBot;
+export type CloudCpSlackBotList = SlackBotList;
+export type CloudCpSlackBotPlace = SlackBotPlace;
+export type CloudCpSlackBotResponse = SlackBotResponse;
+export type CloudCpSlackChannel = SlackChannel;
+export type CloudCpSlackChannelList = SlackChannelList;
+export type CloudCpUpdateSlackBotRequest = UpdateSlackBotInput;
 /** A model endpoint the user saved for Cloud (custom-model-endpoints). */
 export type CloudCpCustomModelConnection = CustomModelConnection;
 export type CloudCpCustomModelConnectionList = CustomModelConnectionList;
@@ -1438,6 +1450,8 @@ export type CloudCpPullRequestMergeAccess = Schemas["PullRequestMergeAccess"];
 
 /** A pull request's details the PR tab reads, in local AO's SessionPRSummary shapes. */
 export interface CloudCpPullRequestDetails {
+	summary?: CloudCpPullRequestSummary;
+	unavailableSections?: string[];
 	description: string;
 	descriptionTruncated: boolean;
 	labels: Array<{ name: string; color?: string }>;

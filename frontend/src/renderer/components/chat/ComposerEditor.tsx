@@ -69,7 +69,8 @@ import { cn } from "../../lib/utils";
 import { AOMascot } from "../AOMascot";
 import type { DictationStage } from "./useDictation";
 import { isWebLink } from "../../lib/external-link-policy";
-import { createDraftFaviconWarmer, isPullRequestLink } from "../../lib/link-preload";
+import { createDraftFaviconWarmer } from "../../lib/link-preload";
+import { readPullRequestLink } from "../../lib/pull-request-link";
 import { AgentAvatar } from "../AgentAvatar";
 import { AppLink } from "../AppLink";
 import { BubbleReplies } from "./BubbleReplies";
@@ -79,7 +80,7 @@ import { markComposerTyping } from "./chat-entrance";
 import { LinkedSessionMark } from "./LinkedSession";
 import { COMPOSER_CHIP_CLASS, ComposerChip, ComposerChipPreview, ComposerChipSourcesContext, IMAGE_CHIP_CLASS, IMAGE_CHIP_THUMB_CLASS } from "./ComposerChip";
 import { MentionChip } from "./MentionChip";
-import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard, parsePullRequestLink } from "./PullRequestLink";
+import { PULL_REQUEST_CHIP_CLASS, PullRequestChipContent, PullRequestHoverCard } from "./PullRequestLink";
 import {
 	codeRangesInText,
 	continuesComposerUrl,
@@ -235,7 +236,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 			</span>
 		);
 	}
-	const pullRequest = parsePullRequestLink(href);
+	const pullRequest = readPullRequestLink(href);
 	if (pullRequest) {
 		return (
 			<AppLink
@@ -244,7 +245,7 @@ function ComposerLinkChip({ href }: { href: string }) {
 				data-value={href}
 				contentEditable={false}
 				onBrowserOpen={chatBrowserOpen}
-				title={isPullRequestLink(href) ? undefined : href}
+				title={pullRequest.plain ? undefined : href}
 				hoverPreview={() => <PullRequestHoverCard url={pullRequest.url} onBrowserOpen={chatBrowserOpen} />}
 				target="_blank"
 				rel="noreferrer noopener"
@@ -1200,6 +1201,8 @@ function editorSnapshot(): ComposerEditorSnapshot {
 
 function focusEditor(editor: LexicalEditor): void {
 	const root = editor.getRootElement();
+	// An inert field cannot take focus, but its update would still pull the caret out of the one that has it.
+	if (root?.closest("[inert]")) return;
 	const native = getDOMSelectionFromTarget(root);
 	// A native caret move can precede Lexical's queued selectionchange. Adopt it
 	// before focus restores the editor selection, including background clicks.
@@ -1603,6 +1606,7 @@ const EditorBridge = forwardRef<
 			},
 			appendText: (text) => {
 				editor.update(() => {
+					if (document.activeElement !== editor.getRootElement()) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
 					$getRoot().selectEnd();
 					const selection = $getSelection();
 					if ($isRangeSelection(selection)) selection.insertRawText(text);

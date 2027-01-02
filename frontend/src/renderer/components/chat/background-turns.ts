@@ -1,8 +1,11 @@
 import { activityPlan, answeredQuestionRequestId, isSteer, isUserQueuePrompt, orchestratorMessageText, orchestratorModeMarker, orchestratorTellText, type ConversationActivity, type ConversationItem, type ConversationMessage, type ConversationPlan, type ConversationSnapshot, type ConversationTurn, type QuickReply } from "../../types/conversation";
-import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag } from "../../../../../packages/shared/chat/wake-tags";
+import { SLACK_NEEDED_EVENT } from "../../../../../packages/shared/chat/slack";
+import { digestLines, isEmptyTell, isPlaceholderText, openQuestionAt, opensWithHiddenTag, withoutWakeTag } from "../../../../../packages/shared/chat/wake-tags";
+import { wholeTell } from "../../../../../packages/shared/chat/whole-tell";
 import { followsReaction, isReactionSteer } from "../../../../../packages/shared/chat/reaction";
 import { mcpToolName } from "../../../../../packages/shared/chat/mcp-tool";
 import { botEras, withoutTag } from "../../lib/bot-chat";
+import { isPosted } from "../../lib/render-frame";
 import { automationOf } from "./AutomationMessage";
 import { isPullRequestWatch } from "../../../../../packages/shared/chat/pull-request-automation";
 import { isOrchestratorGreetingNote } from "./orchestratorGreeting";
@@ -51,6 +54,10 @@ export function turnStanding(items: readonly ConversationItem[], outcome: Outcom
 /** Orchestrator V2: a tell, digest or mentioned bot's answer the daemon recorded for the user; it shows even on a turn AO opened. */
 export const isOrchestratorMessage = (item: ConversationItem) =>
 	item.kind === "activity" && item.activityKind === "system" && (item.detail?.event === "orchestrator_message" || item.detail?.event === "bot_reply");
+
+/** A message the orchestrator sent in Slack, or could not send before Slack is set up. The user always sees that, but it is not said to them here. */
+export const isSlackRecord = (item: ConversationItem) =>
+	item.kind === "activity" && (item.detail?.event === "slack_sent" || item.detail?.event === SLACK_NEEDED_EVENT);
 
 /** Orchestrator V2: a reply tagged for the digest or as silent. The daemon digests, tells or logs it; the chat never shows it. */
 export const isDigestReply = (item: ConversationItem) =>
@@ -119,6 +126,22 @@ export function replacedBotNotices(items: readonly ConversationItem[]): Readonly
 	return replaced;
 }
 
+const wholeTells = new WeakMap<ConversationActivity, { replies: string; shown: ConversationActivity }>();
+
+/** A tell with its text as its turn's reply has it, where the daemon recorded only the cut headline and the rest. */
+export function withWholeText(item: ConversationItem, items: readonly ConversationItem[]): ConversationItem {
+	const message = item.kind === "activity" && item.detail?.event === "orchestrator_message" ? item.detail.orchestratorMessage : undefined;
+	if (item.kind !== "activity" || message?.kind !== "tell" || message.full !== undefined || !item.turnId) return item;
+	const replies = items.flatMap((other) => (other.turnId === item.turnId && other.kind === "message" && other.role === "assistant" ? [withoutWakeTag(other.text)] : []));
+	const key = replies.join("\0");
+	const cached = wholeTells.get(item);
+	if (cached?.replies === key) return cached.shown;
+	const full = wholeTell(message, replies);
+	const shown = full === undefined ? item : { ...item, detail: { ...item.detail, orchestratorMessage: { ...message, full } } };
+	wholeTells.set(item, { replies: key, shown });
+	return shown;
+}
+
 const oneSpaced = (text: string) => text.replace(/\s+/g, " ").trim();
 
 const trimmedTells = new WeakMap<ConversationActivity, ConversationActivity>();
@@ -135,14 +158,14 @@ function tellBeyondReplies(item: ConversationItem, replies: readonly string[]): 
 	if (item.kind !== "activity" || message?.kind !== "tell") return item;
 	const said = (part: string) => replies.some((reply) => reply.includes(oneSpaced(part)));
 	if (!said(message.text.replace(/…$/, ""))) return item;
-	const { detail = "", ...headline } = message;
+	const { detail = "" } = message;
 	const parts = detail.split("\n\n");
 	const from = parts.findIndex((part) => !said(part));
 	if (from < 0) return null;
 	const text = parts.slice(from).join("\n\n");
 	const cached = trimmedTells.get(item);
 	if (cached?.detail?.orchestratorMessage?.text === text) return cached;
-	const trimmed = { ...item, detail: { ...item.detail, orchestratorMessage: { ...headline, text } } };
+	const trimmed = { ...item, detail: { ...item.detail, orchestratorMessage: { ...message, text, detail: undefined, full: undefined } } };
 	trimmedTells.set(item, trimmed);
 	return trimmed;
 }
@@ -300,7 +323,8 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
 
 /**
  * What Orchestrator V2 shows of a turn: all of the user's own turns, and of a
- * turn AO opened only the tell or digest its outcome sent the user. The
+ * turn AO opened only the tell or digest its outcome sent the user, and what it
+ * posted for them to see (a photo, a video, a page), even when it ended silent. The
  * orchestrator's own reply text in a wake never shows: what reaches the user
  * passes through its outcome. An approval, a question or a turn that failed on
  * the user's account still shows whole, less what its tell repeats of its reply.
@@ -308,17 +332,18 @@ function fromUserSteer(said: readonly ConversationItem[], items: readonly Conver
  * A reply tagged for the digest or as silent never shows, whoever opened its turn, nor does any tag.
  * A reply or tell that is only an ellipsis shows only as the whole answer in a turn the user wrote.
  * `answered`: the user answered a question while the turn ran, which the items may leave out.
+ * `turnReplies`: all the turn said, when `items` are only part of it, so a tell reads the same wherever it is rebuilt.
  */
-export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, facts?: TurnFacts): readonly ConversationItem[] {
+export function shownWakeItems(items: readonly ConversationItem[], outcome: Outcome | undefined, daemonTurns: ReadonlySet<string>, answered = false, facts?: TurnFacts, turnReplies: readonly ConversationItem[] = items): readonly ConversationItem[] {
 	const hidden = hidesReply(items, daemonTurns, facts);
-	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map(withoutTag);
+	const visible = items.filter((item) => !hidden(item) && !isPlaceholderTell(item)).map((item) => withWholeText(withoutTag(item), turnReplies));
 	const said = visible.length === items.length && visible.every((item, index) => item === items[index]) ? items : visible;
 	const turnId = items.find((item) => item.turnId)?.turnId;
 	if (!turnId || !daemonTurns.has(turnId)) return said;
 	const own = said.some(isYours) || Boolean(outcome && accountFailure(outcome));
 	const reaction = said.find(isReaction);
 	const answer = own ? fromUserSteer(withoutRepeatedQuestion(said, answered), items, outcome)
-		: said.filter((item) => isOrchestratorMessage(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
+		: said.filter((item) => isOrchestratorMessage(item) || isSlackRecord(item) || isPosted(item) || (reaction && isSpoken(item) && followsReaction(item, reaction)));
 	const replies = answer.flatMap((item) => (item.kind === "message" && item.role === "assistant" ? [oneSpaced(item.text)] : []));
 	const shown = answer.flatMap((item) => tellBeyondReplies(item, replies) ?? []);
 	return shown.length === items.length && shown.every((item, index) => item === items[index]) ? items : shown;

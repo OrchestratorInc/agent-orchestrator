@@ -170,6 +170,7 @@ var catalog = []Action{
 	machine("account.usage", LevelRead, http.MethodGet, "/api/v1/agents/accounts/usage"),
 	{ID: "account.session", Level: LevelRead, Method: http.MethodGet, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
 	everyProject("account.set-default", LevelManage, http.MethodPost, "/api/v1/agents/accounts/{accountId}/default"),
+	{ID: "account.set-next", Level: LevelManage, Method: http.MethodPut, Path: "/api/v1/agents/accounts/sessions/{sessionId}/next", Project: ProjectSession, Key: "sessionId"},
 	{ID: "account.move-session", Level: LevelManage, Method: http.MethodPut, Path: "/api/v1/agents/accounts/sessions/{sessionId}", Project: ProjectSession, Key: "sessionId"},
 
 	machine("settings.get", LevelRead, http.MethodGet, "/api/v1/settings"),

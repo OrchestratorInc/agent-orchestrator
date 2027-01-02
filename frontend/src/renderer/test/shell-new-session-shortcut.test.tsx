@@ -23,7 +23,7 @@ const shellMocks = vi.hoisted(() => {
 		keyboardShortcutsListener: undefined as (() => void) | undefined,
 		quitConfirmListener: undefined as ((request: { keepsRunning: boolean }) => void) | undefined,
 		newShellTerminalListener: undefined as (() => void) | undefined,
-		openSettingsListener: undefined as (() => void) | undefined,
+		openSettingsListener: undefined as ((section?: string) => void) | undefined,
 		previousSessionListener: undefined as (() => void) | undefined,
 		nextSessionListener: undefined as (() => void) | undefined,
 		appShortcutListeners: new Set<(event: AppShortcutEvent) => void>(),
@@ -107,7 +107,7 @@ const shellMocks = vi.hoisted(() => {
 			createdAt: new Date().toISOString(),
 			optimistic: true as const,
 		})),
-		onOpenSettingsShortcut: vi.fn((listener: () => void) => {
+		onOpenSettingsShortcut: vi.fn((listener: (section?: string) => void) => {
 			state.openSettingsListener = listener;
 			return vi.fn();
 		}),
@@ -354,6 +354,7 @@ vi.mock("../hooks/useCloudMeUserId", () => ({ useCloudMeUserId: () => undefined 
 // Holds Cloud model lists through react-query, which this provider-free harness stubs out.
 vi.mock("../components/CloudModelCatalogWarmer", () => ({ CloudModelCatalogWarmer: () => null }));
 vi.mock("../components/BrowserTurnRuntime", () => ({ BrowserTurnRuntime: () => null }));
+vi.mock("../components/chat/CloudBotMentionRuntime", () => ({ CloudBotMentionRuntime: () => null }));
 
 vi.mock("../hooks/useCloudOrg", () => ({
 	useCloudOrg: () => {
@@ -414,6 +415,7 @@ vi.mock("../components/CommandPalette", () => ({ CommandPalette: () => null }));
 vi.mock("../components/OrchestratorReplacementDialog", () => ({ OrchestratorReplacementDialog: () => null }));
 vi.mock("../components/OpenShareLinkDialog", () => ({ ShareLinkHost: () => null }));
 vi.mock("../components/SharedArtifactLinkHost", () => ({ SharedArtifactLinkHost: () => null }));
+vi.mock("../components/SlackConnectHost", () => ({ SlackConnectHost: () => null }));
 vi.mock("../components/TitlebarNav", async () => {
 	const { sidebarIsVisible, useUiStore: useStore } = await vi.importActual<
 		typeof import("../stores/ui-store")
@@ -460,6 +462,7 @@ vi.mock("../lib/shell-context", () => ({
 // this harness has no query provider and doesn't exercise them.
 vi.mock("../components/onboarding/FirstRunOnboarding", () => ({ FirstRunOnboarding: () => null }));
 vi.mock("../components/ArchiveOnMergeNotice", () => ({ ArchiveOnMergeNotice: () => null }));
+vi.mock("../components/projectbots/OrchestratorV2IntroHost", () => ({ OrchestratorV2IntroHost: () => null }));
 vi.mock("../components/onboarding/FirstTaskFunnel", () => ({ FirstTaskFunnel: () => null }));
 vi.mock("../components/ui/sidebar", () => ({
 	SidebarProvider: ({ children, open }: PropsWithChildren<{ open?: boolean }>) => (
@@ -1676,6 +1679,17 @@ describe("shell application shortcut subscriptions", () => {
 
 		expect(useUiStore.getState().settingsModal).toEqual({ scope: "global" });
 		expect(shellMocks.navigate).not.toHaveBeenCalled();
+	});
+
+	it("leaves an open Remote hosts page mounted when a link asks for it", async () => {
+		await renderShell();
+		act(() => shellMocks.state.openSettingsListener?.("remoteHosts"));
+		const opened = useUiStore.getState().settingsModal;
+		expect(opened).toMatchObject({ scope: "global", section: "remoteHosts" });
+		act(() => useUiStore.getState().setRemoteHostsPageOpen(true));
+		act(() => shellMocks.state.openSettingsListener?.("remoteHosts"));
+		expect(useUiStore.getState().settingsModal).toBe(opened);
+		act(() => useUiStore.getState().setRemoteHostsPageOpen(false));
 	});
 
 	// Sidebar order for the fixture: sess-3, sess-1 (newest first; terminated

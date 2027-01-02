@@ -8,6 +8,19 @@ export function artifactTitle(name: string): string {
 	return title === title.toLowerCase() ? title.charAt(0).toUpperCase() + title.slice(1) : title;
 }
 
+export function isSlideDeckPath(path: string): boolean {
+	return /\.slides\.html?$/i.test(path);
+}
+
+export function isSheetPath(path: string): boolean {
+	return /\.sheet\.html?$/i.test(path);
+}
+
+/** Published links have no viewer for these yet, so they are not published. */
+export function isSlidesOrSheet(path: string): boolean {
+	return isSlideDeckPath(path) || isSheetPath(path);
+}
+
 const CODE = /\.(?:[cm]?[jt]sx?|py|go|rs|rb|java|kt|swift|c|cc|cpp|h|hpp|cs|php|sh|bash|zsh|sql|css|scss|diff|patch)$/i;
 const DATA = /\.(?:json|jsonl|ya?ml|toml|ini|conf|xml|env)$/i;
 const SPREADSHEET = /\.(?:xlsx?|ods|numbers)$/i;

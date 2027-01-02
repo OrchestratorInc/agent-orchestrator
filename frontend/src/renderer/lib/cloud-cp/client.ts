@@ -115,6 +115,14 @@ import type {
 	CloudCpCreateAutomationRequest,
 	CloudCpUpdateAutomationRequest,
 	CloudCpServiceKeyList,
+	CloudCpConnectSlackRequest,
+	CloudCpSlackAuthorization,
+	CloudCpSlackBotList,
+	CloudCpSlackBotPlace,
+	CloudCpSlackBotResponse,
+	CloudCpSlackChannelList,
+	CloudCpSlackConnectionResponse,
+	CloudCpUpdateSlackBotRequest,
 	CloudCpSetServiceKeyComputersInput,
 	CloudCpCreateServiceKeyRequest,
 	CloudCpCreatedServiceKey,
@@ -341,6 +349,24 @@ export interface CloudCpClient {
 	createServiceKey(orgId: string, body: CloudCpCreateServiceKeyRequest, options?: CloudCpRequestOptions): Promise<CloudCpCreatedServiceKey>;
 	setServiceKeyComputers(orgId: string, keyId: string, body: CloudCpSetServiceKeyComputersInput, options?: CloudCpRequestOptions): Promise<void>;
 	revokeServiceKey(orgId: string, keyId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** The caller's own Slack connection in the organization. */
+	getSlackConnection(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackConnectionResponse>;
+	/** Starts connecting Slack: the page to open in a browser. */
+	authorizeSlack(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackAuthorization>;
+	/** Finishes connecting Slack with what its page returned. */
+	connectSlack(orgId: string, body: CloudCpConnectSlackRequest, options?: CloudCpRequestOptions): Promise<CloudCpSlackConnectionResponse>;
+	disconnectSlack(orgId: string, options?: CloudCpRequestOptions): Promise<void>;
+	/** All the caller's bots in the organization, on Cloud and on their computers. */
+	listSlackBots(orgId: string, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotList>;
+	/** Makes and installs the orchestrator's Slack app; it can take a minute or two. */
+	createSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	updateSlackBot(orgId: string, place: CloudCpSlackBotPlace, body: CloudCpUpdateSlackBotRequest, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	/** Installs the bot's app again, with the permissions asked for now. */
+	reinstallSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackBotResponse>;
+	/** The channels the bot was added to in Slack. */
+	listSlackBotChannels(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions): Promise<CloudCpSlackChannelList>;
+	/** forget also drops a bot whose app Slack does not let the caller delete. */
+	deleteSlackBot(orgId: string, place: CloudCpSlackBotPlace, options?: CloudCpRequestOptions & { forget?: boolean }): Promise<void>;
 	deleteProject(
 		orgId: string,
 		projectId: string,
@@ -636,7 +662,7 @@ export interface CloudCpClient {
 	/** Ask a shared project's owner to merge a pull request this person may not merge. */
 	requestPullRequestMerge(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<{ mergeRequest: CloudCpMergeRequest }>;
 	/** A pull request's details in local AO's shapes: description, labels, requested reviewers, commits, conversation, every check and review thread. */
-	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions): Promise<CloudCpPullRequestDetails>;
+	getPullRequestDetails(orgId: string, sessionId: string, number: number, prUrl: string, options?: CloudCpRequestOptions & { allowPartial?: boolean }): Promise<CloudCpPullRequestDetails>;
 	/** Posts a comment, or a reply in a review thread, as the person. */
 	postPullRequestComment(orgId: string, sessionId: string, number: number, input: { prUrl: string; body: string; threadId?: string }, options?: CloudCpRequestOptions): Promise<unknown>;
 	resolvePullRequestThread(orgId: string, sessionId: string, number: number, threadId: string, prUrl: string, options?: CloudCpRequestOptions): Promise<{ ok: boolean }>;
@@ -700,7 +726,7 @@ export interface CloudCpClient {
 		sessionId: string,
 		body: CloudCpSendMessageRequest,
 		/** quotesOthers: the text is not the sender's own, such as a pull request's comment. */
-		options?: CloudCpMutationOptions & { quotesOthers?: boolean },
+		options?: CloudCpMutationOptions & { quotesOthers?: boolean; keepQuestionsOpen?: boolean },
 	): Promise<CloudCpSendMessageResponse>;
 	sendSessionReviewToWorker(
 		orgId: string,
@@ -1077,6 +1103,10 @@ function seg(value: string): string {
 	return encodeURIComponent(value);
 }
 
+function slackBotPath(orgId: string, { projectId, hostId }: CloudCpSlackBotPlace): string {
+	return `/orgs/${seg(orgId)}${hostId === undefined ? "" : `/remote-hosts/${seg(hostId)}`}/projects/${seg(projectId)}/slack-bot`;
+}
+
 /** A view of another branch or a pull request still being prepared: asked again after Retry-After. */
 export const VIEW_PREPARING_CODE = "WORKSPACE_VIEW_PREPARING";
 export const VIEW_PREPARING_RETRIES = 3;
@@ -1324,6 +1354,17 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestVoid("PUT", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}/computers`, { body, signal: o?.signal }),
 		revokeServiceKey: (orgId, keyId, o) =>
 			requestVoid("DELETE", `/orgs/${seg(orgId)}/service-keys/${seg(keyId)}`, { signal: o?.signal }),
+		getSlackConnection: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/slack`, { signal: o?.signal }),
+		authorizeSlack: (orgId, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/authorize`, { signal: o?.signal }),
+		connectSlack: (orgId, body, o) => requestJson("POST", `/orgs/${seg(orgId)}/slack/connection`, { body, signal: o?.signal }),
+		disconnectSlack: (orgId, o) => requestVoid("DELETE", `/orgs/${seg(orgId)}/slack`, { signal: o?.signal }),
+		listSlackBots: (orgId, o) => requestJson("GET", `/orgs/${seg(orgId)}/slack/bots`, { signal: o?.signal }),
+		createSlackBot: (orgId, place, o) => requestJson("POST", slackBotPath(orgId, place), { resourceForbidden: true, signal: o?.signal }),
+		updateSlackBot: (orgId, place, body, o) => requestJson("PATCH", slackBotPath(orgId, place), { body, resourceForbidden: true, signal: o?.signal }),
+		reinstallSlackBot: (orgId, place, o) => requestJson("POST", `${slackBotPath(orgId, place)}/reinstall`, { resourceForbidden: true, signal: o?.signal }),
+		listSlackBotChannels: (orgId, place, o) => requestJson("GET", `${slackBotPath(orgId, place)}/channels`, { resourceForbidden: true, signal: o?.signal }),
+		deleteSlackBot: (orgId, place, o) =>
+			requestVoid("DELETE", slackBotPath(orgId, place), { query: { forget: o?.forget ? "true" : undefined }, resourceForbidden: true, signal: o?.signal }),
 		deleteProject: (orgId, projectId, o) =>
 			requestJson("DELETE", `/orgs/${seg(orgId)}/projects/${seg(projectId)}`, {
 				signal: o?.signal,
@@ -1535,7 +1576,7 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 				signal: o?.signal,
 			}),
 		getPullRequestDetails: (orgId, sessionId, number, prUrl, o) =>
-			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl }, signal: o?.signal }),
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/details`, { query: { prUrl, allowPartial: o?.allowPartial ? "true" : undefined }, signal: o?.signal }),
 		postPullRequestComment: (orgId, sessionId, number, input, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/pull-requests/${number}/comments`, { body: input, resourceForbidden: true, signal: o?.signal }),
 		resolvePullRequestThread: (orgId, sessionId, number, threadId, prUrl, o) =>
@@ -1604,7 +1645,8 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			}),
 
 		sendSessionMessage: (orgId, sessionId, body, o) =>
-			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages${o?.quotesOthers ? "?quotesOthers=true" : ""}`, {
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/messages`, {
+				query: { quotesOthers: o?.quotesOthers ? "true" : undefined, keepQuestionsOpen: o?.keepQuestionsOpen ? "true" : undefined },
 				body,
 				headers: userTimezoneHeaders(),
 				signal: o?.signal,

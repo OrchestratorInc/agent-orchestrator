@@ -1,3 +1,4 @@
+import type { SlackSent } from "../../../../packages/shared/chat/slack";
 import type { TurnState, ActivityStatus, ActivityKind, SessionEndedBy, TurnStoppedBy, ConversationUsage } from "../../../../packages/shared/cloud/conversation-types";
 import type { ComposerMention, TimelineMention } from "../lib/cloud-mentions";
 import type { ChatExcerptSnapshot } from "../../shared/chat-excerpt";
@@ -356,6 +357,8 @@ export interface ConversationMessage {
 	pullRequestEvent?: PullRequestAutomation;
 	/** The sender's idempotency key. Lets the local echo and this row share one identity. */
 	clientMessageId?: string;
+	/** Where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** Files a cloud message carries, read back from the control plane. */
 	cloudAttachments?: CloudAttachment[];
 	createdAt: string;
@@ -390,6 +393,7 @@ export interface ApprovalDetail {
 	subjectKind?: ActivityKind;
 	/** ACP's tool category, retained for diagnostics and forward compatibility. */
 	toolKind?: string;
+	protocol?: string;
 }
 
 /** Provider-supplied recovery information carried by an error activity. */
@@ -664,6 +668,8 @@ export interface OrchestratorMessageDetail {
 	text: string;
 	/** A long tell's rest, shown when opened. */
 	detail?: string;
+	/** A tell as it was written, when `text` and `detail` do not read as it. */
+	full?: string;
 	/** A digest's lines. */
 	items?: string[];
 	wakeKey?: string;
@@ -679,6 +685,7 @@ export interface BotReplyDetail {
 	/** Ties the notices of one mention together. */
 	mention?: string;
 	reason?: "not_delivered" | "unconfirmed";
+	cloudOrgId?: string;
 	/** AO Cloud: it answered in its own chat, which someone who can open this one can't. */
 	private?: boolean;
 }
@@ -704,7 +711,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(message.full ?? orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:
@@ -735,8 +742,13 @@ export interface SystemEventDetail {
 		/** Orchestrator V2: the orchestrator's tell, or a "While you were away" digest, for the user. */
 		| "orchestrator_message"
 		/** The answer of another orchestrator the user mentioned in this chat. */
-		| "bot_reply";
+		| "bot_reply"
+		/** A message the orchestrator sent in Slack because the user asked. */
+		| "slack_sent"
+		/** The user asked for a message in Slack before the orchestrator was there. */
+		| "slack_needed";
 	botReply?: BotReplyDetail;
+	slackSent?: SlackSent;
 	/** orchestrator_message: what the user sees; never the wake prompt behind it. */
 	orchestratorMessage?: OrchestratorMessageDetail;
 	/** workspace.script.run: one Setup or Cleanup run, grouped from its workspace.script.step events. */
@@ -795,6 +807,8 @@ export interface SystemEventDetail {
 	/** steer: the pull request event an AO Cloud feedback message it carried reports. */
 	pullRequestEvent?: PullRequestAutomation;
 	clientMessageId?: string;
+	/** steer: where in Slack it was written, when AO Cloud says. Read it with slackPlaceOf. */
+	slackPlace?: string;
 	/** steer: who wrote it, when that is someone else in a shared AO Cloud session. */
 	authorName?: string;
 	/** steer: the person deleted the queued message while the agent was taking it; it was delivered. */
@@ -999,6 +1013,8 @@ export interface ConversationActivity {
 	inputResponse?: {
 		action: "accept" | "decline" | "cancel";
 		content?: Record<string, unknown>;
+		/** Set when it was answered in Slack: "#dev", "me" for a direct message, "" when the channel is not known. */
+		slackPlace?: string;
 	};
 	/** Provider correlation key used to attach nested agent activity to its parent. */
 	providerItemId?: string;

@@ -331,6 +331,36 @@ Orchestrator.inc sends structured events in a few broad categories:
   is not one of its tools), `outcome` (`ok` or `error`), `actor_type` and
   `caller`, never the tool's arguments or result. Each is sent at most once per
   installation per UTC day for each combination of its values
+- Browser scripts: `ao.browser_runs.finished` is sent when a `browser_run` script
+  in the desktop Browser panel ends. It never includes the script, its title or
+  output, a prompt, a URL or host name, page content, or an error message. Every
+  text value comes from a fixed list, or is a version number or a hash:
+  - `outcome`: `ok`, `script_error` (the script ran and threw), `user_control`
+    (you had taken over the browser), `cancelled`, or `failed` (Orchestrator
+    could not run it). `ok` means the script finished, not that the task was done
+    right. `script_error` and `failed` add an `error_code`, `other` when the code
+    is not on the list
+  - `duration_ms`, and `user_wait_ms` when the run waited for you to give the
+    browser back. `duration_ms` includes that wait
+  - `engine_version`: the version of the browser engine that ran the script. It is
+    missing when the script never reached the engine, and from older desktop apps
+  - `harness`, `kind`, `orchestrator_mode` (`v1`, `v2`, or `none` outside a
+    project), and `started_by`, who started the session: `user`, `orchestrator`,
+    `routine` (any schedule) or `other`
+  - `script_size`: `none`, `under_1kb`, `1kb_to_8kb` or `over_8kb`
+  - `target`: `public` when the script's text names any public web address,
+    `localhost` for only local ones, `other` for a private network or an address
+    built at run time, and `none` when it names no address, as when it goes on
+    with a page that is already open
+  - `step_*`: how many times the script's text calls each browser function on a
+    fixed list, such as `step_open_tab` or `step_click`. It counts calls as
+    written, not how often they ran. Calls to anything else are only counted, in
+    `step_other`, never named
+  - `session_id_hash`, the same hash other session events carry
+
+  It has no per-minute cap; the daily cap of 200 still applies. It does not cover
+  Orchestrator Cloud or the other `ao browser` commands. A call the tool refuses
+  before it reaches the daemon is counted only in `ao.mcp_tools.called`
 - The GitHub organization or account that owns a project's configured remote,
   recorded on project-add events. Only the owner segment is sent, never the
   repository name, path, or URL. For a personal repository this owner is the
@@ -537,10 +567,16 @@ Orchestrator.inc sends structured events in a few broad categories:
   `v2`) on the daily `ao.app.active` heartbeat when the daemon can read the
   setting, or the value this app last read when the daemon has not answered
   yet, and `ao.orchestrators.mode_changed` (`from` and `to`, each `v1` or
-  `v2`, and `source`) when you change it in Settings. `source` is `settings`
-  for turning V2 off, `intro_got_it` or `intro_dismissed` for keeping V2 from
-  its pop-up, and `intro_not_now` (`from` and `to` both `v1`) for turning it
-  on and answering Not now. Never a project, session, or path
+  `v2`, and `source`) when you change it. `source` is `settings` for the switch
+  in Settings, `intro_offer` for turning V2 on from the one-time offer, and
+  `intro_not_now` (`from` and `to` both `v1`) for closing that pop-up without
+  turning V2 on. `ao.orchestrators.v2_intro_action`, and on the phone
+  `mobile.app.orchestrator_v2_intro_action`, count what people do with the Try
+  Orchestrator V2 pop-up: `action` is `shown`, `turn_on` or `not_now` for a
+  click on that button, or `dismissed` for closing it any other way, and
+  `opened_from` is `offer` (the one-time offer) or `settings` (the switch).
+  `turn_on` is the click, sent even if saving then fails, so a retry sends it
+  again. Never a project, session, or path
 - Coarse geographic location (country, and where available region and city),
   derived by PostHog from the connection's IP address when it receives each
   event. Orchestrator.inc does not resolve or send precise coordinates, and does not store
@@ -1228,12 +1264,12 @@ project name, raw error message, or the people a link is shared with.
 | --- | --- | --- |
 | `ao.artifacts.session_started` | New artifact on the Artifacts page starts its session (formerly `ao.renderer.artifact_create_succeeded`) | `scope` |
 | `ao.artifacts.session_start_failed` | Starting that session fails (formerly `ao.renderer.artifact_create_failed`) | `scope`, `error_code`, `http_status` |
-| `ao.artifacts.registered` | The daemon registers new artifacts for a session (`ao artifact add`). One event per content category and size band among them; registering a path again sends nothing | `source`, `content_category`, `size_bucket`, `count` |
+| `ao.artifacts.registered` | The daemon registers new artifacts for a session (`ao artifact add`). One event per content category and size band among them, and for videos per set of video bands; registering a path again sends nothing | `source`, `content_category`, `size_bucket`, `count`, and for a video the `video_*` bands below |
 | `ao.artifacts.register_failed` | The daemon refuses an `ao artifact add` | `source`, `reason` |
 | `ao.artifacts.publish_clicked` | The Publish popover opens: you click the toolbar's Publish, Published or Republish button, or Publish in the ⋯ menu, before any sign-in check or upload. Opening it on a published file to copy the link counts too, with `already_published` true | `already_published`, `signed_in` |
 | `ao.artifacts.sign_in_prompt_shown` | The Publish popover asks you to sign in, once per popover | `reason` |
 | `ao.artifacts.sign_in_clicked` | You click its Sign in button | none |
-| `ao.artifacts.published` | A publish or republish succeeds | `is_republish` |
+| `ao.artifacts.published` | A publish or republish from the desktop app succeeds | `is_republish`, and for a video `video_size` |
 | `ao.artifacts.publish_failed` | A publish attempt fails | `is_republish`, `reason` |
 | `ao.artifacts.publish_cancelled` | You cancel a publish before its upload finishes | `is_republish` |
 | `ao.artifacts.publish_blocked` | The Publish popover opens on a refusal, before any attempt: the link limit, or a file type that cannot be published yet (once per popover) | `is_republish`, `reason` |
@@ -1264,6 +1300,19 @@ project name, raw error message, or the people a link is shared with.
 - `size_bucket` is `xs` (under 10 KB), `s` (under 100 KB), `m` (under 1 MB),
   `l` (under 10 MB), or `xl`. A bundle directory's size is that of the files in
   it. It is omitted when the daemon could not list the files.
+- The `video_*` bands describe a video's file, never what is in it. The exact
+  values stay on the computer, and a value on an edge is in the higher band,
+  except for `video_side`.
+  - `video_size`: `lt_10mb`, `10_50mb`, `50_100mb`, `100_250mb`, `250_500mb`,
+    `500mb_1gb`, `1_2gb` or `gte_2gb`.
+  - `video_length`, in minutes: `lt_1m`, `1_5m`, `5_15m`, `15_30m`, `30_60m` or
+    `gte_60m`.
+  - `video_side`, the longer side in pixels: `lte_1280`, `1281_1920`,
+    `1921_2560`, `2561_3840` or `gt_3840`.
+  - `video_bitrate`, file size over length: `lt_2mbps`, `2_4mbps`, `4_8mbps`,
+    `8_16mbps`, `16_32mbps` or `gte_32mbps`.
+  - Length, side and bitrate come from the header of an MP4 or QuickTime file,
+    and are `unknown` for other formats or when the header does not say.
 - `reason` on `register_failed` is `outside_dir` (not in the session's
   artifact directory), `not_found`, `not_registrable` (not a file or bundle
   directory), `session_not_found` (the session was deleted while its artifacts
@@ -1332,7 +1381,7 @@ The `ao.artifacts.registered` and `ao.artifacts.register_failed` events are
 sent by the daemon that registered the file, so they follow that daemon's
 telemetry setting; cloud sessions register artifacts in AO Cloud and do not
 send them. One registration sends `ao.artifacts.registered` once per content
-category and size band, so it has no per-minute cap; the daily cap of 200
+category, size band and set of video bands, so it has no per-minute cap; the daily cap of 200
 still applies. The other events are sent by the desktop app at most once per
 action or per open, never on re-renders, and stop when Share usage analytics
 is off. A kill-switch entry written against an old event name still silences
@@ -2984,6 +3033,7 @@ renamed event. Events not listed keep their names.
 | (new) | `ao.projects.click_target_changed` |
 | (new) | `ao.sessions.archive_on_merge_changed` |
 | (new) | `ao.orchestrators.mode_changed` |
+| (new) | `ao.orchestrators.v2_intro_action`, `mobile.app.orchestrator_v2_intro_action` |
 
 
 ## Questions or corrections

@@ -13,6 +13,7 @@ import { remarkUserSubset } from "../components/chat/ChatMarkdown";
 import { hiddenTimelineTurnIds, orchestratorModeMarker, type ConversationItem, type ConversationSnapshot } from "../types/conversation";
 import { botEras, withoutTag } from "./bot-chat";
 import { findBlocks } from "./chat-find";
+import type { BotRowWork } from "./bot-row-work";
 import { chatMessageWords } from "./chat-message-words";
 import { markSessionLinks, type SessionLinkTarget } from "./session-links";
 
@@ -21,6 +22,7 @@ export type SessionTitleOf = (target: SessionLinkTarget) => string | undefined;
 export type PreviewableMessage = {
 	role: "user" | "assistant";
 	text: string;
+	headline?: string;
 	/** The user sent files, photos or quotes with it. */
 	attachments?: boolean;
 	createdAt: string;
@@ -35,6 +37,7 @@ export type BotMessagePreview = {
 	attachmentsOnly?: boolean;
 	assistantMessageTimes?: readonly number[];
 	truncated?: boolean;
+	work?: BotRowWork;
 };
 
 /**
@@ -143,7 +146,7 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[],
 		if (!latest || message.sequence > latest.sequence) latest = message;
 	}
 	if (!latest) return undefined;
-	const text = messagePreviewText(latest.text, titleOf, latest.role === "user");
+	const text = messagePreviewText(latest.headline ?? latest.text, titleOf, latest.role === "user");
 	return {
 		text,
 		at: latest.createdAt,
