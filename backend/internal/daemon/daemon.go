@@ -968,8 +968,16 @@ func Run(buildVersion string, taskStatus controllers.TaskStatusFunc) (retErr err
 				if err != nil || id != account.ID {
 					continue
 				}
+				// Clear the demand before returning the chat to idle: a chat must never
+				// read as idle while its account still asks for a sign-in. If the clear
+				// fails the chat stays visibly paused on the user, which a later reading
+				// recovers.
 				if _, err := store.ConfirmConversationLogin(ctx, conversation.ConversationID, at, time.Now().UTC()); err != nil {
 					log.Warn("clear chat sign-in demand", "conversation", conversation.ConversationID, "error", err)
+					continue
+				}
+				if err := chatSvc.ReleaseLoginHold(ctx, conversation.SessionID, at); err != nil {
+					log.Warn("release chat sign-in hold", "session", conversation.SessionID, "error", err)
 				}
 			}
 		}()

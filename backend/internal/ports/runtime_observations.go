@@ -77,9 +77,10 @@ type ReviewerObserver interface {
 // a hook and persisted for later restore. A signal without these fields keeps
 // plain state-only semantics.
 type ActivitySignal struct {
-	Valid     bool
-	State     domain.ActivityState
-	Timestamp time.Time
+	SuppressMergeTeardown bool
+	Valid                 bool
+	State                 domain.ActivityState
+	Timestamp             time.Time
 	// ExpectedRevision fences a daemon observer's pre-probe snapshot. nil is an
 	// unversioned hook, while a pointer to zero is a valid initial revision.
 	ExpectedRevision *int64
