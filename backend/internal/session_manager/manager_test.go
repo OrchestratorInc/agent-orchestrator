@@ -15309,3 +15309,96 @@ func TestHoldsArchiveWhileTheSessionStillWorks(t *testing.T) {
 		})
 	}
 }
+
+func TestTerminalKeysStayInLaunch(t *testing.T) {
+	m := New(Deps{TerminalKeys: func(context.Context, string, string) (map[string]string, error) {
+		return map[string]string{"ANTHROPIC_API_KEY": "private"}, nil
+	}})
+	env := map[string]string{"PATH": "bin"}
+	keys, err := m.resolveTerminalKeys(t.Context(), "demo", "claude-code", env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := keys.apply(env)
+	delete(probe, "ANTHROPIC_API_KEY")
+	launch := keys.apply(env)
+	if launch["ANTHROPIC_API_KEY"] != "private" || len(env) != 1 {
+		t.Fatal("credential escaped its launch or was missing")
+	}
+	if _, err := m.resolveTerminalKeys(t.Context(), "demo", "claude-code", launch); err == nil {
+		t.Fatal("linked key overwrote an existing credential")
+	}
+}
+
+func TestTerminalKeysReachCommandAndRuntimeOnly(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restore=%t", restore), func(t *testing.T) {
+			m, st, rt, _ := newManager()
+			agent := &preLaunchRecordingAgent{recordingAgent: &recordingAgent{}}
+			m.agents = singleAgent{agent: agent}
+			harness, key := domain.HarnessOpenHands, "LLM_API_KEY"
+			if restore {
+				harness, key = domain.HarnessPrimeAgent, "ANTHROPIC_API_KEY"
+			}
+			project := st.projects["mer"]
+			project.Config.Env = map[string]string{key: ""}
+			st.projects["mer"] = project
+			m.terminalKeys = func(_ context.Context, project, target string) (map[string]string, error) {
+				if project != "mer" || target != string(harness) {
+					return nil, errors.New("unexpected credential scope")
+				}
+				return map[string]string{key: "vault-value"}, nil
+			}
+			var command map[string]string
+			if restore {
+				seedTerminal(st, "mer-1", domain.SessionMetadata{WorkspacePath: "/ws/mer-1", Branch: "b", AgentSessionID: "native"})
+				rec := st.sessions["mer-1"]
+				rec.Harness = harness
+				st.sessions[rec.ID] = rec
+				if _, err := m.RestoreWithMode(t.Context(), rec.ID); err != nil {
+					t.Fatal(err)
+				}
+				command = agent.lastRestore.Env
+				if rt.lastCfg.Env["AO_EXPLICIT_PROVIDER_"+key] != "vault-value" {
+					t.Fatal("missing provider bridge after restore")
+				}
+			} else {
+				if _, _, _, err := m.Spawn(t.Context(), ports.SpawnConfig{ProjectID: "mer", Kind: domain.KindWorker, Harness: harness, RequestedMode: domain.SessionModeTUI}); err != nil {
+					t.Fatal(err)
+				}
+				command = agent.lastLaunch.Env
+			}
+			if command[key] != "" || rt.lastCfg.Env[key] != "vault-value" {
+				t.Fatal("command must not receive secret and runtime needs its value")
+			}
+			if agent.preLaunch.Env[key] != "" || project.Config.Env[key] != "" || strings.Contains(strings.Join(rt.lastCfg.Argv, " "), "vault-value") {
+				t.Fatal("linked key escaped into hooks, project settings or arguments")
+			}
+		})
+	}
+}
+
+func TestTerminalKeysPreflightIsolatedFromChat(t *testing.T) {
+	m, _, _, _ := newManager()
+	rec := mkLive("mer-1")
+	rec.Harness = domain.HarnessClaudeCode
+	agent := &launchAuthAgent{recordingAgent: &recordingAgent{}, status: ports.AgentAuthStatusAuthorized}
+	env := map[string]string{}
+	locked := errors.New("locked")
+	m.terminalKeys = func(_ context.Context, project, target string) (map[string]string, error) {
+		if project != "mer" || target != "claude-code" {
+			return nil, errors.New("wrong project or agent")
+		}
+		return map[string]string{"ANTHROPIC_API_KEY": "linked"}, nil
+	}
+	if _, err := m.preflightLaunchAuth(t.Context(), agent, rec, env, true); err != nil || agent.env["ANTHROPIC_API_KEY"] != "linked" || len(env) != 0 {
+		t.Fatalf("terminal auth did not receive isolated credentials: %v", err)
+	}
+	m.terminalKeys = func(context.Context, string, string) (map[string]string, error) { return nil, locked }
+	if _, err := m.preflightLaunchAuth(t.Context(), agent, rec, env, true); !errors.Is(err, locked) {
+		t.Fatal("locked vault did not block terminal switch")
+	}
+	if _, err := m.preflightLaunchAuth(t.Context(), agent, rec, env, false); err != nil || len(agent.env) != 0 {
+		t.Fatal("chat account switch accessed terminal credentials")
+	}
+}

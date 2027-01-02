@@ -30,6 +30,7 @@ import (
 	kiroagent "github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/kiro"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/memcode"
 	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/modelcatalog"
+	"github.com/aoagents/agent-orchestrator/backend/internal/adapters/agent/providerenv"
 	"github.com/aoagents/agent-orchestrator/backend/internal/agentlaunch"
 	"github.com/aoagents/agent-orchestrator/backend/internal/attachmentstore"
 	"github.com/aoagents/agent-orchestrator/backend/internal/caller"
@@ -520,6 +521,7 @@ type Manager struct {
 	activeFileSends             sync.Map // [session, client message ID] currently being written
 	attachmentReclaimMu         sync.Mutex
 	attachmentSuffix            func() (string, error)
+	terminalKeys                TerminalKeys
 	dataDir                     string
 	runFilePath                 string
 	clock                       func() time.Time
@@ -1322,6 +1324,8 @@ const (
 
 // Deps are the collaborators a Session Manager needs; New wires them together.
 type Deps struct {
+	TerminalKeys TerminalKeys
+
 	Runtime   runtimeController
 	Agents    ports.AgentResolver
 	Workspace ports.Workspace
@@ -1416,6 +1420,7 @@ func New(d Deps) *Manager {
 		agentBrowserURL:                d.AgentBrowserURL,
 		attachments:                    attachmentstore.New(d.DataDir),
 		attachmentSuffix:               randomSuffix,
+		terminalKeys:                   d.TerminalKeys,
 		dataDir:                        d.DataDir,
 		runFilePath:                    strings.TrimSpace(d.RunFilePath),
 		clock:                          d.Clock,
@@ -2303,11 +2308,16 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	}
 	m.augmentAgentRuntimeEnv(agent, env)
 	pinRuntimePermissionEnv(env, adapterConfig.Permissions)
+	linkedKeys, err := m.resolveTerminalKeys(ctx, rec.ProjectID, cfg.Harness, env)
+	if err != nil {
+		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
+		return domain.SessionRecord{}, 0, 0, wrapSpawnStage(id, ErrSpawnPrepare, err)
+	}
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
-		status, authErr := validator.ValidateLaunchAuth(ctx, ws.Path, env)
+		status, authErr := validator.ValidateLaunchAuth(ctx, ws.Path, linkedKeys.apply(env))
 		if authErr != nil {
 			m.logger.Debug("spawn: launch authentication probe inconclusive; continuing",
-				"sessionID", id, "harness", cfg.Harness, "error", agentlaunch.RedactValues(authErr.Error(), project.Config.Env))
+				"sessionID", id, "harness", cfg.Harness, "error", agentlaunch.RedactValues(agentlaunch.RedactValues(authErr.Error(), linkedKeys), project.Config.Env))
 		} else if status == ports.AgentAuthStatusUnauthorized {
 			m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
 			return domain.SessionRecord{}, 0, 0, errors.Errorf("spawn %s: %w", id, ports.ErrAgentAuthRequired)
@@ -2432,8 +2442,9 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 		SessionID:     id,
 		WorkspacePath: ws.Path,
 		Argv:          argv,
-		Env:           env,
+		Env:           linkedKeys.runtimeEnv(cfg.Harness, env),
 	})
+	err = agentlaunch.RedactError(err, linkedKeys)
 	started(err)
 	if err != nil {
 		m.rollbackSeedSpawnWorkspace(ctx, rec, ws, workspaceProject, true, false)
@@ -5690,11 +5701,15 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	}
 	m.applyImportedConfigEnv(ctx, rec, env)
 	pinRuntimePermissionEnv(env, agentConfig.Permissions)
+	linkedKeys, err := m.resolveTerminalKeys(ctx, rec.ProjectID, rec.Harness, env)
+	if err != nil {
+		return RestoreResult{}, relaunchFailed("provider credentials", err)
+	}
 	if validator, ok := agent.(ports.AgentLaunchAuthValidator); ok {
-		status, authErr := validator.ValidateLaunchAuth(ctx, launchPath, env)
+		status, authErr := validator.ValidateLaunchAuth(ctx, launchPath, linkedKeys.apply(env))
 		if authErr != nil {
 			m.logger.Debug("restore: launch authentication probe inconclusive; continuing",
-				"sessionID", rec.ID, "harness", rec.Harness, "error", authErr)
+				"sessionID", rec.ID, "harness", rec.Harness, "error", agentlaunch.RedactError(authErr, linkedKeys))
 		} else if status == ports.AgentAuthStatusUnauthorized {
 			return RestoreResult{}, errors.Errorf("%s %s: %w", operation, rec.ID, ports.ErrAgentAuthRequired)
 		}
@@ -5827,7 +5842,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 		SessionID:     rec.ID,
 		WorkspacePath: launchPath,
 		Argv:          argv,
-		Env:           env,
+		Env:           linkedKeys.runtimeEnv(rec.Harness, env),
 	}
 	var handle ports.RuntimeHandle
 	// A crash after runtime start but before its generation commits must not
@@ -5840,6 +5855,7 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	} else {
 		handle, err = m.restartRuntime(ctx, *restartHandle, runtimeCfg)
 	}
+	err = agentlaunch.RedactError(err, linkedKeys)
 	if err != nil {
 		m.cleanupSystemPromptDir(rec.ID)
 		return RestoreResult{}, relaunchFailed("runtime", errors.Errorf("%s %s: runtime: %w", operation, rec.ID,
@@ -5982,6 +5998,48 @@ func (m *Manager) relaunchSessionWithPolicyAndGeneration(ctx context.Context, op
 	}
 	commitComputerLogin(ctx)
 	return RestoreResult{Session: updated, Mode: mode}, nil
+}
+
+type TerminalKeys func(context.Context, string, string) (map[string]string, error)
+
+type linkedTerminalKeys map[string]string
+
+func (m *Manager) resolveTerminalKeys(ctx context.Context, project domain.ProjectID, harness domain.AgentHarness, env map[string]string) (linkedTerminalKeys, error) {
+	if m.terminalKeys == nil {
+		return nil, nil
+	}
+	keys, err := m.terminalKeys(ctx, string(project), string(harness))
+	if err != nil {
+		return nil, err
+	}
+	for key := range keys {
+		for name, existing := range env {
+			if strings.EqualFold(name, key) && existing != "" {
+				return nil, errors.New("linked provider key conflicts with an existing credential")
+			}
+		}
+	}
+	return keys, nil
+}
+
+func (keys linkedTerminalKeys) apply(env map[string]string) map[string]string {
+	if len(keys) == 0 {
+		return env
+	}
+	out := make(map[string]string, len(env)+len(keys))
+	maps.Copy(out, env)
+	for key, value := range keys {
+		setProtectedEnv(out, key, value, envKeysCaseInsensitive)
+	}
+	return out
+}
+
+func (keys linkedTerminalKeys) runtimeEnv(harness domain.AgentHarness, env map[string]string) map[string]string {
+	out := keys.apply(env)
+	if len(keys) > 0 && (harness == domain.HarnessPrimeAgent || harness == domain.HarnessMemcode) {
+		providerenv.Capture(out)
+	}
+	return out
 }
 
 func (m *Manager) restartRuntime(ctx context.Context, handle ports.RuntimeHandle, cfg ports.RuntimeConfig) (ports.RuntimeHandle, error) {

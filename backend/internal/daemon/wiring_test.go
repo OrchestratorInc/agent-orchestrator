@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -378,7 +379,7 @@ func TestWiring_StartSessionBuildsSessionService(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentResolver: %v", err)
 	}
-	svc, reviewSvc, lc, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, reviewSvc, lc, err := startSession(context.Background(), cfg, nil, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -437,7 +438,7 @@ func TestWiring_StartSessionSpawnsScratchWithoutGitRepo(t *testing.T) {
 	if err != nil {
 		t.Fatalf("buildAgentResolver: %v", err)
 	}
-	svc, _, _, err := startSession(context.Background(), cfg, runtime, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, _, _, err := startSession(context.Background(), cfg, nil, runtime, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -494,7 +495,7 @@ func TestStartSession_SpawnDoesNotPanicWhenNoTrackerToken(t *testing.T) {
 	if agentsErr != nil {
 		t.Fatalf("buildAgentResolver: %v", agentsErr)
 	}
-	svc, _, _, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, _, _, err := startSession(context.Background(), cfg, nil, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -528,7 +529,7 @@ func TestStartTrackerIntake_RunsEvenWithoutEnabledProjects(t *testing.T) {
 	if agentsErr != nil {
 		t.Fatalf("buildAgentResolver: %v", agentsErr)
 	}
-	svc, _, _, err := startSession(context.Background(), cfg, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
+	svc, _, _, err := startSession(context.Background(), cfg, nil, rt, store, lcm, nil, messenger, telemetryadapter.NoopSink{}, nil, agents, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, log)
 	if err != nil {
 		t.Fatalf("startSession: %v", err)
 	}
@@ -1467,5 +1468,54 @@ func TestAOMCPServiceOffersQuickRepliesOnlyToV2Orchestrators(t *testing.T) {
 	v2 = false
 	if session("orch-1") {
 		t.Fatal("a V1 orchestrator was offered quick replies")
+	}
+}
+
+func TestBitwardenCLIIsolation(t *testing.T) {
+	const item = "12345678-1234-1234-1234-123456789abc"
+	const links = `[{"project":"demo","agent":"claude-code","key":"ANTHROPIC_API_KEY","item":"` + item + `","field":"fields.token"}]`
+	dir := t.TempDir()
+	path := filepath.Join(dir, "bw")
+	script := `#!/bin/sh
+[ "$BW_SESSION" = unlocked ] && [ "$*" = "get item ` + item + ` --nointeraction" ] || exit 1
+echo '{"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}'
+`
+	if runtime.GOOS == "windows" {
+		path += ".cmd"
+		script = `@echo off
+if not "%BW_SESSION%"=="unlocked" exit /b 1
+if not "%*"=="get item ` + item + ` --nointeraction" exit /b 1
+echo {"id":"` + item + `","fields":[{"name":"token","value":"only-for-demo"}]}
+`
+	}
+	if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	t.Setenv("AO_BITWARDEN_LINKS", links)
+	t.Setenv("BW_SESSION", "unlocked")
+	resolve, err := bitwardenFromEnv()
+	if err != nil || os.Getenv("BW_SESSION") != "" || os.Getenv("AO_BITWARDEN_LINKS") != "" {
+		t.Fatalf("Bitwarden environment isolation failed: %v", err)
+	}
+	keys, err := resolve(t.Context(), "demo", "claude-code")
+	if err != nil || len(keys) != 1 || keys["ANTHROPIC_API_KEY"] != "only-for-demo" {
+		t.Fatalf("field resolution failed: %v", err)
+	}
+	t.Setenv("AO_BITWARDEN_LINKS", links)
+	t.Setenv("BW_SESSION", "locked")
+	locked, err := bitwardenFromEnv()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if keys, err := locked(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
+		t.Fatal("locked vault supplied a credential")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+
+	if keys, err := resolve(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
+		t.Fatal("unavailable vault returned a cached key")
 	}
 }

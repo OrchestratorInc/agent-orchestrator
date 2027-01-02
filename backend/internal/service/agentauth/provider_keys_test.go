@@ -543,3 +543,49 @@ func TestRemoveProviderKeyChecksExpectedRevision(t *testing.T) {
 		t.Fatalf("stored key after matching removal = %q, want empty", keys["COMMAND_CODE_API_KEY"])
 	}
 }
+
+type bitwardenTestVault map[string]string
+
+func (v bitwardenTestVault) ReadItem(_ context.Context, id string) ([]byte, error) {
+	if item, ok := v[id]; ok {
+		return []byte(item), nil
+	}
+	return nil, errors.New("vault locked")
+}
+
+func TestBitwardenLinks(t *testing.T) {
+	const id = "12345678-1234-1234-1234-123456789abc"
+	const links = `[{"project":"demo","agent":"claude-code","key":"ANTHROPIC_API_KEY","item":"` + id + `","field":"login.password"}]`
+	vault := bitwardenTestVault{}
+	resolve, err := BitwardenKeys(links, vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range [][2]string{{"other", "claude-code"}, {"demo", "goose"}} {
+		if keys, err := resolve(t.Context(), scope[0], scope[1]); err != nil || keys != nil {
+			t.Fatal("unrelated launch accessed Bitwarden")
+		}
+	}
+	vault[id] = `{"id":"` + id + `","login":{"password":"only-for-demo"}}`
+	keys, err := resolve(t.Context(), "demo", "claude-code")
+	if err != nil || len(keys) != 1 || keys["ANTHROPIC_API_KEY"] != "only-for-demo" {
+		t.Fatal("linked password missing")
+	}
+	delete(vault, id)
+	if keys, err := resolve(t.Context(), "demo", "claude-code"); err == nil || keys != nil {
+		t.Fatal("locked vault returned a cached key")
+	}
+}
+
+func TestBitwardenRejectsAmbiguousFields(t *testing.T) {
+	link := bitwardenLink{Item: "expected", Field: "fields.token"}
+	for _, data := range []string{
+		`{"id":"wrong","fields":[{"name":"token","value":"secret"}]}`,
+		`{"id":"expected","fields":[{"name":"token","value":"a"},{"name":"token","value":"b"}]}`,
+		`{"id":"expected","fields":[{"name":"token","value":"a\nb"}]}`,
+	} {
+		if value, ok := link.value([]byte(data)); ok || value != "" {
+			t.Fatal("accepted an invalid vault response")
+		}
+	}
+}
