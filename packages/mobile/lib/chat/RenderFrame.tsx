@@ -223,24 +223,25 @@ export const RenderFrame = memo(function RenderFrame({ render }: { render: Rende
 	focusedRef.current = focused;
 	const leaveRange = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 	useEffect(() => () => clearTimeout(leaveRange.current), []);
+	const leave = useCallback(() => {
+		if (!liveRef.current || leaveRange.current) return;
+		leaveRange.current = setTimeout(() => {
+			leaveRange.current = undefined;
+			setLive(false);
+		}, LEAVE_RANGE_DELAY_MS);
+	}, []);
 	const measure = useCallback(() => {
+		if (!focusedRef.current) return leave();
 		frame.current?.measureInWindow((_x, y, _width, height) => {
 			// A cell the list has clipped measures as zero; leave it as it was.
-			if (height <= 0) return;
-			if (focusedRef.current && renderFrameLive(y, height, viewportHeight, liveRef.current, measured)) {
-				clearTimeout(leaveRange.current);
-				leaveRange.current = undefined;
-				if (!liveRef.current) setLive(true);
-				return;
-			}
-			if (!liveRef.current || leaveRange.current) return;
-			leaveRange.current = setTimeout(() => {
-				leaveRange.current = undefined;
-				setLive(false);
-			}, LEAVE_RANGE_DELAY_MS);
+			if (!focusedRef.current || height <= 0) return;
+			if (!renderFrameLive(y, height, viewportHeight, liveRef.current, measured)) return leave();
+			clearTimeout(leaveRange.current);
+			leaveRange.current = undefined;
+			if (!liveRef.current) setLive(true);
 		});
-	}, [viewportHeight, measured]);
-	useEffect(() => subscribeRenderViewport(measure), [measure]);
+	}, [leave, viewportHeight, measured]);
+	useEffect(() => focused ? subscribeRenderViewport(measure) : undefined, [focused, measure]);
 	useEffect(() => { measure(); }, [focused, measure]);
 	// A page that leaves range reloads when it returns, so it is loading again.
 	const { unload } = page;
