@@ -71,6 +71,36 @@ describe("CloudClient", () => {
       ["POST", "https://cloud.test/api/cloud/v1/orgs/org%2F1/repository-requests/request%2F1/decline"],
     ]);
   });
+  it("lists, answers and removes sign-ins", async () => {
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => jsonResponse({ signIns: [] }));
+    const client = createCloudClient({ baseUrl: "https://cloud.test", getAccessToken: () => "token", fetch: fetchMock });
+    await client.listSessionSignIns("org/1", "s/1");
+    await client.openSessionSignIn("org/1", "s/1", "in/1");
+    await client.createSignInLink("org/1", "s/1", "in/1");
+    await client.finishSessionSignIn("org/1", "s/1", "in/1", "window-1", false);
+    await client.checkSessionSignIn("org/1", "s/1", "in/1", "window-1", true);
+    await client.allowSessionSignIn("org/1", "s/1", "in/1", "window-1");
+    await client.closeSessionSignIn("org/1", "s/1", "in/1");
+    await client.declineSessionSignIn("org/1", "s/1", "in/1");
+    await client.listSavedSignIns("org/1", "project/1");
+    await client.deleteSavedSignIn("org/1", "project/1", "saved/1");
+    await client.deleteSavedSignIns("org/1", "project/1");
+    const session = "https://cloud.test/api/cloud/v1/orgs/org%2F1/sessions/s%2F1/sign-ins";
+    const project = "https://cloud.test/api/cloud/v1/orgs/org%2F1/projects/project%2F1/sign-ins";
+    expect(fetchMock.mock.calls.map(([url, init]) => [init?.method ?? "GET", String(url), init?.body ?? null])).toEqual([
+      ["GET", session, null],
+      ["POST", `${session}/in%2F1/open`, null],
+      ["POST", `${session}/in%2F1/link`, null],
+      ["POST", `${session}/in%2F1/finish`, '{"windowId":"window-1","save":false}'],
+      ["POST", `${session}/in%2F1/check`, '{"windowId":"window-1","signedIn":true}'],
+      ["POST", `${session}/in%2F1/allow`, '{"windowId":"window-1"}'],
+      ["POST", `${session}/in%2F1/close`, null],
+      ["POST", `${session}/in%2F1/decline`, null],
+      ["GET", project, null],
+      ["DELETE", `${project}/saved%2F1`, null],
+      ["DELETE", project, null],
+    ]);
+  });
   it("loads the authenticated account and organization memberships", async () => {
     const account = {
       user: {
