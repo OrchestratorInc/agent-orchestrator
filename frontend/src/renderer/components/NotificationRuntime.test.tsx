@@ -300,6 +300,16 @@ describe("NotificationRuntime Cloud notifications", () => {
 			shared.mockResolvedValue([{ id: "cloud-proj", name: "web", sessions: [{ id: "told", title: "Fix auth" }], shared: { sessions: { told: source } } }]);
 			grant("told");
 			await waitFor(() => expect(titles()).toEqual([expect.stringContaining("Fix auth")]));
+			useUiStore.getState().clearGlobalToast();
+			let answer = () => {};
+			shared.mockImplementation(() => new Promise((resolve) => {
+				answer = () => resolve([{ id: "cloud-proj", name: "web", sessions: [{ id: "busy", title: "Fix build" }], shared: { sessions: { told: source, busy: { ...source, grantId: "g2" } } } }]);
+			}));
+			grant("busy");
+			for (let refresh = 0; refresh < 3; refresh++) await act(async () => { void queryClient.invalidateQueries({ queryKey, refetchType: "all" }); await new Promise((resolve) => setTimeout(resolve, 5)); });
+			expect(titles()).toEqual([]);
+			await act(async () => { answer(); await new Promise((resolve) => setTimeout(resolve, 150)); });
+			expect(titles()).toEqual([expect.stringContaining("Fix build")]);
 			shared.mockRejectedValue(new Error("offline"));
 			grant("untold");
 			await waitFor(() => expect(titles()).toContain("Cloud untold"));
