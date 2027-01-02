@@ -505,8 +505,10 @@ describe("SubagentPanel", () => {
 			await user.click(screen.getByRole("button", { name: "Stop turn" }));
 			await waitFor(() => expect(client.interruptSideChat).toHaveBeenCalledWith("org", "root", "kid"));
 
+			const parent = client.subscribeSideChatEvents.mock.calls[0][3];
 			await user.click(team);
 			await user.click(screen.getByRole("button", { name: /Check tests/ }));
+			expect(parent.signal?.aborted).toBe(true);
 			expect(await screen.findByRole("button", { name: "Audit" })).toBeInTheDocument();
 			expect(client.listSideChatEvents).toHaveBeenCalledWith("org", "root", "gk", expect.anything(), expect.anything());
 		});

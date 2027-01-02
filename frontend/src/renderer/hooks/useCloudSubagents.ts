@@ -54,11 +54,9 @@ export function useCloudSubagentStarts(session: WorkspaceSession, items: Convers
 	}, [orgId, queryClient, session.id, starts]);
 }
 
-function useSubagentStream(client: CloudSubagentClient, orgId: string, sessionId: string, id: string | undefined) {
+function useSubagentStream(client: CloudSubagentClient, orgId: string, sessionId: string, id: string | undefined, setLiveId: (id?: string) => void) {
 	const queryClient = useQueryClient();
-	const [live, setLive] = useState(false);
 	useEffect(() => {
-		setLive(false);
 		const subscribe = client.subscribeSideChatEvents;
 		if (!id || !subscribe) return;
 		const key = [...listKey(orgId, sessionId), "events", id];
@@ -75,7 +73,7 @@ function useSubagentStream(client: CloudSubagentClient, orgId: string, sessionId
 				onOpen: () => {
 					if (signal.aborted) return;
 					openedAt = Date.now();
-					setLive(true);
+					setLiveId(id);
 				},
 				onEvent: (event) => {
 					if (signal.aborted) return;
@@ -85,17 +83,17 @@ function useSubagentStream(client: CloudSubagentClient, orgId: string, sessionId
 				},
 			}).catch(ignore);
 			if (signal.aborted) return;
-			setLive(false);
+			setLiveId();
 			delay = received || (openedAt !== undefined && Date.now() - openedAt >= 15_000) ? 1_000 : Math.min(delay * 2, SAFETY_READ_MS);
 			retry = setTimeout(() => void connect(), delay);
 		};
 		void connect();
 		return () => {
 			controller.abort();
+			setLiveId();
 			clearTimeout(retry);
 		};
-	}, [client, id, orgId, queryClient, sessionId]);
-	return live;
+	}, [client, id, orgId, queryClient, sessionId, setLiveId]);
 }
 
 export function useCloudSubagents(
@@ -106,6 +104,7 @@ export function useCloudSubagents(
 	toSnapshot: (session: WorkspaceSession, events: CloudCpClientEvent[]) => ConversationSnapshot,
 	version?: string,
 ): SubagentSource {
+	const [liveId, setLiveId] = useState<string>();
 	const queryClient = useQueryClient();
 	const orgId = session.cloud?.orgId ?? "";
 	useEffect(() => {
@@ -129,7 +128,7 @@ export function useCloudSubagents(
 					return children.length ? new Map(children.map((subagent) => [subagent.id, cloudSubagentSession(subagent)])) : NONE;
 				}, [parentId, subagents]);
 			},
-			useConversation: (id, _hostId, preview) => {
+			useConversation: (id, _hostId, mode) => {
 				const queryClient = useQueryClient();
 				const subagent = useList(Boolean(id)).data?.find((each) => each.id === id);
 				const agent = subagent?.agent as WorkspaceSession["provider"] | undefined;
@@ -138,7 +137,7 @@ export function useCloudSubagents(
 					if (id && state) void queryClient.invalidateQueries({ queryKey: eventsKey(id) });
 				}, [id, queryClient, state]);
 				const loaded = queryClient.getQueryData(eventsKey(id)) !== undefined;
-				const live = useSubagentStream(client, orgId, session.id, enabled && loaded && !preview ? id : undefined);
+				useSubagentStream(client, orgId, session.id, enabled && loaded && !mode ? id : undefined, setLiveId);
 				const query = useQuery<CloudCpClientEvent[]>({
 					queryKey: eventsKey(id),
 					queryFn: async ({ queryKey, signal }) => {
@@ -152,8 +151,8 @@ export function useCloudSubagents(
 							if (!page.hasMore) return events;
 						}
 					},
-					enabled: enabled && Boolean(id),
-					refetchInterval: (preview && version !== undefined) || live ? SAFETY_READ_MS : !subagent || isUnfinished(subagent) ? CONVERSATION_POLL_MS : LIST_IDLE_POLL_MS,
+					enabled: enabled && Boolean(id) && mode !== "hidden",
+					refetchInterval: id === liveId ? SAFETY_READ_MS : !subagent || isUnfinished(subagent) ? CONVERSATION_POLL_MS : LIST_IDLE_POLL_MS,
 					structuralSharing: (old, next) => {
 						const last = (value: unknown) => (value as CloudCpClientEvent[] | undefined)?.at(-1)?.sequence ?? 0;
 						return last(old) > last(next) ? old : next;
@@ -196,5 +195,5 @@ export function useCloudSubagents(
 				};
 			},
 		};
-	}, [client, enabled, orgId, session, toSnapshot, version, viewOnly]);
+	}, [client, enabled, liveId, orgId, session, toSnapshot, version, viewOnly]);
 }

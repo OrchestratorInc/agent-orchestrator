@@ -311,7 +311,8 @@ function SubagentConversation({
 	const subagentKind = isSubagentSpawn(agent.launch);
 	const hostId = useContext(ChatHostId);
 	const source = useContext(SubagentSourceContext);
-	const child = source.useConversation(childSession, hostId);
+	const [openNested, setOpenNested] = useState<string>();
+	const child = source.useConversation(childSession, hostId, openNested ? "hidden" : undefined);
 	const childSnapshot = child.snapshot;
 	const childItems = useMemo(() => {
 		if (!childSnapshot) return undefined;
@@ -325,7 +326,6 @@ function SubagentConversation({
 		// A subagent's result is its last message, so it is already there.
 		return subagentKind ? { ...transcript, report: undefined } : transcript;
 	}, [agent, childItems, childSession, hasOlder, subagentKind]);
-	const [openNested, setOpenNested] = useState<string>();
 	// A subagent that takes messages opens at its newest one and follows it.
 	const transcript = useRef<HTMLDivElement>(null);
 	const atEnd = useRef(subagentKind);
