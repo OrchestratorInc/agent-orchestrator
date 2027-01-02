@@ -1001,7 +1001,7 @@ function CloudSessionChat({ sessionId, orgId: routeOrgId, justMade = false }: Cl
 			</View>
 		);
 	}
-	if (!session && conversation.missing) {
+	if (!snapshot && conversation.missing) {
 		return (
 			<View accessibilityRole="alert" style={[styles.center, { paddingTop: headerOverlap }]}>
 				<EmptyState icon="search" title={MISSING_SESSION.title} message={MISSING_SESSION.message} action={<Button title="Open board" icon="workers" variant="secondary" onPress={() => router.dismissTo("/")} />} />

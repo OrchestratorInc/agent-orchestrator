@@ -1888,13 +1888,14 @@ describe("queued messages", () => {
 describe("a session Cloud can't find", () => {
 	const gone = () => new CloudError("The requested resource was not found.", { status: 404, code: "not_found" });
 
-	it("is missing, and stays so when only the chat's read fails another way", async () => {
+	it("is missing with nothing to show while the board still lists it, even when the chat's read fails another way", async () => {
 		const client = cloud();
 		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValue(gone());
 		client.listChatEvents.mockRejectedValue(new CloudError("offline", { status: 0 }));
 		await open(client);
 		await settle();
 		expect(chat.missing).toBe(true);
+		expect(chat.snapshot).toBeNull();
 	});
 
 	it("is not missing when Cloud can't be reached or fails", async () => {
