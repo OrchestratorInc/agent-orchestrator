@@ -22,6 +22,7 @@ export type SessionTitleOf = (target: SessionLinkTarget) => string | undefined;
 export type PreviewableMessage = {
 	role: "user" | "assistant";
 	text: string;
+	headline?: string;
 	/** The user sent files, photos or quotes with it. */
 	attachments?: boolean;
 	createdAt: string;
@@ -145,7 +146,7 @@ export function latestBotMessagePreview(messages: readonly PreviewableMessage[],
 		if (!latest || message.sequence > latest.sequence) latest = message;
 	}
 	if (!latest) return undefined;
-	const text = messagePreviewText(latest.text, titleOf, latest.role === "user");
+	const text = messagePreviewText(latest.headline ?? latest.text, titleOf, latest.role === "user");
 	return {
 		text,
 		at: latest.createdAt,

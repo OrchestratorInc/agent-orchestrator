@@ -611,6 +611,7 @@ func init() {
 	allow(sessionstates.SnapshotEvent, append(sessionstates.CountKeys(), "trigger"))
 	allow("ao.cli.active", sessionstates.CountKeys())
 	allow(telemetrymeta.SCMPollSummaryEvent, telemetrymeta.SCMPollSummaryKeys())
+	allow(telemetrymeta.BrowserRunEvent, telemetrymeta.BrowserRunKeys())
 	for _, name := range telemetrymeta.AgentSwitchEvents {
 		allow(name, telemetrymeta.AgentSwitchKeys)
 	}
@@ -1127,6 +1128,9 @@ func sanitizeRemotePayload(name string, payload map[string]any) map[string]any {
 			continue
 		}
 		if (name == "ao.artifacts.registered" || name == "ao.artifacts.register_failed") && !validArtifactValue(key, value) {
+			continue
+		}
+		if name == telemetrymeta.BrowserRunEvent && !telemetrymeta.ValidBrowserRunValue(key, value) {
 			continue
 		}
 		if name == "ao.automation.created" {

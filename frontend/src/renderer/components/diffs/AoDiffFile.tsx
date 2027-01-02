@@ -159,17 +159,17 @@ export function AoDiffFile({
  const annotationReveal=useFileAnnotationReveal(containerRef,annotationRange,{ready:annotationReady && (!annotationRange || !metadata || (endOfFileContents.isSuccess && !endOfFileContents.isFetching)),contentKey:fileDiff});
 	const beginLineAnnotation = useCallback((side: "deletions" | "additions", lineNumber: number) => {
 		const { row, rowIndex } = rowForLine(rows, side, lineNumber);
-		if (!row || row.kind === "hunk") return;
+		if (row?.kind === "hunk") return;
 		annotation.begin({
 			path: detail.path,
 			previousPath: detail.previousPath,
 			side: side === "deletions" ? "old" : "new",
 			line: lineNumber,
-			oldLine: row.oldNo ?? undefined,
-			newLine: row.newNo ?? undefined,
-			lineKind: row.kind,
-			lineText: row.text,
-			rowIndex,
+			oldLine: row ? row.oldNo ?? undefined : side === "deletions" ? lineNumber : undefined,
+			newLine: row ? row.newNo ?? undefined : side === "additions" ? lineNumber : undefined,
+			lineKind: row?.kind,
+			lineText: row?.text,
+			rowIndex: row ? rowIndex : undefined,
 			scope,
 			surface: "focused",
 			workspaceVersion: detail.workspaceVersion,

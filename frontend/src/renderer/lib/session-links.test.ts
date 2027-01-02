@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
-import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, resolveSessionLink, sessionArtifactPath, sessionLink, sessionLinkForWebLink } from "./session-links";
+import { artifactLinkForPath, artifactLinkForTarget, cloudSessionWebLink, findPlainReferences, findSessionLinks, hasArtifactDirectorySegment, isAoLink, parseArtifactLink, parseSessionLink, remarkPlainReferences, resolveSessionLink, sessionArtifactPath, sessionLink, sessionLinkForWebLink } from "./session-links";
 
 describe("session links", () => {
 	it.each([
@@ -23,12 +23,19 @@ describe("session links", () => {
 		"ao://sessions/project/session/kill", "ao://sessions/%20/%20", "ao://sessions/project/%09",
 	])("rejects unsupported value %s", (url) => expect(parseSessionLink(url)).toBeUndefined());
 
-	it("maps only a listed session's exact web link to its in-app route", () => {
+	it("maps a web link to its in-app route, naming the machine or Cloud unless the session is listed", () => {
 		const url = "https://orchestrator.inc/open/session/__standalone__/s-1?host=h_1";
 		const workspaces = [{ id: "__standalone__", sessions: [{ id: "s-1", url }] }];
 		expect(sessionLinkForWebLink(url, workspaces)).toBe("ao://sessions/__standalone__/s-1");
-		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBeUndefined();
+		expect(sessionLinkForWebLink(url.replace("h_1", "h_2"), workspaces)).toBe("ao://sessions/__standalone__/s-1?host=h_2");
+		expect(sessionLinkForWebLink(cloudSessionWebLink("prj_1", "ses_1", "org_1"), workspaces)).toBe("ao://sessions/prj_1/ses_1?host=cloud");
 	});
+
+	it.each([
+		"https://orchestrator.inc/open/session/p/s", "https://orchestrator.inc/open/session/p/s?host=", "https://orchestrator.inc/open/session/p?host=cloud",
+		"https://orchestrator.inc/open/session/p/s/kill?host=cloud", "https://orchestrator.inc/open/session/p/%2Faction?host=cloud", "https://orchestrator.inc/open/session/../../x/y?host=cloud",
+		"https://orchestrator.inc.evil.example/open/session/p/s?host=cloud", "https://orchestrator.inc/open/project/p?host=cloud",
+	])("leaves %s a web link", (url) => expect(sessionLinkForWebLink(url, [])).toBeUndefined());
 
 	it("builds the Cloud web link the CLI prints", () => {
 		expect(cloudSessionWebLink("prj_1", "ses_1", "org_1")).toBe("https://orchestrator.inc/open/session/prj_1/ses_1?host=cloud&org=org_1");
@@ -94,6 +101,20 @@ describe("session links", () => {
 		]);
 		const workspaces = [{ id: "p", sessions: [{ id: "s", title: "worker", status: "terminated" }] }];
 		expect(resolveSessionLink("ao://sessions/p/s/artifacts/plan.md", workspaces)).toEqual({ projectId: "p", sessionId: "s", isTerminated: true });
+	});
+
+	it("preserves balanced parentheses in artifact filenames inside prose parentheses", () => {
+		const url = "ao://sessions/demo/worker/artifacts/samples/report(final)";
+		const plain = "ao://sessions/demo/worker/artifacts/samples/plan.md";
+		for (const [text, expected] of [
+			[`See (${url}).`, url],
+			[`See ${url}.`, url],
+			[`(${url} is ready)`, url],
+			[`See (${plain}).`, plain],
+		] as const) {
+			const start = text.indexOf("ao://");
+			expect(findSessionLinks(text)).toEqual([{ start, end: start + expected.length, text: expected }]);
+		}
 	});
 
 	it("links a path an artifact had before a rename to where it is now", () => {
@@ -181,6 +202,55 @@ describe("session links", () => {
 		]);
 		expect(found("and/or CI/CD /review /tmp 1/2")).toEqual([]);
 		expect(findPlainReferences("proj-297", sessions)[0]!.node.url).toBe("ao://sessions/proj/proj-297");
+	});
+
+	it("stops plain file references at CJK and Arabic punctuation while keeping code spans and links literal", () => {
+		const sessions = new Map([["proj-297", "proj"]]);
+		const found = (text: string) => findPlainReferences(text, sessions).map((match) => [text.slice(match.start, match.end), match.node.type]);
+		expect(found("已保存到 /workspace/src/app.ts:42，請檢查")).toEqual([["/workspace/src/app.ts:42", "inlineCode"]]);
+		expect(found("src/app.ts、確認済み")).toEqual([["src/app.ts", "inlineCode"]]);
+		expect(found("確認（src/app.ts:10:2）と「/workspace/資料/report.md」")).toEqual([
+			["src/app.ts:10:2", "inlineCode"],
+			["/workspace/資料/report.md", "inlineCode"],
+		]);
+		expect(found("تم الحفظ في /workspace/src/app.ts:42،يرجى المراجعة")).toEqual([["/workspace/src/app.ts:42", "inlineCode"]]);
+		expect(found("Saved to /workspace/src/app.ts:42. Please check.")).toEqual([["/workspace/src/app.ts:42", "inlineCode"]]);
+		expect(found("Saved to /workspace/資料/report.md. Please check.")).toEqual([["/workspace/資料/report.md", "inlineCode"]]);
+		expect(found("已保存到 /workspace/資料（最終）/report.md，請檢查")).toEqual([["/workspace/資料（最終）/report.md", "inlineCode"]]);
+		expect(found("./docs/報告書（最終）.md と /workspace/報告（1）/src/app.ts")).toEqual([
+			["./docs/報告書（最終）.md", "inlineCode"],
+			["/workspace/報告（1）/src/app.ts", "inlineCode"],
+		]);
+		expect(found("参照：./docs/README、src/app.ts:42")).toEqual([
+			["./docs/README", "inlineCode"],
+			["src/app.ts:42", "inlineCode"],
+		]);
+		expect(found("/workspace/README，請檢查 と ./Dockerfile،يرجى")).toEqual([
+			["/workspace/README", "inlineCode"],
+			["./Dockerfile", "inlineCode"],
+		]);
+		expect(found("確認（/workspace/資料（最終）/report.漢字）")).toEqual([["/workspace/資料（最終）/report.漢字", "inlineCode"]]);
+		expect(found("/workspace/v1.0（最終）/report.md と /workspace/src/app.ts（確認済み）")).toEqual([
+			["/workspace/v1.0（最終）/report.md", "inlineCode"],
+			["/workspace/src/app.ts", "inlineCode"],
+		]);
+
+		const tree = {
+			type: "paragraph",
+			children: [
+				{ type: "text", value: "已保存到 /workspace/src/app.ts:42，請檢查 " },
+				{ type: "inlineCode", value: "/workspace/a，b.md" },
+				{ type: "link", url: "/workspace/a，b.md", children: [{ type: "text", value: "src/app.ts、確認済み" }] },
+			],
+		};
+		remarkPlainReferences(sessions)(tree);
+		expect(tree.children).toEqual([
+			{ type: "text", value: "已保存到 " },
+			{ type: "inlineCode", value: "/workspace/src/app.ts:42" },
+			{ type: "text", value: "，請檢查 " },
+			{ type: "inlineCode", value: "/workspace/a，b.md" },
+			{ type: "link", url: "/workspace/a，b.md", children: [{ type: "text", value: "src/app.ts、確認済み" }] },
+		]);
 	});
 });
 

@@ -31630,6 +31630,10 @@ components:
       type: object
     ControllersComposerDraftRequest:
       properties:
+        composerId:
+          description: Names the reporting composer. Reports without it share one
+            hold.
+          type: string
         hasDraft:
           type: boolean
       required:

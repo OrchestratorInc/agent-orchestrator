@@ -6035,6 +6035,8 @@ type SideDraftRequest struct {
 // feedback waits to go with the user's message. Repeat it while the text stays.
 type ComposerDraftRequest struct {
 	HasDraft *bool `json:"hasDraft" nullable:"false"`
+	// ComposerID names the reporting composer, so its clear leaves other composers' holds.
+	ComposerID string `json:"composerId,omitempty" description:"Names the reporting composer. Reports without it share one hold."`
 }
 
 // SideDraftResponse returns a launch-scoped side draft.
