@@ -49,7 +49,7 @@ import { useCloudOrg } from "../hooks/useCloudOrg";
 import { useCloudOrchestratorModel } from "../hooks/useCloudOrchestratorModel";
 import { useProviderConnections } from "../hooks/useProviderConnections";
 import { CLOUD_AGENT_PROVIDERS, cloudAgentInfos, cloudAgentOffered, connectedCredentialType, credentialModelScope } from "../lib/cloud-agents";
-import { CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
+import { type CloudTaskFile, CloudTaskFilesNeedChatError, CloudTaskFilesUndeliveredError, createCloudChatAgentWithFiles, createCloudChatSessionWithFiles, createCloudSession } from "../lib/cloud-session-create";
 import { uploadCloudAttachment } from "../lib/cloud-attachments";
 import { toWireAttachments } from "../lib/attachment-uploads";
 import { cloudSizeError } from "../lib/cloud-attachment-size";
@@ -471,6 +471,9 @@ export function useTaskLaunch({ projectId, hostId }: {
 						: t("newTask.cloudAttachmentsNeedChatDefault", { defaultValue: "Files can start a Cloud task only in Chat. Set the default session interface to Chat in Settings > General, or remove the files." }),
 					"CLOUD_ATTACHMENTS_NEED_CHAT");
 				}
+				if (files.some((file) => !file.data && !file.file)) {
+					throw new TaskCreateError(t("chat.draft.filesUnavailable"), "ATTACHMENTS_UNAVAILABLE");
+				}
 				const errors = files.flatMap((file) => {
 					const size = file.file?.size ?? base64Bytes(file.data);
 					return cloudSizeError(file.name || "attachment", size, cloudOffering.maxAttachmentBytes ?? 0, file.file) ?? [];
@@ -506,6 +509,10 @@ export function useTaskLaunch({ projectId, hostId }: {
 					: {};
 				const filing = input.folder ? { folder: input.folder } : {};
 				const orgId = cloudOrg.id;
+				const uploadFile = (sessionId: string, file: CloudTaskFile, signal: AbortSignal) =>
+					uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, {
+						name: file.name || "attachment", data: file.data, file: file.file,
+					}, { signal, account: cloudUserId });
 				let session;
 				if (isCloudStandalone) {
 					// The agent and its project come back together; its project joins
@@ -513,7 +520,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 					reportCloudSessionCreateRequested({ kind: "worker", projectId: "" });
 					const created = files.length > 0
 						? await createCloudChatAgentWithFiles(cloudClient, orgId, { ...body, interfaceMode: "chat" }, files,
-							(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data, file: file.file }, { signal, account: cloudUserId }),
+							uploadFile,
 							{ idempotencyKey: input.clientRequestId })
 						: await cloudClient.createStandaloneAgent(orgId, body, createOptions);
 					seedCreatedStandaloneAgent(queryClient, cloudBaseUrl, orgId, created.project);
@@ -522,7 +529,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 				} else if (files.length > 0) {
 					({ session } = await createCloudChatSessionWithFiles(cloudClient, orgId,
 						{ projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing, interfaceMode: "chat" }, files,
-						(sessionId, file, signal) => uploadCloudAttachment(cloudBaseUrl, orgId, sessionId, { name: file.name || "attachment", data: file.data, file: file.file }, { signal, account: cloudUserId }),
+						uploadFile,
 						{ idempotencyKey: input.clientRequestId }));
 				} else {
 					({ session } = await createCloudSession(cloudClient, orgId, { projectId: input.projectId, kind: "worker", ...body, ...naming, ...filing }, createOptions));

@@ -404,6 +404,25 @@ describe("useFileAttachments", () => {
 		expect(result.current.attachments[0]?.data).toBeTruthy();
 	});
 
+	it("keeps a disk file at the streaming limit and refuses an oversized pathless paste before reading either", async () => {
+		const picked = file("clip.mov");
+		const pasted = file("paste.png");
+		Object.defineProperty(picked, "size", { value: 150 * mb });
+		Object.defineProperty(pasted, "size", { value: 30 * mb });
+		const path = vi.spyOn(window.ao!.app, "getPathForFile").mockImplementation((item) => item === picked ? "/picked/clip.mov" : "");
+		const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
+		try {
+			const { result } = renderHook(() => useFileAttachments({ maxAttachmentBytes: 150 * mb }));
+			await act(async () => { await result.current.addFiles([picked, pasted]); });
+			expect(result.current.attachments.map((entry) => entry.file)).toEqual([picked]);
+			expect(result.current.error).toBe("paste.png is 30 MB. The limit is 25 MB.");
+			expect(read).not.toHaveBeenCalled();
+		} finally {
+			path.mockRestore();
+			read.mockRestore();
+		}
+	});
+
 	it("holds files to a smaller limit when one is given, as AO Cloud's 25 MiB", async () => {
 		const { result } = renderHook(() => useFileAttachments({ maxAttachmentBytes: 25 * mb }));
 		await act(async () => {
