@@ -84,20 +84,24 @@ describe("PDF artifact find", () => {
 		await screen.findByText("No results");
 	});
 	it.each([
-		[["规", "格"], "规格"],
-		[["人々の", "暮らし"], "人々の暮らし"],
-		[["COVID-", "19"], "COVID-19"],
-		[["2020-", "2021"], "2020-2021"],
-		[["规格"], "规格"],
-		[["人々の暮らし"], "人々の暮らし"],
-		[["COVID-19"], "COVID-19"],
-		[["2020-2021"], "2020-2021"],
-	])("matches CJK and hyphenated-number PDF wraps and same-line controls for %j", async (lines, query) => {
+		[["规", "格"], "规格", "规格"],
+		[["人々の", "暮らし"], "人々の暮らし", "人々の暮らし"],
+		[["COVID-", "19"], "COVID-19", "COVID-19"],
+		[["2020-", "2021"], "2020-2021", "2020-2021"],
+		[["コンピュー", "ター"], "コンピューター", "コンピューター"],
+		[["𠮷", "野"], "𠮷野", "𠮷野"],
+		[["か\u3099", "く"], "がく", "か\u3099く"],
+		[["COVID-", "１９"], "COVID-19", "COVID-１９"],
+		[["规格"], "规格", "规格"],
+		[["人々の暮らし"], "人々の暮らし", "人々の暮らし"],
+		[["COVID-19"], "COVID-19", "COVID-19"],
+		[["2020-2021"], "2020-2021", "2020-2021"],
+	])("matches CJK and hyphenated-number PDF wraps and same-line controls for %j", async (lines, query, expected) => {
 		render(<ArtifactFindScope identity={`wrap-${lines.join("|")}`}><WrappedPdf lines={lines} /></ArtifactFindScope>);
 		await search(query); await screen.findByText("1/1");
 		await waitFor(() => {
 			const range = (CSS.highlights.get("artifact-find-active") as unknown as Set<Range>)?.values().next().value;
-			expect(range?.toString()).toBe(query);
+			expect(range?.toString()).toBe(expected);
 		});
 	});
 	it("preserves prose line breaks and explicit whitespace around wraps", async () => {
