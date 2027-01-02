@@ -1,4 +1,4 @@
-import { hashKey, useIsMutating, useMutation, useMutationState, useQueryClient, type QueryKey } from "@tanstack/react-query";
+import { hashKey, useIsMutating, useMutation, useMutationState, useQueryClient, type QueryClient, type QueryKey } from "@tanstack/react-query";
 import { LoaderCircle } from "@/components/app-icons";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -99,30 +99,39 @@ export function useNextAgentAccount(session: WorkspaceSession, nextHarness: stri
 
 type NextAccountPick = { sessionId: string; harness: string; accountId: string };
 const nextAccountPickKey = ["pick-next-agent-account"];
+const nextAccountSaves = new WeakMap<QueryClient, Map<string, Promise<void>>>();
 
 function useNextAccountPick(sessionId: string, harness: string | undefined, save: (sessionId: string, harness: string, accountId: string) => Promise<void>) {
-	const saving = useRef(new Map<string, Promise<void>>());
-	const { mutate, reset, variables, error } = useMutation({
+	const queryClient = useQueryClient();
+	const { mutate } = useMutation({
 		mutationKey: nextAccountPickKey,
 		retry: false,
 		mutationFn: (pick: NextAccountPick) => {
+			const saves = nextAccountSaves.get(queryClient) ?? new Map<string, Promise<void>>();
+			nextAccountSaves.set(queryClient, saves);
 			const key = hashKey([pick.sessionId, pick.harness]);
 			const request = save(pick.sessionId, pick.harness, pick.accountId).finally(() => {
-				if (saving.current.get(key) === request) saving.current.delete(key);
+				if (saves.get(key) === request) saves.delete(key);
 			});
-			saving.current.set(key, request);
+			saves.set(key, request);
 			return request;
 		},
 	});
-	const pending = useMutationState({
-		filters: { mutationKey: nextAccountPickKey, exact: true, status: "pending" },
-		select: (mutation) => mutation.state.variables as NextAccountPick,
+	const picks = useMutationState({
+		filters: { mutationKey: nextAccountPickKey, exact: true },
+		select: ({ state }) => ({ ...(state.variables as NextAccountPick), status: state.status, error: state.error }),
 	});
-	const savingId = pending.findLast((pick) => pick.sessionId === sessionId && pick.harness === harness)?.accountId;
-	const mine = Boolean(harness) && variables?.sessionId === sessionId && variables.harness === harness;
+	const latest = picks.findLast((pick) => pick.sessionId === sessionId && pick.harness === harness);
 	const onPick = useCallback((accountId: string) => { if (harness) mutate({ sessionId, harness, accountId }); }, [harness, mutate, sessionId]);
-	const saved = useCallback(() => saving.current.get(hashKey([sessionId, harness])) ?? Promise.resolve(), [harness, sessionId]);
-	return { savingId, onPick, saved, error: mine && error ? error.message : "", clearError: reset };
+	const saved = useCallback(() => nextAccountSaves.get(queryClient)?.get(hashKey([sessionId, harness])) ?? Promise.resolve(), [harness, queryClient, sessionId]);
+	const clearError = useCallback(() => {
+		const cache = queryClient.getMutationCache();
+		for (const mutation of cache.findAll({ mutationKey: nextAccountPickKey, exact: true, status: "error" })) {
+			const pick = mutation.state.variables as NextAccountPick;
+			if (pick.sessionId === sessionId && pick.harness === harness) cache.remove(mutation);
+		}
+	}, [harness, queryClient, sessionId]);
+	return { savingId: latest?.status === "pending" ? latest.accountId : undefined, onPick, saved, error: latest?.error?.message ?? "", clearError };
 }
 
 function useNextAccountChoice({ savingId, onPick }: ReturnType<typeof useNextAccountPick>, ready: boolean, options: AccountChoice["options"], value?: string) {

@@ -255,8 +255,7 @@ describe("CloudSessionChatSurface", () => {
 			cloudMocks.chatProps.mockClear();
 		});
 
-		function renderSurface() {
-			const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+		function renderSurface(queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } })) {
 			return render(<QueryClientProvider client={queryClient}><CloudSessionChatSurface session={cloudSession} /></QueryClientProvider>);
 		}
 
@@ -284,11 +283,12 @@ describe("CloudSessionChatSurface", () => {
 					controlPlane === "current" && options?.agent === "claude-code" ? { agent: "claude-code", accountId: "b-1" }
 						: controlPlane === "current" && options?.agent === "cursor" ? { agent: "cursor", accountId: "c-1" }
 						: { agent: "codex", accountId: "a-1" });
-				const savePick: Record<string, () => void> = {};
-				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation((_org: string, _session: string, pick: { agent: string; accountId: string }) => new Promise((resolve) => {
-					savePick[pick.agent] = () => resolve(pick);
+				const savePick: Record<string, (error?: Error) => void> = {};
+				cloudMocks.setNextSessionAgentAccount.mockReset().mockImplementation((_org: string, _session: string, pick: { agent: string; accountId: string }) => new Promise((resolve, reject) => {
+					savePick[pick.agent] = (error) => error ? reject(error) : resolve(pick);
 				}));
-				renderSurface();
+				const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } });
+				const view = renderSurface(queryClient);
 				const picker = () => cloudMocks.chatProps.mock.lastCall?.[0].agentSwitch;
 				await waitFor(() => expect(picker()?.account?.value).toBe("a-1"));
 				act(() => picker().onPendingChange({ harness: "claude-code", model: "claude-opus-4-5", effort: "high" }));
@@ -313,7 +313,18 @@ describe("CloudSessionChatSurface", () => {
 				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "b-2", disabled: true }));
 				act(() => picker().onPendingChange({ harness: "cursor" }));
 				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "c-2", disabled: true }));
-				await act(async () => { savePick["claude-code"](); });
+				await act(async () => { savePick["claude-code"](new Error("Sign in to Claude again")); });
+				expect(screen.queryByText("Sign in to Claude again")).toBeNull();
+				act(() => picker().onPendingChange({ harness: "claude-code" }));
+				expect(await screen.findByText("Sign in to Claude again")).toBeTruthy();
+				expect(picker().pendingAccount).toMatchObject({ value: "b-1", disabled: false });
+				fireEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+				await waitFor(() => expect(screen.queryByText("Sign in to Claude again")).toBeNull());
+
+				view.unmount();
+				renderSurface(queryClient);
+				act(() => picker().onPendingChange({ harness: "cursor" }));
+				await waitFor(() => expect(picker().pendingAccount).toMatchObject({ value: "c-2", disabled: true }));
 
 				cloudMocks.startInterfaceTransition.mockClear();
 				let sent = Promise.resolve();
