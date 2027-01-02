@@ -152,13 +152,40 @@ function unwrapInterpreter(words: Word[]): string | null {
 	const interpreter = INTERPRETER_OF[programName(words[0]?.text ?? "")];
 	if (!interpreter) return null;
 	const rest = words.slice(1);
+	// "./cmd /config/app.yml" is a macOS or Linux program named cmd, not cmd.exe with "/c" attached.
+	// A drive letter ("C:/Windows/System32/cmd") still names cmd.exe.
+	const posixLauncher = /\//.test(words[0].text) && !/\.exe$/i.test(words[0].text) && !/^[A-Za-z]:/.test(words[0].text);
 	for (let i = 0; i < rest.length; i++) {
 		const word = rest[i].text;
 		if (!interpreter.option.test(word)) return null;
-		if (interpreter.command.test(word)) {
+		const attached = interpreter === INTERPRETERS.cmd && !posixLauncher && /^\/[ck]./i.test(word);
+		if (attached || interpreter.command.test(word)) {
+			if (attached && !/^\/[ck]/i.test(rest[i].raw)) return null;
 			const payload = rest.slice(i + 1);
-			if (!payload.length) return null;
-			return payload.length === 1 ? payload[0].text : payload.map((next) => next.raw).join(" ");
+			if (attached) payload.unshift({ ...rest[i], text: word.slice(2), raw: rest[i].raw.slice(2) });
+			const commandWords: Word[] = [];
+			for (let j = 0; j < payload.length; j++) {
+				// Read the operator off the raw word: a quoted target, as in >"build log.txt", marks the whole word quoted,
+				// while a quoted literal such as ">" starts with its quote and stays.
+				const redirect = /^(?:\d*|&)(?:>>?|<)/.exec(payload[j].raw);
+				if (redirect) {
+					if (redirect[0] === payload[j].raw) j++;
+					continue;
+				}
+				commandWords.push(payload[j]);
+			}
+			if (!commandWords.length) return null;
+			if (commandWords.length > 1) return commandWords.map((next) => next.raw).join(" ");
+			const [only] = commandWords;
+			// cmd does not split at ";", so a quoted path such as "C:\Tools; Utilities\watch.exe" keeps its quotes and stays
+			// one word. A quoted command string ("npm run build -- --x=a;") is still read word by word.
+			const cmdKeepsWhole =
+				interpreter === INTERPRETERS.cmd &&
+				only.quoted &&
+				only.text.includes(";") &&
+				!/[&|<>]/.test(only.text) &&
+				/^([A-Za-z]:[\\/]|\\\\|\.{1,2}[\\/])/.test(only.text);
+			return cmdKeepsWhole ? only.raw : only.text;
 		}
 		if (interpreter.takesValue?.test(word)) i++;
 	}
