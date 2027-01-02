@@ -23,7 +23,7 @@ export function ResumeAgentControl({
 	className,
 	containerClassName,
 	session,
-	hostId,
+	hostId = session.hostId,
 }: {
 	className?: string;
 	containerClassName?: string;
@@ -37,9 +37,12 @@ export function ResumeAgentControl({
 	// the control plane rather than this machine's daemon.
 	const canResumeCloud = Boolean(session.cloud) && sessionAgentExited(session);
 	const { client: cloudClient } = useCloudCp(Boolean(session.cloud));
-	const resuming = useIsMutating({ mutationKey: ["resume-agent", hostId ?? "local", session.id] }) > 0;
+	const mutationKey = session.cloud
+		? ["cloud-resume-agent", session.cloud.orgId, session.id]
+		: ["resume-agent", hostId ?? "local", session.id];
+	const resuming = useIsMutating({ mutationKey }) > 0;
 	const resume = useMutation({
-		mutationKey: ["resume-agent", hostId ?? "local", session.id],
+		mutationKey,
 		mutationFn: async () => {
 			if (usePreviewData) return;
 			if (session.cloud) {
