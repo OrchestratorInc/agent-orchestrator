@@ -13,9 +13,6 @@ import { useCloudGate } from "./useCloudGate";
 import { useCloudOrg } from "./useCloudOrg";
 import { updateAdvisoryRefreshInterval } from "./useHarnessUpdates";
 
-/** The harnesses whose release AO Cloud manages. */
-export const CLOUD_VERSIONED_HARNESSES: ReadonlySet<AgentId> = new Set<AgentId>(["claude-code", "codex", "cursor"]);
-
 function cloudHarnessVersionsQueryKey(baseUrl: string, userId: string, orgId: string) {
 	return ["cloud-harness-versions", baseUrl, userId, orgId] as const;
 }

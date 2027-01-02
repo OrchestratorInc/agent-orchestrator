@@ -343,7 +343,9 @@ describe("HarnessSettingsSection", () => {
 
 	// The CLI's login is the computer's own account: a chat on another saved
 	// account is not fixed by it, so it keeps waiting.
-	it("keeps the chat waiting when the inline sign-in is not the session's account", async () => {
+	it("keeps a filtered sign-in confirmation visible and the chat waiting when the session uses another account", async () => {
+		vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
+		vi.spyOn(apiClient, "DELETE").mockResolvedValue({ data: undefined } as never);
 		act(() => useUiStore.setState({
 			settingsModal: { scope: "global", section: "harness", focusAgentId: "codex" },
 			loginReturn: { sessionId: "s1", agentId: "codex", accountId: "saved-codex" },
@@ -369,10 +371,14 @@ describe("HarnessSettingsSection", () => {
 			await userEvent.click(await findListRow("codex"));
 			const page = await findAgentRow("codex");
 			await userEvent.click(within(page).getByRole("button", { name: "Login" }));
+			fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "cursor" } });
 			await userEvent.click(await within(page).findByRole("button", { name: "ChatGPT in browser" }));
-			expect(await within(page).findByText("Connected")).toBeInTheDocument();
+			expect(await within(page).findByText("Connected", { selector: "[data-signed-in-announcer]" })).toBeInTheDocument();
 			expect(useUiStore.getState().loginReturn?.loggedInAt).toBeUndefined();
 			expect(useUiStore.getState().settingsModal).not.toBeNull();
+			expect(await findListRow("codex")).toHaveAttribute("aria-current", "true");
+			await userEvent.click(await findListRow("cursor"));
+			expect(screen.queryByRole("button", { name: "Open Codex details" })).toBeNull();
 		} finally {
 			act(() => useUiStore.setState({ loginReturn: null, settingsModal: null }));
 		}
@@ -508,7 +514,7 @@ describe("HarnessSettingsSection", () => {
 		useHarnessAutoUpdateStore.setState({ enabled: false });
 		renderSection();
 		const toggle = await screen.findByRole("switch", { name: "Update agents automatically" });
-		expect(toggle.closest("label")?.parentElement).toContainElement(screen.getByRole("textbox", { name: "Search agents" }));
+		expect(toggle.closest("label")?.parentElement).toContainElement(screen.getByRole("searchbox", { name: "Search agents" }));
 		expect(toggle).not.toBeChecked();
 		await userEvent.click(toggle);
 		expect(toggle).toBeChecked();
@@ -543,7 +549,7 @@ describe("HarnessSettingsSection", () => {
 		listRow.focus();
 		await userEvent.keyboard("{Enter}");
 		const page = await findAgentRow("codex");
-		expect(screen.queryByRole("textbox", { name: "Search agents" })).toBeNull();
+		expect(screen.queryByRole("searchbox", { name: "Search agents" })).toBeNull();
 		expect(within(page).getByRole("tab", { name: "Account" })).toHaveAttribute("aria-selected", "true");
 		expect(within(page).getByRole("button", { name: "Update" })).toBeEnabled();
 		expect(within(page).getByText("Installed version")).toBeInTheDocument();
@@ -553,7 +559,7 @@ describe("HarnessSettingsSection", () => {
 		expect(within(page).queryByRole("button", { name: "Refresh login" })).toBeNull();
 		backToList();
 		expect(await findListRow("claude-code")).toBeInTheDocument();
-		expect(screen.getByRole("textbox", { name: "Search agents" })).toBeInTheDocument();
+		expect(screen.getByRole("searchbox", { name: "Search agents" })).toBeInTheDocument();
 	});
 
 	it("lists model metadata without a manual refresh button", async () => {
@@ -588,7 +594,7 @@ describe("HarnessSettingsSection", () => {
 		expect(within(unreported).queryByText(/Context|Inputs|Unknown/)).toBeNull();
 		expect(within(page).queryByText("Defaults for new sessions")).toBeNull();
 		// The model new Codex sessions start on, when neither the task nor the project names one.
-		expect(within(page).getByRole("button", { name: "Default model" })).toBeInTheDocument();
+		expect(within(page).getByRole("button", { name: /^Default model/ })).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: "Save defaults" })).toBeNull();
 		expect(within(list).getByText("Context (tokens): 200,000")).toBeInTheDocument();
 		expect(within(page).queryByRole("button", { name: /Refresh/ })).toBeNull();
@@ -750,7 +756,7 @@ describe("HarnessSettingsSection", () => {
 	it("saves the model new sessions start on without touching the offered models", async () => {
 		const patch = mockDefaultModel("");
 		const page = await openModels();
-		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(within(page).getByRole("button", { name: /^Default model/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
 		await waitFor(() => expect(patch).toHaveBeenLastCalledWith("/api/v1/settings/harness-defaults/{agent}",
 			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
@@ -759,7 +765,7 @@ describe("HarnessSettingsSection", () => {
 	it("drops a saved effort the newly picked default model does not offer", async () => {
 		const patch = mockDefaultModel("gpt-a", "xhigh");
 		const page = await openModels();
-		await userEvent.click(within(page).getByRole("button", { name: "Default model" }));
+		await userEvent.click(within(page).getByRole("button", { name: /^Default model/ }));
 		await userEvent.click(await screen.findByRole("menuitem", { name: /GPT B/ }));
 		await waitFor(() => expect(patch).toHaveBeenCalledWith("/api/v1/settings/harness-defaults/{agent}",
 			{ params: { path: { agent: "codex" } }, body: { defaultModel: "gpt-b", defaultEffort: "" } }));
@@ -770,7 +776,7 @@ describe("HarnessSettingsSection", () => {
 	it("marks a saved default model the catalog no longer lists", async () => {
 		mockDefaultModel("gpt-gone");
 		const page = await openModels();
-		const trigger = within(page).getByRole("button", { name: "Default model" });
+		const trigger = within(page).getByRole("button", { name: /^Default model/ });
 		await waitFor(() => expect(trigger).toHaveTextContent("gpt-gone"));
 		await userEvent.click(trigger);
 		expect(await screen.findByText("Codex doesn't list it · new sessions start on its default model")).toBeInTheDocument();
@@ -924,7 +930,8 @@ describe("HarnessSettingsSection", () => {
 		expect(window.ao!.clipboard.writeText).toHaveBeenCalledWith(expect.stringContaining("Latest version: 1.3.0"));
 	});
 
-	it("opens a failed update without a job of its own in the Account tab's update diagnostics", async () => {
+	it("opens failed update diagnostics even when search excludes the shortcut target before readiness loads", async () => {
+		vi.spyOn(Element.prototype, "clientWidth", "get").mockReturnValue(900);
 		mockInstalledOperations("npm");
 		render(
 			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -933,6 +940,8 @@ describe("HarnessSettingsSection", () => {
 				</TooltipProvider>
 			</QueryClientProvider>,
 		);
+		fireEvent.change(screen.getByRole("searchbox", { name: "Search agents" }), { target: { value: "cursor" } });
+		await waitFor(() => expect(screen.getByRole("button", { name: "Open Codex details" })).toHaveAttribute("aria-current", "true"));
 		const page = await waitFor(() => {
 			const detail = document.querySelector<HTMLElement>('div[data-agent="codex"]');
 			if (!detail) throw new Error("harness page codex has not opened");
@@ -1365,7 +1374,7 @@ describe("HarnessSettingsSection", () => {
 			await waitFor(() => expect(first).toHaveAttribute("aria-current", "true"));
 			expect(document.querySelector('div[data-agent="claude-code"]')).not.toBeNull();
 			expect(screen.queryByRole("button", { name: "All harnesses" })).toBeNull();
-			expect(screen.getByRole("textbox", { name: "Search agents" })).toBeInTheDocument();
+			expect(screen.getByRole("searchbox", { name: "Search agents" })).toBeInTheDocument();
 			await userEvent.click(await findListRow("codex"));
 			const page = await waitFor(() => document.querySelector<HTMLElement>('div[data-agent="codex"]')!);
 			expect(await within(page).findByRole("button", { name: "Update" })).toBeEnabled();
@@ -1398,10 +1407,11 @@ describe("HarnessSettingsSection", () => {
 			const body = screen.getByTestId("settings-body");
 			const row = await findListRow("codex");
 			// A search that matches nothing leaves no harness open beside the list.
-			await userEvent.type(screen.getByRole("textbox", { name: "Search agents" }), "no-such-harness");
+			await userEvent.type(screen.getByRole("searchbox", { name: "Search agents" }), "no-such-harness");
 			await waitFor(() => expect(screen.queryByRole("button", { name: /codex/i })).toBeNull());
 			expect(document.querySelector("[data-harness-detail]")).not.toBeNull();
 			expect(row.isConnected).toBe(false);
+			expect(document.querySelector("div[data-agent]")).toBeNull();
 			body.scrollTop = 200;
 			fireEvent.scroll(body);
 			expect(body.scrollTop).toBe(0);
@@ -1836,7 +1846,7 @@ describe("HarnessSettingsSection", () => {
 		try {
 			renderSection();
 			await within(await findListRow("codex")).findByRole("img", { name: "v1.3.0 available" });
-			await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+			await userEvent.click(screen.getByRole("button", { name: /^Runs on/ }));
 			await userEvent.click(screen.getByRole("menuitem", { name: "remote-1" }));
 			await waitFor(() => expect(within(document.querySelector<HTMLElement>('button[data-agent="codex"]')!).getByRole("img", { name: "v9.5.0 available" })).toBeInTheDocument());
 			const row = await findAgentRow("codex");
@@ -1860,7 +1870,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 
 		const claudeRow = await findListRow("claude-code");
-		expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("This computer");
+		expect(screen.getByRole("button", { name: /^Runs on/ })).toHaveTextContent("This computer");
 		expect(screen.queryByRole("button", { name: "Login" })).toBeNull();
 		expect(within(claudeRow).queryByText(/Cloud/)).toBeNull();
 		expect(screen.getByText("Goose")).toBeInTheDocument();
@@ -1874,7 +1884,7 @@ describe("HarnessSettingsSection", () => {
 		renderSection();
 		await screen.findByText("Goose");
 
-		await user.click(screen.getByRole("button", { name: "Runs on" }));
+		await user.click(screen.getByRole("button", { name: /^Runs on/ }));
 		await user.click(screen.getByRole("menuitem", { name: "Cloud" }));
 		// Only cloud-supported harnesses, listed like the local view.
 		expect(screen.queryByText("Goose")).toBeNull();
@@ -1912,12 +1922,12 @@ describe("HarnessSettingsSection", () => {
 		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><HarnessSettingsSection onViewChange={onViewChange} /></TooltipProvider></QueryClientProvider>);
 		await screen.findByText("Goose");
 
-		await user.click(screen.getByRole("button", { name: "Runs on" }));
+		await user.click(screen.getByRole("button", { name: /^Runs on/ }));
 		await user.click(screen.getByRole("menuitem", { name: "Cloud" }));
 		await waitFor(() => expect(screen.queryByText("Goose")).toBeNull());
-		expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("Cloud");
+		expect(screen.getByRole("button", { name: /^Runs on/ })).toHaveTextContent("Cloud");
 
-		await user.click(screen.getByRole("button", { name: "Runs on" }));
+		await user.click(screen.getByRole("button", { name: /^Runs on/ }));
 		await user.click(screen.getByRole("menuitem", { name: "This computer" }));
 		expect(await screen.findByText("Goose")).toBeInTheDocument();
 		expect(onViewChange.mock.calls).toEqual([["cloud"], ["local"]]);
@@ -1944,7 +1954,7 @@ describe("HarnessSettingsSection", () => {
 		cloudMocks.org = { id: "org-1" };
 		renderSection(undefined, undefined, "cloud");
 
-		expect(await screen.findByRole("button", { name: "Runs on" })).toHaveTextContent("Cloud");
+		expect(await screen.findByRole("button", { name: /^Runs on/ })).toHaveTextContent("Cloud");
 		expect(await findListRow("claude-code")).toBeInTheDocument();
 		expect(screen.queryByText("Goose")).toBeNull();
 	});
@@ -1966,7 +1976,7 @@ describe("HarnessSettingsSection", () => {
 
 		const claudeRow = await findListRow("claude-code");
 		// With no Cloud and no remote machine there is nowhere else to pick.
-		expect(screen.queryByRole("button", { name: "Runs on" })).toBeNull();
+		expect(screen.queryByRole("button", { name: /^Runs on/ })).toBeNull();
 		expect(within(claudeRow).queryByRole("button", { name: "Login" })).toBeNull();
 		expect(screen.getByText("Goose")).toBeInTheDocument();
 	});
@@ -2086,7 +2096,7 @@ describe("HarnessSettingsSection", () => {
 		expect(scrollIntoView).not.toHaveBeenCalled();
 		expect(row).toHaveAttribute("data-focus-highlighted");
 		// The page replaces the list, so its search steps aside.
-		expect(screen.queryByRole("textbox", { name: "Search agents" })).toBeNull();
+		expect(screen.queryByRole("searchbox", { name: "Search agents" })).toBeNull();
 
 		const highlightTimeout = setTimeoutSpy.mock.calls.find(([, delay]) => delay === 2_000)?.[0];
 		expect(highlightTimeout).toBeTypeOf("function");
@@ -3213,7 +3223,7 @@ describe("HarnessSettingsSection", () => {
 		});
 		const openRemote = async () => {
 			const view = renderSection();
-			await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+			await userEvent.click(screen.getByRole("button", { name: /^Runs on/ }));
 			await userEvent.click(screen.getByRole("menuitem", { name: "remote-1" }));
 			await within(await findListRow("opencode")).findByRole("img", { name: "v2 available" });
 			expect(document.querySelector('button[data-agent="opencode-v2"]')).toBeNull();

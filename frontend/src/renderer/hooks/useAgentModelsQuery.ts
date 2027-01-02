@@ -1,5 +1,5 @@
 import { apiErrorException } from "../lib/api-error-exception";
-import { queryOptions, type QueryClient } from "@tanstack/react-query";
+import { isCancelledError, queryOptions, type QueryClient } from "@tanstack/react-query";
 import type { components } from "../../api/schema";
 import { apiClient } from "../lib/api-client";
 import { foldClaudeAliasDefault } from "../lib/agent-model-choices";
@@ -155,6 +155,29 @@ export async function invalidateAgentModelCatalogs(queryClient: QueryClient, age
 			},
 		}),
 	]);
+}
+
+export async function refreshSettingsCatalog(client: QueryClient, agentId: string, hostId: string | undefined, failure: string) {
+	const options = agentModelsQueryOptions(agentId, "", hostId, true);
+	try {
+		await client.fetchQuery({
+			queryKey: [...options.queryKey, "settings-open"],
+			staleTime: 0,
+			retry: false,
+			queryFn: async ({ signal }) => {
+				await client.prefetchQuery(options);
+				signal.throwIfAborted();
+				const catalog = await requestAgentModels(agentId, "", "refresh", hostId, true, signal);
+				if (!signal.aborted && catalog) client.setQueryData(options.queryKey, catalog);
+				return true;
+			},
+		});
+	} catch (error) {
+		if (isCancelledError(error)) return;
+		client.setQueryData<AgentModelCatalog>(options.queryKey, (cached) => cached ? {
+			...cached, refreshError: error instanceof Error ? error.message : failure,
+		} : cached);
+	}
 }
 
 export function refreshAgentModels(agentId: string, scope: string, hostId?: string, catalogOnly = false) {

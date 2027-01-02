@@ -105,7 +105,7 @@ it("routes installer, login, readiness, terminal, and cleanup to the selected ho
 	await connectHost("http://box-a:3001");
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection hostId="box-a" /></TooltipProvider></QueryClientProvider>);
-	expect(screen.getByRole("button", { name: "Runs on" })).toHaveTextContent("Box A");
+	expect(screen.getByRole("button", { name: /^Runs on/ })).toHaveTextContent("Box A");
 	const codex = await openHarness("codex");
 	await userEvent.click(await within(codex).findByRole("button", { name: "Install" }));
 	await waitFor(() => expect(calls).toContain("POST /token-a/api/v1/agents/codex/install"));
@@ -131,6 +131,12 @@ it("routes installer, login, readiness, terminal, and cleanup to the selected ho
 	expect(screen.getByRole("alert")).toHaveTextContent("Can't reach this host");
 	expect(screen.queryByText("Codex")).not.toBeInTheDocument();
 	expect(vi.mocked(apiClient.GET).mock.calls).toHaveLength(localGetCount);
+	expect(vi.mocked(apiClient.POST).mock.calls).toHaveLength(localPostCount);
+	await act(async () => { await connectHost("http://box-a:3001"); });
+	expect(screen.getByRole("button", { name: /^Runs on/ })).toHaveTextContent("Box A");
+	const recovered = await openHarness("claude-code");
+	expect(within(recovered).getByRole("tab", { name: "Health" })).toBeInTheDocument();
+	expect(within(recovered).queryByRole("tab", { name: "Import" })).toBeNull();
 	expect(vi.mocked(apiClient.POST).mock.calls).toHaveLength(localPostCount);
 	view.unmount();
 });
@@ -167,14 +173,14 @@ it("closes a remote login terminal returned after switching away from its host",
 	await connectHost("http://box-a:3001");
 	const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
 	const view = render(<QueryClientProvider client={client}><TooltipProvider><HarnessSettingsSection /></TooltipProvider></QueryClientProvider>);
-	await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+	await userEvent.click(screen.getByRole("button", { name: /^Runs on/ }));
 	await userEvent.click(screen.getByRole("menuitem", { name: "Box A" }));
 	const claude = await openHarness("claude-code");
 	await userEvent.click(await within(claude).findByRole("button", { name: "Login" }));
 	await waitFor(() => expect(calls).toContain("POST /token-a/api/v1/agents/claude-code/auth"));
 	// Host selection lives on the harness list.
 	await userEvent.click(screen.getByRole("button", { name: "All harnesses" }));
-	await userEvent.click(screen.getByRole("button", { name: "Runs on" }));
+	await userEvent.click(screen.getByRole("button", { name: /^Runs on/ }));
 	await userEvent.click(screen.getByRole("menuitem", { name: "This computer" }));
 	await act(async () => finishAuth(Response.json({
 		agentId: "claude-code", action: "login",

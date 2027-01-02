@@ -191,7 +191,7 @@ export function AgentModelField({
 				<>
 					<div className="flex min-w-0 flex-wrap items-center gap-2">
 						<span className="text-settings-muted">{t("settings.models.autoRouteLabel")}</span>
-						<EffortPicker label={label} value={shownMode} choices={options} triggerClassName="w-fit" onChange={selectMode}
+						<EffortPicker announceSelection={role === "default"} label={label} value={shownMode} choices={options} triggerClassName="w-fit" onChange={selectMode}
 							followLabel={defaultListed ? undefined : t("settings.models.agentDefaultMode")}
 							footer={!defaultListed && selectedMode ? <OptionMenuItem onSelect={() => { onModeChange(""); onModelChange(""); }}>{t("settings.models.useAgentMode")}</OptionMenuItem> : undefined} />
 					</div>
@@ -281,6 +281,7 @@ export function AgentModelField({
 	return (
 		<>
 			<AgentModelCombobox
+				announceSelection={role === "default"}
 				key={!cloudOrgId ? "local" : fallback ? "cloud-fallback" : "cloud"}
 				hostId={hostId}
 				aria-label={label}

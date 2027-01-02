@@ -101,7 +101,7 @@ export function StandaloneDefaultSettings({ hostId }: { hostId?: string }) {
 	return <div className="flex shrink-0 flex-col gap-1 pb-3">
 		<HarnessDetailGroup title={t("settings.harness.standalone.title")}>
 			<HarnessDetailRow label={label}>
-				<RequiredAgentField id="standalone-default-agent" variant="settings-control" label={label}
+				<RequiredAgentField id="standalone-default-agent" variant="settings-control" label={`${label} · ${value.agent ? agentLabel(value.agent) : t("settings.harness.standalone.lastUsed")}`}
 					placeholder={t("settings.harness.standalone.lastUsed")} noneLabel={t("settings.harness.standalone.lastUsed")}
 					agents={hostId ? agents.data?.agents.filter(isLaunchableAgent) : agents.data?.agents} hostId={hostId}
 					disabled={!settings} value={value.agent}

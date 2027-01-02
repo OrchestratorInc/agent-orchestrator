@@ -10,8 +10,7 @@ import { Button } from "../../ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../../ui/tooltip";
 import { EndpointRow } from "../AgentAccountsSection";
 import { CustomEndpointMethod, endpointHost, endpointSaved } from "./CustomEndpointMethod";
-import { HARNESS_CARD_CLASS } from "./harness-ui";
-import { AddEndpointModelForm, HarnessModelRow } from "./HarnessModelList";
+import { AddEndpointModelForm, EndpointModelActions, HarnessModelList } from "./HarnessModelList";
 
 const errorText = (cause: unknown, fallback: string) => cause instanceof Error && cause.message ? cause.message : fallback;
 
@@ -159,11 +158,11 @@ function EndpointModels({ agentId, connection, custom }: {
 			: suggestions.length && !blocked ? <p className="text-xs leading-4 text-settings-muted" data-endpoint-suggestions="">{t("settings.cloudCustomModels.suggestionsHint")}</p>
 			: null}
 		{error ? <p role="alert" className="text-xs leading-4 text-error">{error}</p> : null}
-		{models.length ? <ul className={cn(HARNESS_CARD_CLASS, "shrink-0")} aria-label={t("settings.harness.endpoint.method")}>
-			{models.map((model) => <HarnessModelRow key={model.id} agentId={agentId}
-				model={{ id: model.id, label: model.displayName || model.id, isDefault: connection.defaultModelId === model.id }}
-				endpoint={{ pending, onMakeDefault: (id) => void makeDefault(id), onRemove: (id) => void removeModel(id) }} />)}
-		</ul> : null}
+		<HarnessModelList agentId={agentId} endpoint empty={null}
+			models={models.map((model) => ({ id: model.id, label: model.displayName || model.id, isDefault: connection.defaultModelId === model.id }))}
+			actions={(model) => <EndpointModelActions agentId={agentId} model={model} pending={pending}
+				makeDefault={makeDefault} removeModel={removeModel} />}
+		/>
 		{blocked ? null : <AddEndpointModelForm value={draft} onChange={setDraft} pending={pending} canAdd={canAdd} maxLength={200} onAdd={() => void addModel()}>
 			{matches.length ? <ul className="flex flex-wrap gap-1.5" aria-label={t("settings.cloudCustomModels.suggestions")} data-endpoint-suggestion-list="">
 				{matches.map((model) => <li key={model.id}>

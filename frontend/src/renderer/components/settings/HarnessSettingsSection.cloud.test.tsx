@@ -23,12 +23,16 @@ vi.mock("./harness/harness-ui", async (importOriginal) => {
 	return { ...actual, useWideLayout: () => layout.wide };
 });
 vi.mock("../../hooks/useCloudGate", () => ({ useCloudGate: () => ({ cloudEnabled: true, localEnabled: true, client: "", loading: false }) }));
-vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ org: { id: "org-1" }, isLoading: false, error: null, ready: true }) }));
+const organization = vi.hoisted(() => ({ org: { id: "org-1" } as { id: string } | undefined, error: null as Error | null }));
+vi.mock("../../hooks/useCloudOrg", () => ({ useCloudOrg: () => ({ ...organization, isLoading: false, ready: true }) }));
 // The signed-in person's saved credentials (GET /me/providers), as the hook would return them.
-const providerConnections = vi.hoisted(() => ({ value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> }));
+const providerConnections = vi.hoisted(() => ({ error: null as Error | null, value: [] as Array<{ id: string; provider: string; label: string; validationState: string; config?: Record<string, unknown> }> | undefined }));
 vi.mock("../../hooks/useProviderConnections", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../../hooks/useProviderConnections")>();
-	return { ...actual, useProviderConnections: () => ({ data: providerConnections.value, isSuccess: true }) };
+	return { ...actual, useProviderConnections: () => {
+		const { value: data, error } = providerConnections;
+		return { data, error, isPending: !data && !error, isSuccess: !!data && !error };
+	} };
 });
 const deleteGitHubPAT = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
 const deleteUserAgentConnection = vi.hoisted(() => vi.fn(async (): Promise<void> => undefined));
@@ -144,6 +148,9 @@ describe("Cloud harness tab", () => {
 	beforeEach(async () => {
 		await appI18n.changeLanguage("en");
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [] });
+		organization.org = { id: "org-1" };
+		organization.error = null;
+		providerConnections.error = null;
 		providerConnections.value = [];
 		deleteGitHubPAT.mockClear();
 		listUserAgentModels.mockReset();
@@ -276,6 +283,107 @@ describe("Cloud harness tab", () => {
 		expect(screen.getByText("No harnesses match your search.")).toBeInTheDocument();
 	});
 
+	it("ranks ready agents in catalog order and keeps a login visible during search", async () => {
+		layout.wide = true;
+		providerConnections.value = ["agy", "codex"].map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" }));
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const content = (search: string) => <QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search={search} /></TooltipProvider></QueryClientProvider>;
+		const view = render(content(""));
+		expect(Array.from(document.querySelectorAll<HTMLElement>("button[data-agent]"), (row) => row.dataset.agent)).toEqual(["codex", "agy", "claude-code", "opencode", "cursor"]);
+		await userEvent.click(screen.getByRole("button", { name: "Log in again" }));
+		view.rerender(content(" AGY "));
+		expect(screen.getByRole("button", { name: "Log in with ChatGPT" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+		expect(await screen.findByRole("heading", { name: "AGY" })).toBeInTheDocument();
+	});
+
+	async function renderCloudPage(search = "", focusAgentId?: string) {
+		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const page = () => <QueryClientProvider client={client}><TooltipProvider><CloudHarnessContent search={search} focusAgentId={focusAgentId} /></TooltipProvider></QueryClientProvider>;
+		const view = render(page());
+		return () => view.rerender(page());
+	}
+
+	it("opens the requested Cloud harness even when the retained search excludes it", async () => {
+		layout.wide = true;
+		await renderCloudPage("agy", "codex");
+		expect(await screen.findByRole("heading", { name: "Codex" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Login" })).toHaveFocus();
+	});
+
+	it("opens a shortcut when Cloud confirms the harness is offered after the first selection", async () => {
+		layout.wide = true;
+		const refresh = await renderCloudPage("agy", "grok");
+		expect(screen.queryByRole("button", { name: "Open Grok details" })).toBeNull();
+		offering.me = { chatHarnesses: ["grok"], agentAccounts: false };
+		refresh();
+		expect(await screen.findByRole("heading", { name: "Grok" })).toBeInTheDocument();
+	});
+
+	it("shows only the Cloud load error for missing data", async () => {
+		organization.org = undefined;
+		organization.error = new Error("Organization unavailable");
+		const refresh = await renderCloudPage();
+		expect(screen.getByRole("alert")).toHaveTextContent("Organization unavailable");
+		organization.org = { id: "org-1" };
+		providerConnections.value = undefined;
+		providerConnections.error = new Error("Connections unavailable");
+		refresh();
+		expect(screen.getByRole("alert")).toHaveTextContent("Connections unavailable");
+	});
+
+	it("keeps an open login mounted when Cloud refreshes fail with cached data", async () => {
+		const refresh = await renderCloudPage();
+		await openHarness("codex");
+		await userEvent.click(screen.getByRole("button", { name: "Login" }));
+		const login = screen.getByRole("button", { name: "Log in with ChatGPT" });
+		organization.error = new Error("Refresh failed");
+		refresh();
+		expect(login).toBeInTheDocument();
+		providerConnections.error = new Error("Connections refresh failed");
+		refresh();
+		expect(login).toBeInTheDocument();
+	});
+
+	it("keeps the active agent and tab while a replacement login reloads Cloud connections", async () => {
+		layout.wide = true;
+		providerConnections.value = ["codex", "agy"].map((provider) => ({ id: provider, provider, label: "default", validationState: "valid" }));
+		const refresh = await renderCloudPage();
+		await openHarness("agy");
+		await userEvent.click(screen.getByRole("tab", { name: "Models" }));
+		expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+		const saved = providerConnections.value;
+		providerConnections.value = undefined;
+		refresh();
+		expect(screen.queryByRole("tablist")).toBeNull();
+		providerConnections.value = saved;
+		refresh();
+		expect(screen.getByRole("heading", { name: "AGY" })).toBeInTheDocument();
+		expect(screen.getByRole("tab", { name: "Models" })).toHaveAttribute("aria-selected", "true");
+	});
+
+	it("ignores a late Cloud catalog after the default connection changes", async () => {
+		const { CloudHarnessModelsPanel } = await import("./harness/CloudHarnessModelsPanel");
+		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+		const panel = (id: string) => {
+			providerConnections.value = [{ id, provider: "codex", label: "default", validationState: "valid" }];
+			return <QueryClientProvider client={client}><CloudHarnessModelsPanel agentId="codex" orgId="org-1" connected onOpenAccount={() => undefined} /></QueryClientProvider>;
+		};
+		let finish!: (value: unknown) => void;
+		listUserAgentModels.mockReturnValueOnce(new Promise((resolve) => { finish = resolve; }))
+			.mockResolvedValueOnce({ source: "worker", models: [{ id: "current", displayName: "Current model" }] });
+		const view = render(panel("old"));
+		await screen.findByRole("status");
+		view.rerender(panel("new"));
+		await screen.findByText("Current model");
+		finish({ source: "worker", models: [{ id: "old", displayName: "Previous model" }] });
+		await waitFor(() => expect(client.isFetching({ queryKey: ["cloud-agent-models"] })).toBe(0));
+		expect(screen.getByText("Current model")).toBeInTheDocument();
+		expect(screen.queryByText("Previous model")).toBeNull();
+	});
+
 	it("still lets a person remove a GitHub token they saved before, and offers nothing to save one", async () => {
 		// A token saved before the GitHub App, still marked valid: the control plane keeps it
 		// and can use it, so it must stay removable even though nothing saves one now.
@@ -366,7 +474,7 @@ describe("Cloud harness tab", () => {
 		expect(listUserAgentModels).toHaveBeenCalledWith("org-1", "opencode", expect.anything());
 	});
 
-	it("shows Cloud's version in an Installation card, only for a harness whose release Cloud manages", async () => {
+	it("shows the version Cloud reports and identifies included tools without guessing a version", async () => {
 		cloud.value = cloudHarnessVersions({ editable: true, agents: [cloudHarnessEntry("codex", { current: "0.172.0", editable: true })] });
 		const { CloudHarnessContent } = await import("./harness/CloudHarnessContent");
 		const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -377,14 +485,16 @@ describe("Cloud harness tab", () => {
 		expect(within(codex).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
 		expect(within(codex).getByText("Installed version")).toBeInTheDocument();
 		expect(within(codex).getByText("v0.172.0")).toBeInTheDocument();
-		// Claude Code's release is Cloud's to manage, so a missing version is worth saying.
+		for (const agent of ["agy", "opencode"]) {
+			fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
+			const page = await openHarness(agent);
+			expect(within(page).getByRole("heading", { name: "Installation" })).toBeInTheDocument();
+			expect(within(page).getByText("Included in Cloud")).toBeInTheDocument();
+			expect(within(page).queryByRole("button", { name: /^(Install|Update)$/ })).toBeNull();
+		}
+		cloud.value = cloudHarnessVersions(null);
 		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
 		expect(within(await openHarness("claude-code")).getByText("Version unavailable")).toBeInTheDocument();
-		// OpenCode runs whatever its image ships: no Installation card at all.
-		fireEvent.click(screen.getByRole("button", { name: "All harnesses" }));
-		const opencode = await openHarness("opencode");
-		expect(within(opencode).getByText("Not connected")).toBeInTheDocument();
-		expect(within(opencode).queryByRole("heading", { name: "Installation" })).toBeNull();
 	});
 
 	it("says Cloud's version is being checked, not unavailable, while the versions load", async () => {

@@ -208,7 +208,7 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 	</>;
 }
 
-export function EffortPicker(props: EffortMenuProps & { disabled?: boolean; label?: string; triggerClassName?: string; triggerVariant?: "secondary" | "ghost"; menuClassName?: string; footer?: ReactNode; /** Trigger text while following the default; "Effort" when omitted. */ followLabel?: string }) {
+export function EffortPicker(props: EffortMenuProps & { announceSelection?: boolean; disabled?: boolean; label?: string; triggerClassName?: string; triggerVariant?: "secondary" | "ghost"; menuClassName?: string; footer?: ReactNode; /** Trigger text while following the default; "Effort" when omitted. */ followLabel?: string }) {
 	const { t } = useTranslation();
 	const [open, setOpen] = useState(false);
 	const following = props.value === (props.defaultValue ?? "") || (!props.value && props.defaultValue === "default");
@@ -221,7 +221,7 @@ export function EffortPicker(props: EffortMenuProps & { disabled?: boolean; labe
 	});
 	if (!props.choices.some((choice) => choice.value && choice.value.toLowerCase() !== "default") && (!props.value || following)) return null;
 	return <OptionMenu open={open} onOpenChange={setOpen}>
-		<OptionMenuTrigger variant={props.triggerVariant} disabled={props.disabled} aria-label={props.label || t("settings.models.effort")} title={props.unverified ? t("settings.models.unverifiedEfforts") : undefined} className={props.triggerClassName}>
+		<OptionMenuTrigger variant={props.triggerVariant} disabled={props.disabled} aria-label={props.label && props.announceSelection ? `${props.label} · ${label}` : props.label || t("settings.models.effort")} title={props.unverified ? t("settings.models.unverifiedEfforts") : undefined} className={props.triggerClassName}>
 			<span className="min-w-0 truncate">{label}</span>
 		</OptionMenuTrigger>
 		<OptionMenuContent align="end" className={cn("w-[min(16rem,calc(100vw-2rem))]! min-w-0! max-w-[calc(100vw-2rem)]!", props.menuClassName)}><EffortMenuItems {...props} onApplied={() => { props.onApplied?.(); setOpen(false); }} />{props.footer ? <div className="mt-1 border-t border-border pt-1">{props.footer}</div> : null}</OptionMenuContent>
