@@ -5,7 +5,7 @@ import { isRefreshingCatalog } from "../hooks/useAgentModelsQuery";
 import { acceptsLocalModelID, agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../lib/agent-model-choices";
 import { namesCloudModel } from "../lib/cloud-model-catalog";
 import { agentLabel } from "../lib/agent-options";
-import { fallbackEffort } from "../lib/effort";
+import { fallbackEffort, PERSISTENT_EFFORT } from "../lib/effort";
 import { listsModelVariants } from "../lib/model-variants";
 import { AgentModelPicker, type AgentSwitchProps, type PickerSource } from "./chat/AgentSwitchPicker";
 import { NativeModePicker } from "./NativeModePicker";
@@ -31,13 +31,14 @@ export function TaskEffortPicker({
 	unverified,
 	agentId,
 	footer,
-}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; unverified?: boolean; agentId?: string; footer?: ReactNode }) {
+	persistentHint,
+}: TaskComposerEffortControl & { defaultEffort?: string; availability: EffortAvailability; unverified?: boolean; agentId?: string; footer?: ReactNode; /** What Persistent costs, where it is on a Cloud plan. */ persistentHint?: string }) {
 	return (
 		<EffortPicker
 			label={label}
 			disabled={disabled}
 			value={value.toLowerCase() === "default" ? "" : value}
-			choices={options.map((option) => ({ value: option }))}
+			choices={options.map((option) => ({ value: option, hint: option === PERSISTENT_EFFORT ? persistentHint : undefined }))}
 			defaultEffort={defaultEffort}
 			availability={availability}
 			unverified={unverified}

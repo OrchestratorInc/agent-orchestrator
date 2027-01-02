@@ -114,6 +114,15 @@ describe("useSessionInterfaceSwitch Cloud handoff", () => {
 		}));
 	});
 
+	it("leaves Codex's Persistent behind when leaving Cloud Chat", async () => {
+		mocks.status = { supported: true, targetMode: "tui" };
+		localStorage.setItem("cloud-chat-settings:org-1:session-1:codex", JSON.stringify({ model: "selected-model", reasoningEffort: "persistent" }));
+		const { result } = renderHook(() => useSessionInterfaceSwitch("session-1", { ...cloudSession, provider: "codex", mode: "chat" }, { orgId: "org-1" }));
+		act(() => result.current.onConversationWorkChange({ controllerBusy: false, hasRunningTurn: false, queuedTurnCount: 0 }));
+		requestSwitch(result.current.switchControl as SwitchControl);
+		await waitFor(() => expect(mocks.start).toHaveBeenCalledWith({ targetMode: "tui", policy: "drain", historyPolicy: "strict", model: "selected-model" }));
+	});
+
 	it("offers no switch on a chat-only orchestrator", () => {
 		const { cloud: _cloud, ...localSession } = cloudSession;
 		mocks.status = { supported: false, targetMode: "tui", reasonCode: "ORCHESTRATOR_CHAT_ONLY" };

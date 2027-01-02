@@ -7,6 +7,7 @@ import { useOfferedModels } from "../../hooks/useOfferedModels";
 import { agentModelDisplayLabel, isConcreteModelID, modelChoiceLabel } from "../../lib/agent-model-choices";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudModelVerdict, listsLocalModelsForCloud } from "../../lib/cloud-model-catalog";
+import { withoutPersistentEffort } from "../../lib/effort";
 import { cloudCatalogAsAgentCatalog, useCloudModelCatalog } from "../../hooks/useCloudModelCatalog";
 import { LOCAL_HOST } from "../../lib/hosts";
 import { TaskModelSelection, type AgentChoice } from "../TaskModelControls";
@@ -110,7 +111,7 @@ export function AgentModelField({
 	// no agent resolved yet there are no models to ask for, only an error.
 	const query = useQuery({ ...agentModelsQueryOptions(agentId, projectId, hostId), enabled: localWanted && agentId !== "" });
 	const catalog: AgentModelCatalog | undefined = cloudListed
-		? cloudCatalogAsAgentCatalog(agentId, cloudListed)
+		? cloudCatalogAsAgentCatalog(agentId, { ...cloudListed, models: withoutPersistentEffort(cloudListed.models) })
 		: localWanted ? query.data : undefined;
 	// Cloud is the field's only source (a Cloud project, and not an agent Cloud
 	// lists nothing for that this computer's list stands in for).
@@ -161,7 +162,7 @@ export function AgentModelField({
 				disabled={agentSwitch?.disabled || agentId === "" || (query.isFetching && !catalog)}
 				onModelChange={onModelChange} onModeChange={onModeChange} onEffortChange={onEffortChange} onEffortReset={onEffortReset}
 				onValidityChange={onValidityChange}
-				agentSwitch={agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }}
+				agentSwitch={{ ...(agentSwitch ?? { projectId, hostId, agents: [], onPendingChange: () => {} }), withoutPersistent: Boolean(cloudOrgId) }}
 				warning={warning}
 				onRetry={cloudGapWarning ? readCloudAgain : undefined}
 				onChoice={onChoice} onClearEffort={onClearEffort} pickerExtras={pickerExtras} onPickerOpenChange={onPickerOpenChange} mark={mark}

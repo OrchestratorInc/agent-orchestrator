@@ -113,7 +113,7 @@ vi.mock("../hooks/useProviderConnections", () => ({ useProviderConnections: () =
 vi.mock("../hooks/useCloudModelCatalog", async (importOriginal) => {
 	const actual = await importOriginal<typeof import("../hooks/useCloudModelCatalog")>();
 	const catalog = { models: [
-		{ id: "cloud-pro", displayName: "Cloud Pro", default: true, efforts: ["low", "medium", "high"], defaultEffort: "medium" },
+		{ id: "cloud-pro", displayName: "Cloud Pro", default: true, efforts: ["low", "medium", "high", "persistent"], defaultEffort: "medium" },
 		{ id: "cloud-lite", displayName: "Cloud Lite", default: false, efforts: ["low", "high"], defaultEffort: "low" },
 	] };
 	return {
@@ -1965,6 +1965,21 @@ describe("AO Cloud automations", () => {
 		await user.click(within(dialog).getByRole("button", { name: "Create automation" }));
 		await waitFor(() => expect(mocks.createCloud).toHaveBeenCalled());
 		expect(mocks.createCloud.mock.calls[0][0]).toMatchObject({ projectId: "cloud-1", harness: "claude-code", model: "cloud-lite", reasoningEffort: "high", mode: "trusted" });
+	});
+
+	it("offers no Persistent for a cloud automation, whose runs nobody is there to stop", async () => {
+		const user = userEvent.setup();
+		mocks.cloudAvailable = true;
+		renderView();
+		await openBlankCreate(user);
+		const dialog = screen.getByRole("dialog", { name: "New automation" });
+		await runOnCloud(user, dialog);
+		await chooseProject(user, dialog, "Cloud app");
+		await choose(user, dialog, "Model", /^Cloud Pro/);
+		await openPicker(user, dialog);
+		await user.click(await screen.findByRole("menuitem", { name: /^Effort/ }));
+		expect(await screen.findByRole("menuitemradio", { name: "High" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Persistent" })).not.toBeInTheDocument();
 	});
 
 	it("creates a cloud automation on the agent's default model and effort when none is picked", async () => {

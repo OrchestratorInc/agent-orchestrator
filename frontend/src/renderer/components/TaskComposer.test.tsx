@@ -177,6 +177,7 @@ import { AGENT_OPTIONS, agentLabel } from "../lib/agent-options";
 import { agentReadinessQueryKey } from "../hooks/useAgentReadinessQuery";
 import { providerConnectionsKey, providerConnectionsQueryKey } from "../hooks/useProviderConnections";
 import { cloudCustomModelsQueryKey, CUSTOM_MODEL_SESSIONS_FEATURE } from "../hooks/useCloudCustomModels";
+import { settingsQueryKey } from "../hooks/useSettings";
 import { cacheAgentModels, clearCachedAgentModels } from "../lib/agent-model-cache";
 import { useUiStore } from "../stores/ui-store";
 import { aoBridge } from "../lib/bridge";
@@ -4641,6 +4642,77 @@ describe("TaskComposer Cloud orchestrator model", () => {
 		await waitFor(() => expect(screen.getByRole("button", { name: "Model" })).toHaveTextContent("Opus"));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Low"));
 		expect(await startWithDefaults(1)).toMatchObject({ reasoningEffort: "low" });
+	});
+
+	const persistentCatalog = () => releaseCatalog([
+		{ id: "claude-opus-test", displayName: "Opus", default: true, efforts: ["low", "medium", "high", "persistent"], defaultEffort: "medium" },
+	]);
+	const startNewTasksIn = (defaultSessionMode: "chat" | "tui") => h.get.mockImplementation(async (path: string) => path === "/api/v1/settings"
+		? { data: { defaultSessionMode, chatHarnesses: ["claude-code"] } }
+		: { data: { agent: "claude-code", selectionMode: "text", models: [], allowCustom: true } });
+
+	it("starts a task on Persistent only when it is picked for that task", async () => {
+		startNewTasksIn("chat");
+		const queryClient = cloudFixture("claude-code");
+		seedSessions(queryClient, { currentReasoningEffort: "persistent" });
+		h.cloudListUserAgentModels.mockResolvedValue(persistentCatalog());
+		const { unmount } = render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const effort = await screen.findByRole("button", { name: "Effort" });
+		await waitFor(() => expect(effort).toHaveTextContent("Medium"));
+		await userEvent.click(effort);
+		const persistent = await screen.findByRole("menuitemradio", { name: "Persistent" });
+		expect(persistent).toHaveAccessibleDescription(/using your plan's session hours/);
+		await userEvent.click(persistent);
+		expect(await startWithDefaults()).toMatchObject({ reasoningEffort: "persistent" });
+		// Nor is it saved, where an older app would read it.
+		expect(savedPreference()).toEqual({ model: "", mode: "" });
+		unmount();
+
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		await waitFor(() => expect(screen.getByRole("button", { name: "Effort" })).toHaveTextContent("Medium"));
+		expect((await startWithDefaults(1)).reasoningEffort).not.toBe("persistent");
+	});
+
+	it("goes back to the remembered effort when a task with Persistent picked is to start in Terminal", async () => {
+		window.localStorage.setItem(PREFERENCES, JSON.stringify({
+			"cloud-1": { lastAgent: "claude-code", agents: { "claude-code": { model: "", mode: "", effort: "low", effortChosen: true } } },
+		}));
+		startNewTasksIn("chat");
+		const queryClient = cloudFixture("claude-code");
+		h.cloudListUserAgentModels.mockResolvedValue(persistentCatalog());
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const effort = await screen.findByRole("button", { name: "Effort" });
+		await waitFor(() => expect(effort).toHaveTextContent("Low"));
+		await userEvent.click(effort);
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Persistent" }));
+		expect(effort).toHaveTextContent("Persistent");
+
+		startNewTasksIn("tui");
+		await act(() => queryClient.invalidateQueries({ queryKey: settingsQueryKey }));
+		await waitFor(() => expect(effort).toHaveTextContent("Low"));
+		await userEvent.click(effort);
+		expect(await screen.findByRole("menuitemradio", { name: "High" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Persistent" })).not.toBeInTheDocument();
+		await userEvent.keyboard("{Escape}");
+		expect(await startWithDefaults()).toMatchObject({ interfaceMode: "tui", reasoningEffort: "low" });
+		expect(savedPreference()).toMatchObject({ effort: "low", effortChosen: true });
+	});
+
+	it("leaves Persistent out when a refused Chat task is created in the terminal instead", async () => {
+		startNewTasksIn("chat");
+		const queryClient = cloudFixture("claude-code");
+		h.cloudListUserAgentModels.mockResolvedValue(persistentCatalog());
+		h.cloudCreateSession.mockRejectedValueOnce(new CloudCpError("Start it in the terminal.", { status: 409, code: "SESSION_MODE_UNSUPPORTED" }));
+		render(<Wrap queryClient={queryClient}><TaskComposer projectId="cloud-1" onCreated={vi.fn()} /></Wrap>);
+		const effort = await screen.findByRole("button", { name: "Effort" });
+		await waitFor(() => expect(effort).toHaveTextContent("Medium"));
+		await userEvent.click(effort);
+		await userEvent.click(await screen.findByRole("menuitemradio", { name: "Persistent" }));
+		expect(await startWithDefaults()).toMatchObject({ interfaceMode: "chat", reasoningEffort: "persistent" });
+		fireEvent.click(await screen.findByRole("button", { name: "Create as Terminal UI" }));
+		await waitFor(() => expect(h.cloudCreateSession).toHaveBeenCalledTimes(2));
+		expect(h.cloudCreateSession.mock.calls[1][1]).toMatchObject({ interfaceMode: "tui" });
+		expect(h.cloudCreateSession.mock.calls[1][1]).not.toHaveProperty("reasoningEffort");
 	});
 
 	it("lets an effort saved before choices were marked give way to the orchestrator's, and apply where none is named", async () => {

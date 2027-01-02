@@ -38,7 +38,7 @@ export function TerminalAgentPickerRow({
 	const cloudSwitch = useCloudAgentSwitch(cloud ? session : undefined);
 	const showGlobalToast = useUiStore((state) => state.showGlobalToast);
 	const agentSwitch = cloud
-		? { projectId: session.workspaceId, cloudOrgId: cloud.orgId, pending, onPendingChange: setPending, agents: cloudSwitch.agents, harnessView: "cloud" as const }
+		? { projectId: session.workspaceId, cloudOrgId: cloud.orgId, pending, onPendingChange: setPending, agents: cloudSwitch.agents, harnessView: "cloud" as const, withoutPersistent: true }
 		: { projectId: session.workspaceId, hostId, pending, onPendingChange: setPending };
 	const switchPending = cloud ? cloudSwitch.switching : providerSwitch.isPending;
 	const switchNow = () => {

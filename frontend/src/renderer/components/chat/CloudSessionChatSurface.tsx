@@ -69,7 +69,7 @@ import { cloudSessionScriptsEnded, groupScriptRuns, type ScriptRun } from "../..
 import { CHAT_EVENTS_CACHE_MS, cloudChatHistoryKey, loadCloudChatHistory, loadOlderCloudChatEvents, CLOUD_CHAT_READ_BACK_PAGES, readBackToCloudChat, mergeCloudEvents, streamedCloudChatEvents, type CloudChatHistory } from "../../lib/cloud-chat-history";
 import { useSessionLinkNavigation } from "../../lib/use-session-link-navigation";
 import type { ChatDraftExcerptReference } from "../../lib/chat-drafts";
-import type { ApprovalMode, ChatConfigOption, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
+import type { ApprovalMode, ChatConfigOption, ChatModel, ChatSkill, ConversationActivity, ConversationBranchPoint, ConversationContentSummary, ConversationItem, ConversationMessage, ConversationSnapshot, SystemEventDetail, TurnSettings } from "../../types/conversation";
 import type { TerminalTarget } from "../../types/terminal";
 import { isOrchestratorSession, type SessionProvisionStep, type WorkspaceSession } from "../../types/workspace";
 import { requestWorkspaceRetry, startupRetryErrorText } from "../CloudSessionStartupError";
@@ -77,6 +77,7 @@ import { CLOUD_STARTUP_STEPS, cloudDelivery, cloudFailedStartupStep, cloudWorker
 import { scriptRunStatusText, scriptRunTitle } from "../ScriptRunPanel";
 import { agentLabel } from "../../lib/agent-options";
 import { cloudCatalogModel, cloudCatalogOffers, sameCloudModel } from "../../lib/cloud-model-catalog";
+import { PERSISTENT_EFFORT, withoutPersistentEffort } from "../../lib/effort";
 import { formatEffortLabel } from "../settings/EffortPicker";
 import { cloudModelLabel } from "../../lib/agent-model-choices";
 import { useCloudSessionAccountSwitch } from "../SessionAccountSummary";
@@ -287,6 +288,13 @@ function writeSeenNativeSettings(key: string, seen: SeenNativeSettings) {
 export function recordCloudTerminalSelection(orgId: string, sessionId: string, provider: string) {
 	const { model, reasoningEffort } = readCloudTurnSettings(`cloud-chat-settings:${orgId}:${sessionId}:${provider}`);
 	if (model) writeSeenNativeSettings(`cloud-chat-native:${orgId}:${sessionId}:${provider}`, { model, reasoningEffort, terminal: true });
+}
+
+/** The effort a turn on a listed model may ask for: Persistent only where the list offers it, as Cloud refuses it anywhere else. */
+function offeredEffort(models: readonly { id: string; default?: boolean; efforts?: string[] }[], model: string | undefined, effort: string | undefined): string | undefined {
+	if (effort !== PERSISTENT_EFFORT) return effort;
+	const listed = model ? cloudCatalogModel(models, model) : models.find((item) => item.default);
+	return listed?.efforts?.includes(PERSISTENT_EFFORT) ? effort : undefined;
 }
 
 // The project's remembered approval mode. Only "Remember for this project"
@@ -1639,7 +1647,7 @@ export function CloudSessionChatSurface({
 	if (catalogSyncRef.current.key !== settingsKey) catalogSyncRef.current = { key: settingsKey, version: 0 };
 	// The owner's choice becomes the session's, so everyone in it sees it.
 	// An older control plane refuses fastMode and lists no model with supportsFast.
-	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; supportsFast?: boolean; approvalModes?: ApprovalMode[] }[]; pendingModel?: string }>({ models: [] });
+	const listedModelsRef = useRef<{ models: readonly { id: string; description?: string; providerId?: string; default?: boolean; efforts?: string[]; supportsFast?: boolean; approvalModes?: ApprovalMode[] }[]; pendingModel?: string }>({ models: [] });
 	const [fastLeftOut, setFastLeftOut] = useState<string>();
 	// The settings Cloud took from this window, until the live state is read again.
 	const [taken, setTaken] = useState<{ live: typeof live; settings: CloudCpSessionChatSettings }>();
@@ -1987,11 +1995,13 @@ export function CloudSessionChatSurface({
 	const unavailablePick = modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		settings.model !== modelsQuery.data.model && !cloudCatalogOffers(listedModels, settings.model) ? settings.model : undefined;
 	const unavailablePickReason = unavailablePick && appI18n.t("newTask.cloudModelUnavailable", { model: unavailablePick, agent: agentLabel(session.provider) });
-	const shownSettings = useMemo<CloudTurnSettings>(() => settings.model ? settings : {
-		...settings,
-		model: pendingModel,
-		reasoningEffort: settings.reasoningEffort ?? pendingEffort,
-	}, [pendingEffort, pendingModel, settings]);
+	const sessionModel = modelsQuery.data?.model;
+	const shownSettings = useMemo<CloudTurnSettings>(() => {
+		const shown = settings.model ? settings : { ...settings, model: pendingModel, reasoningEffort: settings.reasoningEffort ?? pendingEffort };
+		// Shown as it is sent: without Persistent until a list offers it.
+		const reasoningEffort = settingsLocked ? shown.reasoningEffort : offeredEffort(listedModels, shown.model ?? sessionModel, shown.reasoningEffort);
+		return reasoningEffort === shown.reasoningEffort ? shown : { ...shown, reasoningEffort };
+	}, [listedModels, pendingEffort, pendingModel, sessionModel, settings, settingsLocked]);
 	listedModelsRef.current = { models: listedModels, pendingModel };
 	const fastModel = fastLeftOut === settingsKey && settings.fastMode && live?.canConfigure && live.chatSettings?.fastMode !== true
 		? (cloudCatalogModel(listedModels, settings.model ?? pendingModel) ?? listedModels.find((model) => model.default))
@@ -2012,6 +2022,13 @@ export function CloudSessionChatSurface({
 		});
 		return () => clearTimeout(retry);
 	}, [fastShareAttempt, fastShareKey, settingsKey, shareSettingsNow]);
+	// Cloud can stop offering Persistent; the pick goes once the session's own list says so.
+	const persistentWithdrawn = !settingsLocked && settings.reasoningEffort === PERSISTENT_EFFORT && Boolean(modelsQuery.data) &&
+		listedModels.length > 0 && !offeredEffort(listedModels, shownSettings.model ?? sessionModel, PERSISTENT_EFFORT);
+	useEffect(() => {
+		if (persistentWithdrawn) updateSettings({ ...settingsRef.current.settings, reasoningEffort: undefined });
+		// eslint-disable-next-line react-hooks/exhaustive-deps -- once per withdrawal, on the settings of that moment
+	}, [persistentWithdrawn]);
 	// Offered without an entry of its own ("opusplan" where opus is listed).
 	const unnamedPick = !unavailablePick && modelsQuery.data && !awaitingAgyCatalog && listedModels.length > 0 && settings.model &&
 		!cloudCatalogModel(listedModels, settings.model) ? settings.model : undefined;
@@ -2301,6 +2318,7 @@ export function CloudSessionChatSurface({
 			// The list may have been read again while the message waited.
 			const listed = shown && settingsRef.current.key === settingsKey ? listedModelsRef.current : { models: listedModels, pendingModel };
 			const turnModel = cloudCatalogModel(listed.models, selectedSettings.model ?? listed.pendingModel) ?? listed.models.find((model) => model.default);
+			const reasoningEffort = offeredEffort(listed.models, selectedSettings.model ?? listed.pendingModel ?? sessionModel, selectedSettings.reasoningEffort);
 			const approvalMode = picked && (effectiveApprovalMode(session.provider, picked, modelApprovalModes(sessionApprovalModes, turnModel)) ?? picked);
 			const mode = !shown ? undefined : selectedSettings.executionMode === "plan" && modelsQuery.data?.modes?.includes("plan")
 				? "read-only" : lock.settingsLocked ? undefined : cloud.permissionMode;
@@ -2309,7 +2327,7 @@ export function CloudSessionChatSurface({
 				text,
 				...(attachmentIds?.length ? { attachmentIds } : {}),
 				...(selectedSettings.model ? { model: selectedSettings.model } : {}),
-				...(selectedSettings.reasoningEffort ? { reasoningEffort: selectedSettings.reasoningEffort } : {}),
+				...(reasoningEffort ? { reasoningEffort } : {}),
 				...(selectedSettings.fastMode && turnModel?.supportsFast ? { fastMode: true } : {}),
 				...(mode ? { mode } : {}),
 				...(approvalMode && mode !== "read-only" ? { approvalMode } : {}),
@@ -3225,8 +3243,9 @@ export function CloudSessionChatSurface({
 		},
 		configOptions,
 	}), [cloud?.orgId, configOptions, filesQuery.data?.paths, session.provider, session.workspaceId]);
+	const sideModels = useMemo(() => withoutPersistentEffort<ChatModel>(models), [models]);
 	const sideChats = useIndependentSideChats(
-		session.id, models, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
+		session.id, sideModels, [], stageSideAttachments, false, Boolean(sideEnabled && sideBackend),
 		(annotation) => {
 			onSelectChat?.();
 			navigateToMessage({ ...annotation, id: crypto.randomUUID() });
@@ -3236,7 +3255,7 @@ export function CloudSessionChatSurface({
 		undefined,
 		sideBackend,
 		sideComposerOptions,
-		shownSettings,
+		shownSettings.reasoningEffort === PERSISTENT_EFFORT ? { ...shownSettings, reasoningEffort: undefined } : shownSettings,
 		sideChatShown,
 		onSideChatTabsChange,
 		Boolean(sideChatContainer && !sideChatContainer.closest('[data-tab-dock-body="sidebar"]')),

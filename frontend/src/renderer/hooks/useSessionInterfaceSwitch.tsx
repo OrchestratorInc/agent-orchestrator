@@ -32,6 +32,7 @@ import {
 	type ChatDraftBoundaryKind,
 } from "../lib/chat-draft-boundary";
 import { parseChatDraftBoundaryKinds } from "../../shared/chat-draft-risk";
+import { PERSISTENT_EFFORT } from "../lib/effort";
 import { sessionUiKey } from "../lib/hosts";
 import { agentSwitchTarget, useIsCloudSessionCreator } from "./useCloudAgentSwitch";
 import type { WorkspaceSession } from "../types/workspace";
@@ -388,7 +389,7 @@ export function useSessionInterfaceSwitch(sessionId: string, session: WorkspaceS
 			const response = await interfaceSwitch.start({
 				targetMode, policy, historyPolicy,
 				...(selected?.model ? { model: selected.model } : {}),
-				...(selected?.reasoningEffort ? { reasoningEffort: selected.reasoningEffort } : {}),
+				...(selected?.reasoningEffort && selected.reasoningEffort !== PERSISTENT_EFFORT ? { reasoningEffort: selected.reasoningEffort } : {}),
 			});
 			if (!response?.transition) setSwitchIntent((current) => current?.owner === owner ? undefined : current);
 			if (requestId !== undefined) setChatLeaveLock((current) =>

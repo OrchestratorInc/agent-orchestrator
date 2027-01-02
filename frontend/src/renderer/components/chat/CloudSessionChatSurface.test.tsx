@@ -3328,6 +3328,55 @@ describe("CloudSessionChatSurface", () => {
 		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("model");
 	});
 
+	it.each([
+		{ name: "sends Persistent while Cloud offers it", model: "codex-test", efforts: ["low", "medium", "persistent"], sent: "persistent" },
+		{ name: "stops sending a saved Persistent that Cloud no longer offers", model: "codex-test", efforts: ["low", "medium"], sent: undefined },
+		{ name: "sends Persistent picked without a model while Cloud offers it", model: undefined, efforts: ["low", "medium", "persistent"], sent: "persistent" },
+		{ name: "stops sending a Persistent picked without a model that Cloud no longer offers", model: undefined, efforts: ["low", "medium"], sent: undefined },
+	])("$name", async ({ model, efforts, sent }) => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model, reasoningEffort: "persistent" }));
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		cloudMocks.listChatModels.mockReset().mockResolvedValue({ model: "codex-test", models: [
+			{ id: "codex-test", displayName: "Codex Test", default: true, efforts, defaultEffort: "medium" },
+		] });
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "codex", runtimeConnected: true, cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().models).toHaveLength(1));
+		await waitFor(() => expect(props().snapshot.settings.reasoningEffort).toBe(sent));
+		await props().onSend("go", [], "persistent-1");
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2].reasoningEffort).toBe(sent);
+	});
+
+	it("sends a message without a saved Persistent, and shows none, until a model list offers it", async () => {
+		const key = `cloud-chat-settings:org-1:${session.id}:codex`;
+		localStorage.setItem(key, JSON.stringify({ model: "codex-test", reasoningEffort: "persistent" }));
+		cloudMocks.listChatEvents.mockReset().mockResolvedValue({ events: [], hasMore: false, nextAfter: 0 });
+		let answer!: (catalog: unknown) => void;
+		cloudMocks.listChatModels.mockReset().mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+		cloudMocks.sendSessionMessage.mockReset().mockResolvedValue({ event: {} });
+		cloudMocks.chatProps.mockClear();
+		render(
+			<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+				<CloudSessionChatSurface session={{ ...session, provider: "codex", runtimeConnected: true, cloud: { orgId: "org-1", permissionMode: "trusted" } }} />
+			</QueryClientProvider>,
+		);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(cloudMocks.listChatModels).toHaveBeenCalled());
+		expect(props().snapshot.settings.reasoningEffort).toBeUndefined();
+		await act(async () => { await props().onSend("go", [], "persistent-early"); });
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).toMatchObject({ text: "go", model: "codex-test" });
+		expect(cloudMocks.sendSessionMessage.mock.lastCall?.[2]).not.toHaveProperty("reasoningEffort");
+		// The pick waits for the list rather than being dropped.
+		await act(async () => { answer({ model: "codex-test", models: [{ id: "codex-test", displayName: "Codex Test", default: true, efforts: ["medium", "persistent"], defaultEffort: "medium" }] }); });
+		await waitFor(() => expect(props().snapshot.settings.reasoningEffort).toBe("persistent"));
+	});
+
 	it("names no model while the catalog stands in until the session's messages have loaded", async () => {
 		cloudMocks.listChatEvents.mockReset().mockReturnValue(new Promise(() => {}));
 		cloudMocks.listChatModels.mockReset().mockResolvedValue({ models: [] });
@@ -7581,6 +7630,22 @@ describe("Cloud side chats", () => {
 		expect(cloudMocks.sendSideChatMessage).toHaveBeenCalledWith("org-1", session.id, "side-1", { text: "what does main.go do?" }, { idempotencyKey: "btw-1" });
 		expect(cloudMocks.sendSessionMessage).not.toHaveBeenCalled();
 		expect(useUiStore.getState().inspectorSessions[sessionUiKey(session.id)]?.view).toBe("sideChat");
+	});
+
+	it("starts a side chat without the chat's Persistent, and offers it none", async () => {
+		localStorage.setItem(`cloud-chat-settings:org-1:${session.id}:codex`, JSON.stringify({ model: "codex-test", reasoningEffort: "persistent" }));
+		cloudMocks.listChatModels.mockResolvedValue({ model: "codex-test", models: [{ id: "codex-test", displayName: "Codex Test", default: true, efforts: ["medium", "persistent"], defaultEffort: "medium" }] });
+		cloudMocks.updateSideChat.mockReset().mockResolvedValue({ sideChat: { ...sideChat, model: "codex-test" } });
+		composerPicker.current = undefined;
+		const cloudSession = { ...session, provider: "codex", runtimeConnected: true, cloud: { orgId: "org-1", createdByUserId: "user-1", sideChats: { available: true } } } as WorkspaceSession;
+		render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><TooltipProvider><CloudSessionChatSurface session={cloudSession} sideChatContainer={document.createElement("div")} /></TooltipProvider></QueryClientProvider>);
+		const props = () => cloudMocks.chatProps.mock.lastCall?.[0];
+		await waitFor(() => expect(props().snapshot.settings.reasoningEffort).toBe("persistent"));
+		await waitFor(() => expect(props().onAddToSideChat).toBeTypeOf("function"));
+		await act(async () => { await props().onSend("/btw why?", undefined, "btw-persistent"); });
+		await waitFor(() => expect(cloudMocks.updateSideChat).toHaveBeenCalled());
+		expect(cloudMocks.updateSideChat.mock.lastCall?.[3]).toEqual({ model: "codex-test" });
+		await waitFor(() => expect(composerPicker.current?.efforts.map((choice) => choice.value)).toEqual(["medium"]));
 	});
 
 	it("sends a /btw's files and file selections with its question", async () => {

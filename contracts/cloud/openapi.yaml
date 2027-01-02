@@ -19176,7 +19176,7 @@ components:
           pattern: '^[A-Za-z0-9][A-Za-z0-9._:/-]{0,127}$'
         reasoningEffort:
           type: string
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          enum: [none, minimal, low, medium, high, xhigh, max, ultra, persistent]
         fastMode:
           type: boolean
           description: >-
@@ -19337,6 +19337,11 @@ components:
         default:
           type: boolean
         efforts:
+          description: >-
+            Reasoning levels a turn on this model may ask for. `persistent`
+            (Codex) works on one message for hours and uses the plan's session
+            hours the whole time. It is listed only to an app version, named by
+            the X-AO-Client request header, that tells the person so.
           type: array
           items:
             type: string
@@ -20814,7 +20819,7 @@ components:
             target mode); its default model when omitted.
         reasoningEffort:
           type: string
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          enum: [none, minimal, low, medium, high, xhigh, max, ultra, persistent]
           description: >-
             The effort the terminal agent starts at, as the Chat ran it. Chat
             to terminal handoff only; validated as a Chat turn's effort. With
@@ -20893,7 +20898,7 @@ components:
             control planes, which predate it; read `model` then.
         currentReasoningEffort:
           type: string
-          enum: [none, minimal, low, medium, high, xhigh, max, ultra]
+          enum: [none, minimal, low, medium, high, xhigh, max, ultra, persistent]
           description: >-
             Reasoning effort the session's turns run with now: its owner's Chat
             pick, else the effort it launched with. Omitted when that is the
@@ -23011,7 +23016,7 @@ components:
             lists custom-model-sessions.
         reasoningEffort:
           type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra, persistent]
           description: >-
             Reasoning effort the opening prompt runs with. Optional; empty uses
             the model's default.
@@ -23184,7 +23189,7 @@ components:
             lists custom-model-sessions.
         reasoningEffort:
           type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra, persistent]
           description: >-
             Reasoning effort the opening prompt runs with. Optional; empty uses
             the model's default.
@@ -24967,7 +24972,7 @@ components:
             - type: "null"
         reasoningEffort:
           type: string
-          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra]
+          enum: [default, none, minimal, low, medium, high, xhigh, max, ultra, persistent]
         fastMode:
           type: boolean
           description: >-

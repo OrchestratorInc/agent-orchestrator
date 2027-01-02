@@ -1,4 +1,4 @@
-import { fallbackEffortIndex } from "../modelEffort";
+import { fallbackEffortIndex, PERSISTENT_EFFORT } from "../modelEffort";
 import { cloudSessionModel } from "./conversation";
 import type { CloudChatModel, CloudSession } from "./types";
 
@@ -14,6 +14,11 @@ function sessionEffort(session: SessionEffort): string | undefined {
 /** The listed model a turn on `model` runs: the agent's default model when none is named. */
 function listedModel(models: readonly CloudChatModel[], model: string | undefined): CloudChatModel | undefined {
 	return models.find((item) => item.id === model) ?? (model ? undefined : models.find((item) => item.default));
+}
+
+/** A level as `model` can run it: Persistent only where its list offers it, as Cloud refuses it anywhere else. */
+export function offeredEffort(models: readonly CloudChatModel[], model: string | undefined, effort: string | undefined): string | undefined {
+	return effort === PERSISTENT_EFFORT && !listedModel(models, model)?.efforts?.includes(effort) ? undefined : effort;
 }
 
 /**
@@ -43,10 +48,11 @@ export function withSessionEffort(models: CloudChatModel[], session: SessionEffo
 export function cloudTurnSettings(models: readonly CloudChatModel[], session: SessionEffort, settings: TurnPick): TurnPick {
 	const model = settings.model ?? cloudSessionModel(session);
 	const listed = listedModel(models, model);
-	if (listed?.unavailableReason && !settings.model) return settings.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {};
+	const picked = offeredEffort(models, model, settings.reasoningEffort);
+	if (listed?.unavailableReason && !settings.model) return picked ? { reasoningEffort: picked } : {};
 	const levels = listed?.efforts?.filter((level) => level.toLowerCase() !== "default") ?? [];
-	const shown = settings.reasoningEffort
-		?? (!listed ? (model === cloudSessionModel(session) ? sessionEffort(session) : undefined)
+	const shown = picked
+		?? (!listed ? (model === cloudSessionModel(session) ? offeredEffort(models, model, sessionEffort(session)) : undefined)
 			: levels.length ? listed.defaultEffort ?? levels[fallbackEffortIndex(levels)] : undefined);
 	return {
 		...(model ? { model } : {}),

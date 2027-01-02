@@ -79,6 +79,15 @@ describe("a cloud chat turn's model and effort", () => {
 		expect(cloudTurnSettings(withSessionEffort(woken, launchedHigh, settings), launchedHigh, settings)).toEqual({ model: "haiku" });
 	});
 
+	it("carries Persistent only while the model's list offers it, else the level the gauge shows", () => {
+		const session = { model: "codex", currentModel: "codex" };
+		const codex = (efforts: string[]): CloudChatModel[] => [{ id: "codex", displayName: "Codex", default: true, efforts, defaultEffort: "medium" }];
+		const picked = { reasoningEffort: "persistent" };
+		expect(cloudTurnSettings(codex([...LEVELS, "persistent"]), session, picked)).toEqual({ model: "codex", reasoningEffort: "persistent" });
+		expect(cloudTurnSettings(codex(LEVELS), session, picked)).toEqual({ model: "codex", reasoningEffort: "medium" });
+		expect(cloudTurnSettings([], { ...session, currentReasoningEffort: "persistent" }, picked)).toEqual({ model: "codex" });
+	});
+
 	it("carries neither for a session on the agent's defaults before its models are listed", () => {
 		expect(cloudTurnSettings([], { model: "", currentModel: "" }, {})).toEqual({});
 	});

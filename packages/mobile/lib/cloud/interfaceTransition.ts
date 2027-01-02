@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { SessionInterfaceTransition } from "../chat/api";
+import { PERSISTENT_EFFORT } from "../modelEffort";
 import { mobileInterfaceTransitionIsActive, mobileInterfaceTransitionIsCancellable } from "../session/interfaceTransition";
 import type { InterfaceSwitchSettings, InterfaceTransitionBackend } from "../session/interfaceTransitionBackend";
 import { INTERFACE_HANDOFF_WAIT_MS, type InterfaceHandoff } from "../session/useInterfaceHandoff";
@@ -30,7 +31,8 @@ export function cloudInterfaceTransitionBackend(client: CloudClient, orgId: stri
 /**
  * What a switch asks Cloud. The chat's model and effort go only with a switch
  * to Terminal UI, which Cloud refuses them otherwise; an agent switch
- * (`targetHarness`) carries the new agent's, in either mode.
+ * (`targetHarness`) carries the new agent's, in either mode. The chat's
+ * Persistent does not go along to the terminal.
  */
 export function cloudTransitionInput(targetMode: "chat" | "tui", policy: "drain" | "interrupt", settings?: InterfaceSwitchSettings) {
 	const withModel = Boolean(settings?.targetHarness) || targetMode === "tui";
@@ -38,7 +40,7 @@ export function cloudTransitionInput(targetMode: "chat" | "tui", policy: "drain"
 		targetMode, policy,
 		...(settings?.targetHarness ? { targetHarness: settings.targetHarness } : {}),
 		...(withModel && settings?.model ? { model: settings.model } : {}),
-		...(withModel && settings?.reasoningEffort ? { reasoningEffort: settings.reasoningEffort } : {}),
+		...(withModel && settings?.reasoningEffort && (settings.targetHarness || settings.reasoningEffort !== PERSISTENT_EFFORT) ? { reasoningEffort: settings.reasoningEffort } : {}),
 	};
 }
 

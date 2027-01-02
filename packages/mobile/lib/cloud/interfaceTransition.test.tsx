@@ -30,6 +30,9 @@ describe("a cloud session's switch between Chat and Terminal UI", () => {
 		// Terminal UI starts on the chat's model and effort; Cloud refuses them for a switch to Chat.
 		expect(await backend.start("s1", "tui", "drain", { model: "claude-opus-5-5", reasoningEffort: "high" })).toMatchObject({ id: "t-1", phase: "requested" });
 		expect(client.startInterfaceTransition).toHaveBeenLastCalledWith("org", "s1", { targetMode: "tui", policy: "drain", model: "claude-opus-5-5", reasoningEffort: "high" });
+		// Codex's Persistent stays with the chat.
+		await backend.start("s1", "tui", "drain", { model: "gpt-x", reasoningEffort: "persistent" });
+		expect(client.startInterfaceTransition).toHaveBeenLastCalledWith("org", "s1", { targetMode: "tui", policy: "drain", model: "gpt-x" });
 		await backend.start("s1", "chat", "interrupt", { model: "claude-opus-5-5" });
 		expect(client.startInterfaceTransition).toHaveBeenLastCalledWith("org", "s1", { targetMode: "chat", policy: "interrupt" });
 		expect(await backend.acknowledgeNotice("s1", "t-1")).toBeUndefined();

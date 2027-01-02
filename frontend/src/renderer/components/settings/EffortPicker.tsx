@@ -1,6 +1,6 @@
 import type { TFunction } from "i18next";
 import { Check } from "@/components/app-icons";
-import { useRef, useState, type ReactNode } from "react";
+import { useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { cn } from "../../lib/utils";
 import { Button } from "../ui/button";
@@ -65,7 +65,7 @@ export function resolveEffortChoices(reportedEfforts: readonly string[] | undefi
 	return { choices: explicit, unverified: false };
 }
 
-export type EffortChoice = { value: string; label?: string };
+export type EffortChoice = { value: string; label?: string; /** A line under the level's name. */ hint?: string };
 export type EffortAvailability = "supported" | "unsupported" | "unknown" | "launch-unavailable";
 export type EffortMenuProps = {
 	value: string;
@@ -94,6 +94,7 @@ const EFFORT_LEVEL_KEYS = {
 	high: "settings.models.effortLevel.high",
 	xhigh: "settings.models.effortLevel.xhigh",
 	max: "settings.models.effortLevel.max",
+	persistent: "settings.models.effortLevel.persistent",
 } as const;
 
 function effortLevelKey(value: string): (typeof EFFORT_LEVEL_KEYS)[keyof typeof EFFORT_LEVEL_KEYS] | undefined {
@@ -130,6 +131,7 @@ export function effortDisplayLabel({ value, choices, followLabel, t, defaultEffo
 
 export function EffortMenuItems({ value, choices, onChange, defaultValue = "", defaultEffort, keepDefaultPick = false, availability = "supported", unverified = false, agentId, compact = false, onApplied }: EffortMenuProps) {
 	const { t } = useTranslation();
+	const hintId = useId();
 	const closeSubmenu = useCloseOptionSubmenu();
 	const [customEffort, setCustomEffort] = useState("");
 	const [customInputFocused, setCustomInputFocused] = useState(false);
@@ -154,10 +156,14 @@ export function EffortMenuItems({ value, choices, onChange, defaultValue = "", d
 		{!unavailable && levels.map((choice) => {
 			const isDefault = choice === defaultChoice;
 			const active = choice.value === value || (following && isDefault);
-			return <OptionMenuItem key={choice.value} radio active={active}
+			const label = choice.label || formatEffortLabel(choice.value, t);
+			return <OptionMenuItem key={choice.value} radio active={active} {...(choice.hint ? { "aria-label": label, "aria-describedby": hintId } : {})}
 				onPointerMove={keepInputFocus}
 				onSelect={() => onChange(isDefault && defaultValue !== null && !keepDefaultPick ? defaultValue : choice.value)} className={cn(rowSize, compact && !active ? "text-muted-foreground" : "text-foreground")}>
-				<span className="flex-1">{choice.label || formatEffortLabel(choice.value, t)}</span>
+				<span className="flex-1">
+					{label}
+					{choice.hint ? <span id={hintId} className="block text-caption leading-snug whitespace-normal text-muted-foreground">{choice.hint}</span> : null}
+				</span>
 				<Check aria-hidden="true" className={`ml-3 size-icon-xs shrink-0 ${active ? "" : "invisible"}`} />
 			</OptionMenuItem>;
 		})}

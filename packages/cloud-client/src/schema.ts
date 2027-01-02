@@ -9261,7 +9261,7 @@ export interface components {
             attachmentIds?: string[];
             model?: string;
             /** @enum {string} */
-            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
             /** @description Run the turn on the model's faster tier (Claude Code's Fast mode). Send it only for a model whose ChatModel.supportsFast is true; a control plane that predates it refuses the field. Omitted or false, the owner's turn runs at standard speed. Like the model, everyone else's turn runs with the owner's choice (SessionChatSettings), whatever they send. */
             fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];
@@ -9324,6 +9324,7 @@ export interface components {
             displayName: string;
             description?: string;
             default: boolean;
+            /** @description Reasoning levels a turn on this model may ask for. `persistent` (Codex) works on one message for hours and uses the plan's session hours the whole time. It is listed only to an app version, named by the X-AO-Client request header, that tells the person so. */
             efforts?: string[];
             defaultEffort?: string;
             /** @description Approval modes a turn on this model can run, as its provider offers them. Absent when the worker does not know; a client then offers every mode the session allows. */
@@ -10047,7 +10048,7 @@ export interface components {
              * @description The effort the terminal agent starts at, as the Chat ran it. Chat to terminal handoff only; validated as a Chat turn's effort. With targetHarness, the effort the new agent starts at.
              * @enum {string}
              */
-            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
         };
         Session: {
             /** Format: uuid */
@@ -10078,7 +10079,7 @@ export interface components {
              * @description Reasoning effort the session's turns run with now: its owner's Chat pick, else the effort it launched with. Omitted when that is the model's default.
              * @enum {string}
              */
-            currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            currentReasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
             /**
              * @description Approval mode a Chat turn sent without one runs with: the session owner's Chat pick, else the one its project's settings chose for its role when it started. Omitted when the project chose none; the session's mode then decides. An orchestrator in Orchestrator V2 always runs without approvals, whatever this says.
              * @enum {string}
@@ -11002,7 +11003,7 @@ export interface components {
              * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
              */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
             /**
              * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
              * @enum {string}
@@ -11057,7 +11058,7 @@ export interface components {
              * @description Reasoning effort the opening prompt runs with. Optional; empty uses the model's default.
              * @enum {string}
              */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
             /**
              * @description Approval mode the opening prompt's turn runs with in a session that starts in chat. Optional; empty lets the worker derive it from the session's mode, as for any turn sent without one.
              * @enum {string}
@@ -11936,7 +11937,7 @@ export interface components {
             /** @description In an answer or a session.live frame, the custom model connection the session runs on now; null when it runs on the harness's own models, and absent from a control plane without custom-model-sessions. The connection is personal, so only its owner (the session's creator) gets its ID here; for everyone else it is absent while the session runs on a connection, and Session.customModel names the connection and model. In a request it is read on its own, whatever else the request changes: absent keeps the connection the session runs on, so a model change then names one of its models, and an effort, mode or approval change keeps both; null moves to the harness's own models, with model one of them; a connection ID moves to that connection, with model one of its models. Moving an opencode session onto, between or off connections takes effect from its next turn; a claude-code or codex session answers 409 CUSTOM_MODEL_RESTART_REQUIRED, and changes model only within the connection it runs on. Send it only when the organization's offering.features (its entry in /me organizations) lists custom-model-sessions. */
             modelConnectionId?: string | null;
             /** @enum {string} */
-            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra";
+            reasoningEffort?: "default" | "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "persistent";
             /** @description Turns run on the model's faster tier (Claude Code's Fast mode), where the model offers one (ChatModel.supportsFast). Send it only when true: a control plane that predates it refuses the field. */
             fastMode?: boolean;
             mode?: components["schemas"]["SessionMode"];

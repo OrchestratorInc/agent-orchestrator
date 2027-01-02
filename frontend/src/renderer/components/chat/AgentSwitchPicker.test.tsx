@@ -231,6 +231,21 @@ describe("AgentModelPicker", () => {
 		expect(screen.getByRole("menuitemradio", { name: /^Model 109/ })).toHaveAttribute("aria-checked", "true");
 	});
 
+	it("offers no Persistent on a switch that cannot run it, such as a Cloud terminal's", async () => {
+		const user = userEvent.setup();
+		cloudModels.mockResolvedValue({ source: "worker", models: [{ id: "gpt-x", displayName: "GPT X", default: true, efforts: ["low", "high", "persistent"], defaultEffort: "high" }] });
+		render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker currentHarness="claude-code" terminal current={{ models: [], modelLabel: "Claude Code", efforts: [] }}
+					agentSwitch={{ projectId: "p", cloudOrgId: "org", withoutPersistent: true, agents: [{ id: "codex", label: "Codex" }], pending: { harness: "codex", model: "gpt-x" }, onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		await user.click(screen.getByRole("button", { name: "Agent running in this terminal" }));
+		await user.click(await screen.findByRole("menuitem", { name: /Effort.*High/ }));
+		expect(await screen.findByRole("menuitemradio", { name: "Low" })).toBeInTheDocument();
+		expect(screen.queryByRole("menuitemradio", { name: "Persistent" })).not.toBeInTheDocument();
+	});
+
 	it("keeps a terminal's menu open after a model is picked for the switch, for its Switch button", async () => {
 		const user = userEvent.setup();
 		const { onPendingChange } = open({ harness: "codex" }, true);
@@ -567,6 +582,34 @@ describe("AgentModelPicker", () => {
 		await user.click(screen.getByRole("menuitem", { name: /Effort.*High/ }));
 		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Max" }));
 		expect(JSON.parse(window.localStorage.getItem("ao.chat.lastEfforts") ?? "{}")).toEqual({ "claude-code": "max" });
+	});
+
+	it("keeps Persistent picked in a Cloud chat out of a later switch on this computer", async () => {
+		const user = userEvent.setup();
+		rememberLastEffort("codex", "low");
+		catalogOverrides.set("codex", () => ({ models: [{ id: "gpt-x", label: "GPT X", isDefault: true, efforts: ["low", "high", "persistent"], defaultEffort: "high" }] }));
+		const onPickEffort = vi.fn();
+		const cloud = render(
+			<QueryClientProvider client={new QueryClient()}>
+				<AgentModelPicker currentHarness="codex"
+					current={{ models: [{ id: "gpt-x", label: "GPT X" }], modelId: "gpt-x", modelLabel: "GPT X", efforts: [{ value: "high", label: "High" }, { value: "persistent", label: "Persistent" }], effort: "high", onPickEffort }}
+					agentSwitch={{ projectId: "p", cloudOrgId: "org", agents: [{ id: "codex", label: "Codex" }], onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		await user.click(screen.getByRole("menuitem", { name: /Effort.*High/ }));
+		fireEvent.click(await screen.findByRole("menuitemradio", { name: "Persistent" }));
+		expect(onPickEffort).toHaveBeenCalledExactlyOnceWith("persistent");
+		cloud.unmount();
+
+		const { onPendingChange } = open();
+		await user.click(screen.getByRole("button", { name: /Agent, model and reasoning effort/ }));
+		const search = screen.getByPlaceholderText("Search agents and models");
+		await user.type(search, "gpt");
+		await screen.findByRole("menuitemradio", { name: /GPT X.*Codex/ });
+		await user.clear(search);
+		await user.click(screen.getByRole("radio", { name: "Codex" }));
+		expect(onPendingChange).toHaveBeenCalledWith(expect.objectContaining({ harness: "codex", effort: "low" }));
 	});
 
 	it("starts a switch to another agent on the model and effort last picked for it", async () => {

@@ -45,7 +45,7 @@ describe("TerminalAgentPickerRow", () => {
 
 	it("switches a Cloud terminal's agent with its interface transition", async () => {
 		render(<TerminalAgentPickerRow session={{ ...session, cloud: { orgId: "org-1" } }} blocked={false} />);
-		expect(mocks.picker?.agentSwitch).toMatchObject({ cloudOrgId: "org-1", harnessView: "cloud", agents: [{ id: "codex" }, { id: "claude-code" }] });
+		expect(mocks.picker?.agentSwitch).toMatchObject({ cloudOrgId: "org-1", harnessView: "cloud", withoutPersistent: true, agents: [{ id: "codex" }, { id: "claude-code" }] });
 		act(() => mocks.picker?.agentSwitch.onPendingChange({ harness: "claude-code", model: "claude-opus-4-5" }));
 		fireEvent.click(await screen.findByRole("button", { name: "Switch" }));
 		await waitFor(() => expect(mocks.closeMenu).toHaveBeenCalled());

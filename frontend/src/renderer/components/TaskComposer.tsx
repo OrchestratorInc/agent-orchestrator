@@ -59,7 +59,7 @@ import { rememberStandaloneAgent } from "../lib/cloud-standalone-agents";
 import { cloudDefaultModel, cloudModelLabel, isConcreteModelID, isModelSelectable, modelChoiceLabel, splitClaudeModels, withoutLocalAvailability } from "../lib/agent-model-choices";
 import { collapseModelVariants, findModelVariant, listsModelVariants, pickModelVariant } from "../lib/model-variants";
 import { autoCompactKind, ToggleRow } from "./chat/AgentSwitchPicker";
-import { fallbackEffort } from "../lib/effort";
+import { fallbackEffort, PERSISTENT_EFFORT, withoutPersistentEffort } from "../lib/effort";
 import {
 	buildRankedAgentOptions,
 	listedAgentId,
@@ -1303,11 +1303,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 	// when Settings names an effort alone. A project's own effort or model wins.
 	const settingsEffortApplies = settingsDefault.effort !== "" && !projectNamesModel && !projectEffortForSelectedAgent &&
 		(settingsDefault.model ? settingsModelShown : !modelTouched);
-	const defaultEffortForSelectedAgent = settingsEffortApplies
+	const savedEffortForSelectedAgent = settingsEffortApplies
 		? settingsDefault.effort
 		: rememberedEffortIsExplicit
 		? (rememberedConfigForSelectedAgent?.effort ?? "")
 		: effortWithSelectedModel || unmarkedRememberedEffort;
+	// Persistent uses the plan's hours the whole time it works, so a Cloud task runs it only when picked for that task.
+	const defaultEffortForSelectedAgent = isCloudProject && savedEffortForSelectedAgent === PERSISTENT_EFFORT ? "" : savedEffortForSelectedAgent;
 	// The effort shown comes from Settings or what this project remembers, so a launch sends it as a choice.
 	const effortFromPreference = settingsEffortApplies || rememberedEffortIsExplicit || (!effortWithSelectedModel && unmarkedRememberedEffort !== "");
 	// A model Cloud's catalog lists takes only the levels it reports: Claude
@@ -1330,6 +1332,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 	const launchWillBeChat = isChatOnlyAgent(selectedAgent) ||
 		(!requiresTuiFallback && settings?.defaultSessionMode === "chat");
 	const effortBlockedForLaunch = effortNeedsChatLaunch && !launchWillBeChat;
+	// Cloud runs Persistent only in Chat.
+	const withoutPersistent = isCloudProject && !launchWillBeChat;
 	const selectedCatalogModel = catalogModels.find((item) => item.id === selectedModel);
 	const effortProbeModel = !isCloudProject && !effortBlockedForLaunch && modelScope === "" &&
 		(selectedAgent === "opencode" || selectedAgent === "opencode-v2") &&
@@ -1342,12 +1346,13 @@ export function useTaskLaunch({ projectId, hostId }: {
 		enabled: effortProbeModel !== "",
 	});
 	const effortCatalogModels = useMemo(() => {
+		if (withoutPersistent) return withoutPersistentEffort(catalogModels);
 		const efforts = modelEffortsQuery.data;
 		if (!efforts || effortProbeModel === "" || selectedModel !== effortProbeModel) return catalogModels;
 		return catalogModels.map((item) => item.id === effortProbeModel && item.efforts === undefined
 			? { ...item, efforts: efforts.efforts, defaultEffort: efforts.defaultEffort }
 			: item);
-	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel]);
+	}, [catalogModels, effortProbeModel, modelEffortsQuery.data, selectedModel, withoutPersistent]);
 	const resetEffortForModel = useCallback(
 		(value: string) => setEffort(effortTouched ? value : undefined),
 		[effortTouched],
@@ -1375,7 +1380,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		!effortModel ||
 		effortModel.efforts === undefined ||
 		effortModel.efforts.includes(defaultEffortForSelectedAgent);
-	const resolvedEffort = effort !== undefined
+	const resolvedEffort = effort !== undefined && !(withoutPersistent && effort === PERSISTENT_EFFORT)
 		? effort
 		: ((defaultEffortSupported ? defaultEffortForSelectedAgent : "") || cloudDefaultEffort);
 	// A refreshed Freebuff catalog can remove a rung without changing the selected model.
@@ -1627,16 +1632,18 @@ export function useTaskLaunch({ projectId, hostId }: {
 		}
 		// A level the user picked, as the task sends it; one the task does not
 		// send as picked (its model lacks it, or it is the default) is not kept.
-		const effortChosen = effortTouched
+		// Persistent is for this task alone, so what was remembered before it stays.
+		const effortPicked = effortTouched && effort !== PERSISTENT_EFFORT;
+		const effortChosen = effortPicked
 			? requestedEffort !== undefined && requestedEffort === (effort ?? "")
 			: rememberedEffortIsExplicit;
-		const keptEffort = effortTouched ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
+		const keptEffort = effortPicked ? requestedEffort : rememberedConfigForSelectedAgent?.effort;
 		return {
 			model: selectedModel && modelChosen ? requestedModel ?? "" : "",
 			mode: selectedMode && modelChosen ? requestedModel ?? "" : "",
 			...(effortChosen && keptEffort !== undefined
 				? { effort: keptEffort, effortChosen: true as const }
-				: !effortTouched && unmarkedRememberedEffort !== "" ? { effort: unmarkedRememberedEffort } : {}),
+				: !effortPicked && unmarkedRememberedEffort !== "" ? { effort: unmarkedRememberedEffort } : {}),
 		};
 	};
 
@@ -1711,6 +1718,8 @@ export function useTaskLaunch({ projectId, hostId }: {
 				taskPreparation: submittedPreparation || undefined,
 				...(folder && !isCloudStandalone ? { folder } : {}),
 			};
+			// Create as Terminal UI, or a retry after the default interface changed, can carry one picked for Chat.
+			if (isCloudProject && request.mode === "tui" && request.effort === PERSISTENT_EFFORT) delete request.effort;
 			// The endpoint of the agent this task starts. A replay repeats the one
 			// it ran on, or none, whatever endpoint the agent has now.
 			const taskEndpointId = replay ? replay.modelConnectionId
@@ -2243,6 +2252,7 @@ export function useTaskLaunch({ projectId, hostId }: {
 		switchAgent,
 		renderAgentControl: (control: TaskComposerAgentControl) => <DesktopAgentControl {...control} hostId={hostId} manageView={isCloudProject ? "cloud" : "local"} />,
 		renderEffortControl: (control: TaskComposerEffortControl) => <TaskEffortPicker {...control} value={control.value || cloudDefaultEffort} defaultEffort={cursorChoice ? undefined : inheritedEffort || effortModel?.defaultEffort} availability={cursorChoice ? "supported" : effortAvailability} unverified={cursorChoice ? false : unverifiedEfforts} agentId={selectedAgent}
+			persistentHint={isCloudProject ? t("agentSwitch.persistentHint") : undefined}
 			footer={cursorChoice?.family.hasThinkingChoice ? <ToggleRow label={t("agentSwitch.thinking")} checked={cursorChoice.variant.thinking} onChange={(thinking) => pickCursorVariant({ thinking })} /> : undefined} />,
 		renderModelControl: (control: TaskComposerModelControl) => <TaskModelPicker {...control}
 			hostId={hostId}

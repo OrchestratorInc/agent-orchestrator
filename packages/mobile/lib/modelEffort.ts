@@ -21,6 +21,9 @@ const EFFORT_LEVEL_LABELS: Readonly<Record<string, string>> = {
 	max: "Max",
 };
 
+/** Codex's level that works on one message for hours: sent only for a model whose list offers it. */
+export const PERSISTENT_EFFORT = "persistent";
+
 /**
  * The top level some agents have past Max, such as Codex's and Hermes'
  * "ultra": drawn in the Ultracode gradient, as desktop draws it

@@ -21,6 +21,7 @@ import { agentLabel, otherOpenCode } from "../../lib/agent-options";
 import { unknownAgentReadiness, withOneOpenCode, type AgentInfo } from "../../lib/agent-select-options";
 import { chatSwitchTargets, TERMINAL_ONE_SHOT_TARGETS, TERMINAL_SWITCH_TARGETS } from "../../lib/agent-switch-targets";
 import { normalizeModelSearch } from "../../lib/model-search";
+import { PERSISTENT_EFFORT, withoutPersistentEffort } from "../../lib/effort";
 import { rememberLastEffort, rememberLastModel, useLastEfforts, useLastModels } from "../../lib/last-models";
 import {
 	collapseModelVariants,
@@ -151,6 +152,8 @@ export interface AgentSwitchProps {
 	agents?: Array<{ id: string; label: string; unavailable?: string }>;
 	/** A side chat's picks are its own: they are not remembered for later agent switches. */
 	sideChat?: boolean;
+	/** What this picks for, such as an automation, a review or a Cloud terminal, never runs Codex's Persistent effort. */
+	withoutPersistent?: boolean;
 	/** Names a picker outside the composer, which leaves the composer's shortcut, usage counts and remembered picks alone. */
 	label?: string;
 	/** Which agents settings "Manage agents" opens: a Cloud session's are the Cloud ones. */
@@ -437,19 +440,19 @@ export function AgentModelPicker({
 		queries: others.map((agent) => ({ ...catalogOptions(agent.id), enabled: open })),
 	});
 	// A pending agent offers the models its own session will, so the catalog is narrowed to match.
-	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => otherAgentSource(
-		harness,
-		offeredCatalogModels(
+	const otherSource = (harness: string, held?: PendingAgentSwitch, onPick: (next: PendingAgentSwitch) => void = onPendingChange) => {
+		const offered = offeredCatalogModels(
 			catalogs[others.findIndex((agent) => agent.id === harness)]?.data,
 			hostSettings?.harnessDefaults?.[harness]?.disabledModels,
 			[held?.model],
-		),
-		held, onPick, t,
-	);
+		);
+		return otherAgentSource(harness, agentSwitch.withoutPersistent && offered ? withoutPersistentEffort(offered) : offered, held, onPick, t);
+	};
 	// The effort last picked for the agent, where the switch's model offers it. Its other settings stay.
 	const withRememberedEffort = (held: PendingAgentSwitch): PendingAgentSwitch => {
 		const picked = { next: held };
-		const effort = lastEfforts[held.harness];
+		const remembered = lastEfforts[held.harness];
+		const effort = agentSwitch.cloudOrgId && remembered === PERSISTENT_EFFORT ? undefined : remembered;
 		const source = otherSource(held.harness, held, (next) => { picked.next = next; });
 		if (effort && effort !== source.effort && source.efforts.some((choice) => choice.value === effort)) source.onPickEffort?.(effort);
 		return picked.next;
@@ -693,7 +696,8 @@ export function AgentModelPicker({
 									onSelect={() => {
 										markModelPick();
 										// Remembered in every chat, so a switch to this agent starts at it next time.
-										if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label) rememberLastEffort(shownHarness, choice.value);
+										// Not Cloud's Persistent: chats on this computer read the same picks.
+										if (source.onPickEffort && !agentSwitch.sideChat && !agentSwitch.label && !(agentSwitch.cloudOrgId && choice.value === PERSISTENT_EFFORT)) rememberLastEffort(shownHarness, choice.value);
 										if (choice.value !== source.effort) source.onPickEffort?.(choice.value);
 									}}
 									className="text-xs text-foreground"
@@ -735,6 +739,9 @@ export function AgentModelPicker({
 			<OptionMenuSub key="effort" closeOnSelect>
 				<OptionMenuSubTrigger disabled className="opacity-50" label={t("agentSwitch.effort")} value={t("agentSwitch.defaultModel")} />
 			</OptionMenuSub>
+		) : null,
+		settable && agentSwitch.cloudOrgId && source.effort === PERSISTENT_EFFORT ? (
+			<p key="persistent" role="note" className="px-2 pb-1 text-caption leading-snug text-muted-foreground">{t("agentSwitch.persistentHint")}</p>
 		) : null,
 	].filter(Boolean);
 	// The pending agent's auto-compact, else the running one's; a pending switch hides the running agent's extras.
