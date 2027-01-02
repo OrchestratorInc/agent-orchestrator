@@ -150,6 +150,36 @@ describe("FileMediaPreview", () => {
 		fetchFile.mockRestore();
 	});
 
+	it("keeps the reading position in a PDF when the pane is resized", async () => {
+		vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array([37, 80, 68, 70]))));
+		let resizeTo = (_width: number) => {};
+		vi.stubGlobal("ResizeObserver", class {
+			constructor(callback: ResizeObserverCallback) {
+				resizeTo = (width) => callback([{ contentRect: { width, height: 500 } } as ResizeObserverEntry], this as unknown as ResizeObserver);
+			}
+			observe() {
+				resizeTo(600);
+			}
+			disconnect() {}
+		});
+		const page = {
+			getViewport: ({ scale }: { scale: number }) => ({ width: 600 * scale, height: 800 * scale }),
+			render: () => ({ promise: Promise.resolve(), cancel: () => {} }),
+			streamTextContent: () => null,
+			cleanup: () => true,
+		};
+		vi.mocked(getDocument).mockReturnValueOnce({ promise: Promise.resolve({ numPages: 10, getPage: async () => page }), destroy: async () => {} } as unknown as ReturnType<typeof getDocument>);
+		render(<FileMediaPreview kind="pdf" path="report.pdf" sessionId="session-1" source={{ kind: "workspace" }} version={1} />);
+		await waitFor(() => expect(document.querySelectorAll("[data-page-number]")).toHaveLength(10));
+
+		const pane = screen.getByRole("document", { name: "report.pdf" });
+		const quarterIntoPageSix = (pageHeight: number) => 12 + 5 * (pageHeight + 12) + pageHeight / 4;
+		pane.scrollTop = quarterIntoPageSix(800);
+		resizeTo(300);
+		await waitFor(() => expect(document.querySelector("[data-page-number]")).toHaveStyle({ height: "400px" }));
+		expect(pane.scrollTop).toBe(quarterIntoPageSix(400));
+	});
+
 	it("reads a cloud PDF through the main process and asks for a fresh link when it fails", async () => {
 		const fetchFile = vi.spyOn(aoBridge.cloudArtifact, "fetch").mockRejectedValue(new Error("Artifact request failed (403)"));
 		const browserFetch = vi.fn();
