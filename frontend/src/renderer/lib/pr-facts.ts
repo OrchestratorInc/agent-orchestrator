@@ -222,6 +222,9 @@ export function showPRStateEarly(client: QueryClient, url: string, state: PRStat
 	};
 }
 
+/** Whether the state shown is still waiting for the provider. */
+export const isPRStateEarly = (client: QueryClient, url: string) => stores.get(client)?.pending.has(keyOf(url)) ?? false;
+
 /** Takes the daemon's pull_request_changed frame. */
 export function applyPullRequestChanged(client: QueryClient, data: unknown) {
 	let preview: PullRequestPreview;
