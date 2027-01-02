@@ -147,6 +147,30 @@ describe("writeDoc", () => {
 		expect(written.left.size).toBe(0);
 	});
 
+	const beside = (...parts: string[]) => {
+		const { file } = open("a b\n");
+		const line = parts.map((part) => (/^\$.+\$$|^\\\(.+\)$/.test(part) ? docSchema.nodes.kept_inline!.create({ kind: "inlineMath", markdown: part }) : docSchema.text(part)));
+		return writeWhatFits(file, [docSchema.nodes.paragraph!.create(null, line)], file, known(file))!;
+	};
+
+	it.each(["5", "a", "$", "$5", "\\", "\\$", "*", "`", "[", "&"])("keeps a formula and %j right after it", (sign) => {
+		const written = beside("a ", "$x$", `${sign} b`);
+		const line = written.file.nodes[0]!;
+		expect(line.child(1).attrs.markdown).toBe("$x$");
+		expect(line.textContent).toBe(`a ${sign} b`);
+		expect(written.stands.size).toBe(0);
+	});
+
+	it.each([
+		[["a ", "$x$", "$y$", " b"], "a $x$$y$ b\n"],
+		[["a ", "$$x$$", "$y$", " b"], "a $$x$$ $y$ b\n"],
+		[["a ", "$$x$$", "$$y$$", "5"], "a $$x$$ $$y$$5\n"],
+		[["a \\$", "$x$", " b"], "a \\\\$ $x$ b\n"],
+		[["a \\", "\\(x\\)", " b"], "a \\ \\(x\\) b\n"],
+	])("keeps the formulas in %j, with a space where they would undo each other", (parts, source) => {
+		expect(beside(...parts).file.source).toBe(source);
+	});
+
 	it("adds and takes out items and blocks with the rest as it was", () => {
 		const { file } = open(page);
 		const item = (text: string) => docSchema.nodes.list_item!.create(null, docSchema.nodes.paragraph!.create(null, docSchema.text(text)));
@@ -295,7 +319,9 @@ describe("typed Markdown", () => {
 		["see [text](https://a.example/x_(y) \"T\") now", "see [text](<https://a.example/x_(y)> \"T\") now"],
 		["see https://a.example/x_y_z ok", "see https://a.example/x_y_z ok"],
 		["2*3*4 and my_var_name", "2\\*3\\*4 and my_var_name"],
-		["costs $5 and $6", "costs \\$5 and \\$6"],
+		["costs $5 and $6", "costs $5 and $6"],
+		["costs $5/$n", "costs \\$5/\\$n"],
+		["the $x$5 case", "the $x$&#53; case"],
 		["\\*not\\* it", "\\*not* it"],
 	])("reads %j as the file's parser does", (keys, markdown) => {
 		expect(typed(keys)).toBe(markdown);
