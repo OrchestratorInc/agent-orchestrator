@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // A fake of the native module that lets a test drive the recogniser's event
 // stream by hand. The provider's whole job is turning that ragged stream — several
@@ -16,6 +16,7 @@ let permissionPrompts = 0;
 let supportedLocales = ["en-US", "en-GB", "en-IN"];
 // iOS and Android segment differently, so the provider branches on platform.
 let platformOS = "android";
+let appleLanguages: string[] | undefined;
 
 vi.mock("react-native", () => ({
 	Platform: {
@@ -23,6 +24,7 @@ vi.mock("react-native", () => ({
 			return platformOS;
 		},
 	},
+	Settings: { get: (key: string) => (key === "AppleLanguages" ? appleLanguages : undefined) },
 }));
 
 function emit(event: string, payload?: unknown) {
@@ -68,7 +70,7 @@ vi.mock("expo-speech-recognition", () => ({
 	},
 }));
 
-const { createDeviceVoiceProvider, loadSupportedRecognitionLocales, resolveRecognitionLocale, setSharedDictationLanguage, voiceLevel } = await import("./deviceProvider");
+const { createDeviceVoiceProvider, voiceLevel } = await import("./deviceProvider");
 
 function harness() {
 	const onReady = vi.fn();
@@ -95,6 +97,7 @@ beforeEach(() => {
 	permissionPrompts = 0;
 	supportedLocales = ["en-US", "en-GB", "en-IN"];
 	platformOS = "android";
+	appleLanguages = undefined;
 });
 
 describe("availability and permission", () => {
@@ -586,27 +589,174 @@ describe("lifecycle", () => {
 	});
 });
 
-describe("resolveRecognitionLocale", () => {
-	it("prefers exact shared match, then same-language region, then device locale, then en-US", () => {
-		const locales = ["en-US", "en-GB", "de-DE", "it-IT"];
-		expect(resolveRecognitionLocale("it-IT", locales, "en-US")).toEqual({ locale: "it-IT", source: "shared" });
-		expect(resolveRecognitionLocale("de-AT", locales, "en-US")).toEqual({ locale: "de-DE", source: "shared-region" });
-		expect(resolveRecognitionLocale("en", ["en-AE", "en-GB", "en-US"], "en-GB")).toEqual({ locale: "en-GB", source: "shared-region" });
-		expect(resolveRecognitionLocale("ja-JP", locales, "en-GB")).toEqual({ locale: "en-GB", source: "device" });
-		expect(resolveRecognitionLocale("ja-JP", locales, "en-IN")).toEqual({ locale: "en-US", source: "device-region" });
-		expect(resolveRecognitionLocale("ja-JP", ["fr-FR"], "ko-KR")).toEqual({ locale: "en-US", source: "fallback" });
+describe("recognition language", () => {
+	const IOS_LOCALES = ["de-AT", "de-CH", "de-DE", "en-AE", "en-GB", "en-US", "it-CH", "it-IT"];
+	type Locales = { locales: string[]; installedLocales: string[] };
+	const native = async () => (await import("expo-speech-recognition")).ExpoSpeechRecognitionModule;
+
+	// The lookup's answer is kept for the process, so each test loads its own copy.
+	async function freshProvider() {
+		vi.resetModules();
+		return import("./deviceProvider");
+	}
+
+	function phoneSpeaks(locale: string) {
+		vi.spyOn(Intl, "DateTimeFormat").mockImplementation(function () {
+			return { resolvedOptions: () => ({ locale }) } as unknown as Intl.DateTimeFormat;
+		} as unknown as typeof Intl.DateTimeFormat);
+	}
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
 	});
 
-	it("passes the updated shared language to ExpoSpeechRecognitionModule.start", async () => {
-		supportedLocales = ["en-US", "it-IT"];
-		await loadSupportedRecognitionLocales();
-		setSharedDictationLanguage("it");
-		try {
-			const p = createDeviceVoiceProvider();
+	it("listens for the chosen language in its own region, and follows a change", async () => {
+		phoneSpeaks("en-US");
+		supportedLocales = IOS_LOCALES;
+		const { createDeviceVoiceProvider, setSharedDictationLanguage } = await freshProvider();
+		const p = createDeviceVoiceProvider();
+		for (const [language, lang] of [["de", "de-DE"], ["it", "it-IT"], [null, "en-US"]] as const) {
+			setSharedDictationLanguage(language);
 			await p.start(harness().cb);
-			expect(started[0]).toMatchObject({ lang: "it-IT" });
-		} finally {
-			setSharedDictationLanguage(null);
+			expect(started.at(-1)).toMatchObject({ lang });
+			expect(p.language()).toBe(lang);
+			p.abort();
 		}
+	});
+
+	it.each([
+		["a German iPhone, which tells an English-only app en-DE", ["de-DE", "en-DE"], "en-DE", "de-DE"],
+		["an Italian iPhone", ["it-IT"], "en-IT", "it-IT"],
+		["a Swiss German iPhone", ["de-CH"], "en-CH", "de-CH"],
+		["the second language of an iPhone whose first Apple lacks", ["bn-IN", "it-IT"], "en-IN", "it-IT"],
+		["the region of an iPhone in English", ["en-US"], "en-GB", "en-GB"],
+		["the English of an iPhone in a region with none of its own", ["en-GB"], "en-DE", "en-GB"],
+		["the format locale when iOS lists no languages", undefined, "en-GB", "en-GB"],
+	])("follows %s when none is chosen", async (_name, languages, format, lang) => {
+		platformOS = "ios";
+		appleLanguages = languages;
+		phoneSpeaks(format);
+		supportedLocales = IOS_LOCALES;
+		const { createDeviceVoiceProvider } = await freshProvider();
+		await createDeviceVoiceProvider().start(harness().cb);
+		expect(started[0]).toMatchObject({ lang });
+	});
+
+	it("uses the chosen language over a German iPhone's own", async () => {
+		platformOS = "ios";
+		appleLanguages = ["de-AT"];
+		phoneSpeaks("en-AT");
+		supportedLocales = IOS_LOCALES;
+		const { createDeviceVoiceProvider, setSharedDictationLanguage } = await freshProvider();
+		setSharedDictationLanguage("it");
+		await createDeviceVoiceProvider().start(harness().cb);
+		expect(started[0]).toMatchObject({ lang: "it-IT" });
+	});
+
+	it.each([
+		["the chosen language", "de", "en-US", "de-DE"],
+		["the phone's locale when none is chosen", null, "it-IT", "it-IT"],
+	])("uses %s on a phone that lists no locales", async (_name, language, phone, lang) => {
+		phoneSpeaks(phone);
+		supportedLocales = [];
+		const { createDeviceVoiceProvider, setSharedDictationLanguage } = await freshProvider();
+		setSharedDictationLanguage(language);
+		await createDeviceVoiceProvider().start(harness().cb);
+		expect(started[0]).toMatchObject({ lang });
+	});
+
+	it("uses the chosen language when the lookup fails, and asks once rather than on every recording", async () => {
+		phoneSpeaks("en-US");
+		const lookup = vi.spyOn(await native(), "getSupportedLocales").mockRejectedValue(new Error("error_14"));
+		const { createDeviceVoiceProvider, setSharedDictationLanguage } = await freshProvider();
+		setSharedDictationLanguage("de");
+		const p = createDeviceVoiceProvider();
+		await p.start(harness().cb);
+		p.abort();
+		await p.start(harness().cb);
+		expect(started).toMatchObject([{ lang: "de-DE" }, { lang: "de-DE" }]);
+		expect(lookup).toHaveBeenCalledTimes(1);
+	});
+
+	it("looks up as soon as the saved language loads, so the first recording need not wait", async () => {
+		phoneSpeaks("en-US");
+		const lookup = vi.spyOn(await native(), "getSupportedLocales");
+		const { setSharedDictationLanguage } = await freshProvider();
+		setSharedDictationLanguage(null);
+		expect(lookup).toHaveBeenCalledTimes(1);
+	});
+
+	it("waits for a lookup still under way", async () => {
+		phoneSpeaks("de-CH");
+		let answer!: (locales: Locales) => void;
+		vi.spyOn(await native(), "getSupportedLocales").mockReturnValue(new Promise<Locales>((resolve) => { answer = resolve; }));
+		const { createDeviceVoiceProvider } = await freshProvider();
+		const p = createDeviceVoiceProvider();
+		const starting = p.start(harness().cb);
+		await Promise.resolve();
+		expect(p.language()).toBeNull();
+		expect(calls.start).toBe(0);
+		answer({ locales: ["de-DE", "en-US"], installedLocales: [] });
+		await starting;
+		expect(started).toMatchObject([{ lang: "de-DE" }]);
+	});
+
+	it("stops waiting for a lookup that never answers, then keeps an answer that comes late", async () => {
+		phoneSpeaks("de-CH");
+		let answer!: (locales: Locales) => void;
+		vi.spyOn(await native(), "getSupportedLocales").mockReturnValue(new Promise<Locales>((resolve) => { answer = resolve; }));
+		const { createDeviceVoiceProvider, LOCALE_LOOKUP_TIMEOUT_MS } = await freshProvider();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const p = createDeviceVoiceProvider();
+		const starting = p.start(harness().cb);
+		await vi.advanceTimersByTimeAsync(LOCALE_LOOKUP_TIMEOUT_MS - 1);
+		expect(calls.start).toBe(0);
+		await vi.advanceTimersByTimeAsync(1);
+		await starting;
+		expect(started).toMatchObject([{ lang: "de-CH" }]);
+		p.abort();
+
+		// No second wait: with timers frozen, one would never end.
+		await p.start(harness().cb);
+		expect(calls.start).toBe(2);
+		p.abort();
+
+		answer({ locales: ["de-DE", "en-US"], installedLocales: [] });
+		await vi.advanceTimersByTimeAsync(0);
+		await p.start(harness().cb);
+		expect(started.at(-1)).toMatchObject({ lang: "de-DE" });
+	});
+
+	it("does not start a recording aborted during the wait, and starts only the latest", async () => {
+		phoneSpeaks("en-US");
+		vi.spyOn(await native(), "getSupportedLocales").mockReturnValue(new Promise<Locales>(() => {}));
+		const { createDeviceVoiceProvider, LOCALE_LOOKUP_TIMEOUT_MS } = await freshProvider();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const p = createDeviceVoiceProvider();
+		const aborted = harness();
+		const superseded = harness();
+		const latest = harness();
+		const starts = [p.start(aborted.cb)];
+		p.abort();
+		starts.push(p.start(superseded.cb), p.start(latest.cb));
+		await vi.advanceTimersByTimeAsync(LOCALE_LOOKUP_TIMEOUT_MS);
+		await Promise.all(starts);
+		expect(calls.start).toBe(1);
+		emit("start");
+		expect(latest.onReady).toHaveBeenCalledOnce();
+		expect(aborted.onReady).not.toHaveBeenCalled();
+		expect(superseded.onReady).not.toHaveBeenCalled();
+	});
+
+	it("gives the settings screen an empty list rather than hanging, and asks again next time", async () => {
+		const lookup = vi.spyOn(await native(), "getSupportedLocales").mockReturnValueOnce(new Promise<Locales>(() => {}));
+		const { loadSupportedRecognitionLocales, LOCALE_LOOKUP_TIMEOUT_MS } = await freshProvider();
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		const first = loadSupportedRecognitionLocales();
+		await vi.advanceTimersByTimeAsync(LOCALE_LOOKUP_TIMEOUT_MS);
+		await expect(first).resolves.toEqual([]);
+		lookup.mockResolvedValueOnce({ locales: ["it-IT"], installedLocales: [] });
+		await expect(loadSupportedRecognitionLocales()).resolves.toEqual(["it-IT"]);
 	});
 });

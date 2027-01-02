@@ -11,33 +11,21 @@ import {
 } from "../../lib/SettingsForm";
 import { useApp } from "../../lib/store";
 import { useTheme } from "../../lib/ThemeProvider";
-import {
-	getResolvedLocaleInfo,
-	getSharedDictationLanguage,
-	loadSupportedRecognitionLocales,
-	resolveRecognitionLocale,
-} from "../../lib/voice/deviceProvider";
+import { deviceLocales, getSharedDictationLanguage, loadSupportedRecognitionLocales } from "../../lib/voice/deviceProvider";
 import { languageName } from "../../lib/voice/languageNames";
 import {
 	saveDictationLanguage,
 	syncSharedDictationLanguage,
 	type RemoteDictationStatus,
 } from "../../lib/voice/dictationSettings";
+import { COMMON_LOCALES, resolveRecognitionLocale } from "../../lib/voice/recognitionLocale";
 
 export { RouteErrorBoundary as ErrorBoundary } from "../../lib/RouteErrorBoundary";
-
-function deviceLocale(): string {
-	try {
-		return Intl.DateTimeFormat().resolvedOptions().locale || "en-US";
-	} catch {
-		return "en-US";
-	}
-}
 
 export default function DictationSettingsScreen() {
 	const t = useTheme();
 	const { config, paired, currentHostId } = useApp();
-	const [supportedLocales, setSupportedLocales] = useState<string[]>([]);
+	const [supportedLocales, setSupportedLocales] = useState<readonly string[]>([]);
 	const [sharedLanguage, setSharedLanguage] = useState<string>(() => getSharedDictationLanguage() ?? "system");
 	const [remote, setRemote] = useState<RemoteDictationStatus | null>(null);
 	const [saving, setSaving] = useState(false);
@@ -46,14 +34,14 @@ export default function DictationSettingsScreen() {
 	useFocusEffect(
 		useCallback(() => {
 			let active = true;
-			void Promise.all([loadSupportedRecognitionLocales(), syncSharedDictationLanguage(config, currentHostId)]).then(
-				([locales, synced]) => {
-					if (!active) return;
-					setSupportedLocales(locales);
-					setSharedLanguage(synced.language ?? "system");
-					setRemote(synced.status);
-				},
-			);
+			void loadSupportedRecognitionLocales().then((locales) => {
+				if (active) setSupportedLocales(locales);
+			});
+			void syncSharedDictationLanguage(config, currentHostId).then((synced) => {
+				if (!active) return;
+				setSharedLanguage(synced.language ?? "system");
+				setRemote(synced.status);
+			});
 			return () => {
 				active = false;
 			};
@@ -61,14 +49,11 @@ export default function DictationSettingsScreen() {
 	);
 
 	const preferred = sharedLanguage === "system" ? null : sharedLanguage;
-	const resolved = useMemo(() => {
-		if (supportedLocales.length > 0) return resolveRecognitionLocale(preferred, supportedLocales, deviceLocale());
-		return getResolvedLocaleInfo() ?? { locale: "en-US", source: "fallback" as const };
-	}, [preferred, supportedLocales]);
+	const resolved = useMemo(() => resolveRecognitionLocale(preferred, supportedLocales, deviceLocales()), [preferred, supportedLocales]);
 
 	const selectedDesktopModel = remote?.models.find((m) => m.id === remote.selected);
 	const options = useMemo<SettingsOption<string>[]>(() => {
-		const codes = new Set<string>(supportedLocales);
+		const codes = new Set<string>(supportedLocales.length > 0 ? supportedLocales : COMMON_LOCALES);
 		for (const lang of selectedDesktopModel?.languages ?? []) codes.add(lang);
 		if (preferred) codes.add(preferred);
 		const sorted = [...codes].sort((a, b) => languageName(a).localeCompare(languageName(b)));
