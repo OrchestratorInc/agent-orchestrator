@@ -148,6 +148,10 @@
   box-decoration-break: clone;
 }
 
+:root:not(.dark) .docs-prose :is(thead th, .docs-callout-body:not(.docs-flow)) code:not(pre code) {
+  color: color-mix(in srgb, var(--link), var(--link-hover));
+}
+
 .docs-prose code::before,
 .docs-prose code::after {
   content: none;
