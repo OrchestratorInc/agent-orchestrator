@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,60 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/errors/errorstest"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
 )
+
+func init() { geteuid = func() int { return 1000 } }
+
+func TestRootDowngradesFullAccessUnlessTheChildEnvIsASandbox(t *testing.T) {
+	old := geteuid
+	geteuid = func() int { return 0 }
+	t.Cleanup(func() { geteuid = old })
+	plugin := &Plugin{resolvedBinary: "claude"}
+	for _, tt := range []struct {
+		name, daemon string
+		env          map[string]string
+		settings     string
+		want         string
+	}{
+		{"no sandbox", "", nil, "", "acceptEdits"},
+		{"project sandbox", "", map[string]string{"IS_SANDBOX": "1"}, "", "bypassPermissions"},
+		{"daemon sandbox", "1", nil, "", "bypassPermissions"},
+		{"project overrides daemon", "1", map[string]string{"IS_SANDBOX": "0"}, "", "acceptEdits"},
+		{"bubblewrap", "", map[string]string{"CLAUDE_CODE_BUBBLEWRAP": "true"}, "", "bypassPermissions"},
+		{"bubblewrap off", "", map[string]string{"CLAUDE_CODE_BUBBLEWRAP": "0"}, "", "acceptEdits"},
+		{"user settings sandbox", "", nil, `{"env":{"IS_SANDBOX":"1"}}`, "bypassPermissions"},
+		{"user settings number", "", nil, `{"env":{"IS_SANDBOX":1}}`, "bypassPermissions"},
+		{"user settings override the env", "1", nil, `{"env":{"IS_SANDBOX":"0"}}`, "acceptEdits"},
+		{"unreadable user settings", "", nil, `{`, "acceptEdits"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("IS_SANDBOX", tt.daemon)
+			t.Setenv("CLAUDE_CODE_BUBBLEWRAP", "")
+			configDir := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", configDir)
+			if tt.settings != "" {
+				if err := os.WriteFile(filepath.Join(configDir, "settings.json"), []byte(tt.settings), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			launch, err := plugin.GetLaunchCommand(context.Background(), ports.LaunchConfig{SessionID: "s-1", Permissions: ports.PermissionModeBypassPermissions, Env: tt.env})
+			if err != nil {
+				t.Fatal(err)
+			}
+			restore, ok, err := plugin.GetRestoreCommand(context.Background(), ports.RestoreConfig{Session: ports.SessionRef{ID: "s-1"}, Permissions: ports.PermissionModeBypassPermissions, Env: tt.env})
+			if err != nil || !ok {
+				t.Fatalf("restore ok = %v, err = %v", ok, err)
+			}
+			for _, cmd := range [][]string{launch, restore} {
+				if i := slices.Index(cmd, "--permission-mode") + 1; i == 0 || cmd[i] != tt.want {
+					t.Errorf("command = %v, want --permission-mode %s", cmd, tt.want)
+				}
+				if got := strings.Contains(strings.Join(cmd, " "), rootPermissionNotice); got != (tt.want == "acceptEdits") {
+					t.Errorf("command = %v, shows the root notice = %v", cmd, got)
+				}
+			}
+		})
+	}
+}
 
 func TestResolveClaudeBinaryFindsLocalAppDataNPMShimOnWindows(t *testing.T) {
 	if runtime.GOOS != "windows" {

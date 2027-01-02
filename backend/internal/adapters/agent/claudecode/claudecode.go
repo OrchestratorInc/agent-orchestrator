@@ -21,6 +21,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -187,6 +189,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	if permissions == "" {
 		permissions = cfg.Config.Permissions
 	}
+	permissions, notice := terminalPermissions(permissions, cfg.Env, cfg.WorkspacePath)
 	nativeSessionID, err := p.freshLaunchNativeSessionID(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -196,7 +199,7 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 		Binary:           binary,
 		SessionID:        cfg.SessionID,
 		NativeSessionID:  nativeSessionID,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions), notice),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
@@ -208,14 +211,98 @@ func (p *Plugin) GetLaunchCommand(ctx context.Context, cfg ports.LaunchConfig) (
 	})
 }
 
+var geteuid = os.Geteuid
+
+const rootPermissionNotice = "Full access is unavailable because Claude Code refuses it as root. This session uses accept edits instead."
+
+func rootFullAccess(permissions ports.PermissionMode) bool {
+	return ports.NormalizePermissionMode(permissions) == ports.PermissionModeBypassPermissions && geteuid() == 0
+}
+
+func launchEnvValue(env map[string]string, key string) string {
+	if value, ok := env[key]; ok {
+		return value
+	}
+	return os.Getenv(key)
+}
+
+// RootPermissionNotice explains why a chat cannot use Full access, or is empty when it can: the ACP
+// adapter refuses it as root unless the process env (env over AO's own) has IS_SANDBOX=1.
+func RootPermissionNotice(permissions ports.PermissionMode, env map[string]string) string {
+	if !rootFullAccess(permissions) || launchEnvValue(env, "IS_SANDBOX") == "1" {
+		return ""
+	}
+	return rootPermissionNotice
+}
+
+// terminalPermissions downgrades Full access to accept-edits, with a notice, where the CLI would refuse to start.
+// Unlike the ACP adapter, the CLI applies the user settings' env over the process env and honors CLAUDE_CODE_BUBBLEWRAP.
+func terminalPermissions(permissions ports.PermissionMode, env map[string]string, workDir string) (mode ports.PermissionMode, notice string) {
+	if !rootFullAccess(permissions) {
+		return permissions, ""
+	}
+	settingsEnv := userSettingsEnv(env, workDir)
+	value := func(key string) string {
+		if set, ok := settingsEnv[key]; ok {
+			return fmt.Sprint(set)
+		}
+		return launchEnvValue(env, key)
+	}
+	if value("IS_SANDBOX") == "1" {
+		return permissions, ""
+	}
+	switch strings.ToLower(strings.TrimSpace(value("CLAUDE_CODE_BUBBLEWRAP"))) {
+	case "1", "true", "yes", "on":
+		return permissions, ""
+	}
+	slog.Warn(rootPermissionNotice)
+	return ports.PermissionModeAcceptEdits, rootPermissionNotice
+}
+
+func userSettingsEnv(env map[string]string, workDir string) map[string]any {
+	path, _, err := claudeLaunchConfigPaths(env, workDir)
+	if err != nil {
+		slog.Warn("claude-code: locate user settings", "err", err)
+		return nil
+	}
+	data, err := os.ReadFile(path) //nolint:gosec // the user's own Claude settings path
+	if err != nil {
+		if !os.IsNotExist(err) {
+			slog.Warn("claude-code: read user settings", "err", err)
+		}
+		return nil
+	}
+	var settings struct {
+		Env map[string]any `json:"env"`
+	}
+	if err := json.Unmarshal(data, &settings); err != nil {
+		slog.Warn("claude-code: parse user settings", "err", err)
+		return nil
+	}
+	return settings.Env
+}
+
+// EffectivePermissions downgrades a chat's Full access to accept-edits where the ACP adapter would refuse it.
+func EffectivePermissions(permissions ports.PermissionMode, env map[string]string) ports.PermissionMode {
+	notice := RootPermissionNotice(permissions, env)
+	if notice == "" {
+		return permissions
+	}
+	slog.Warn(notice)
+	return ports.PermissionModeAcceptEdits
+}
+
 // claudeLaunchSettingsArgs passes a session's launch choices to Claude Code as
 // settings: Ultracode, and the token count at which it compacts on its own.
 // They share one --settings flag with the auto-mode dialog guard (see
 // autoDefaultNudgeGuardArgs) and the bypass-permissions dialog guard.
-func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy) []string {
+func claudeLaunchSettingsArgs(options domain.AgentLaunchOptions, policy agentruntime.PermissionPolicy, notice string) []string {
 	settings := autoDefaultNudgeGuardSettings(policy)
 	if settings == nil {
 		settings = map[string]any{}
+	}
+	if notice != "" {
+		settings["companyAnnouncements"] = []string{notice}
 	}
 	if agentruntime.NormalizePermissionPolicy(policy) == agentruntime.PermissionBypassPermissions {
 		// Claude Code asks once before entering bypass-permissions mode. No one
@@ -569,18 +656,19 @@ func (p *Plugin) GetRestoreCommand(ctx context.Context, cfg ports.RestoreConfig)
 	if err != nil {
 		return nil, false, err
 	}
+	permissions, notice := terminalPermissions(cfg.Permissions, cfg.Env, cfg.Session.WorkspacePath)
 	return agentruntime.BuildRestoreCommand(agentruntime.RestoreConfig{
 		Harness:          agentruntime.HarnessClaudeCode,
 		Binary:           binary,
 		SessionID:        cfg.Session.ID,
 		Metadata:         cfg.Session.Metadata,
-		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(cfg.Permissions)),
+		ProviderArgs:     claudeLaunchSettingsArgs(cfg.Config.Launch, agentruntime.PermissionPolicy(permissions), notice),
 		Model:            cfg.Config.Model,
 		Effort:           cfg.Config.Effort,
 		Prompt:           cfg.Prompt,
 		SystemPrompt:     cfg.SystemPrompt,
 		SystemPromptFile: cfg.SystemPromptFile,
-		Permission:       agentruntime.PermissionPolicy(cfg.Permissions),
+		Permission:       agentruntime.PermissionPolicy(permissions),
 		AllowedTools:     cfg.AllowedTools,
 		DisallowedTools:  cfg.DisallowedTools,
 	})

@@ -140,6 +140,7 @@ func (d *Driver) spawnHosted(ctx context.Context, launch Launch, workdir string)
 	}
 	proc.host = d.host
 	proc.initialLaunch = &launch
+	proc.sandbox = sandboxValue(launch.Env)
 	if d.host.FilterFrame != nil || d.host.MaxFrameBytes > 0 {
 		stream := &hostStream{input: proc.stdin, output: bufio.NewReader(proc.stdout), filter: d.host.FilterFrame, limit: d.host.MaxFrameBytes}
 		proc.stdin, proc.stdout = stream, stream

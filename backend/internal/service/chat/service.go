@@ -3514,7 +3514,11 @@ func (s *Service) ConfigOptions(ctx context.Context, id domain.SessionID) ([]por
 		return nil, ErrConfigOptionsUnsupported
 	}
 	options, err := configurer.ListConfigOptions(ctx)
-	return composerConfigOptions(record.Harness, permissionConfigOptions(record.Harness, options)), err
+	options = permissionConfigOptions(record.Harness, options)
+	if _, fixed, fixedErr := s.fixedPermissionsFor(ctx, record.Kind, controller.harness); fixedErr == nil && !fixed {
+		options = offerSavedMode(record.Harness, controller.conv, options, controller.Settings().ApprovalMode)
+	}
+	return composerConfigOptions(record.Harness, options), err
 }
 
 // SetConfigOption applies one provider-advertised value and returns the complete
@@ -3570,6 +3574,16 @@ func (s *Service) setConfigOptionLocked(
 			return nil, err
 		}
 	}
+	keepApproval := false
+	if configID == "mode" && !approvalFixed && value.Select == string(previous.ApprovalMode) {
+		listed, err := configurer.ListConfigOptions(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if mode, ok := unlistedSavedMode(record.Harness, controller.conv, permissionConfigOptions(record.Harness, listed), previous.ApprovalMode); ok {
+			value.Select, keepApproval = mode, true
+		}
+	}
 	aoAutoApprove := record.Harness == domain.HarnessAgy && configID == "mode" && value.Select == agyAOApprovalChoice
 	var options []ports.ChatConfigOption
 	if aoAutoApprove {
@@ -3587,9 +3601,15 @@ func (s *Service) setConfigOptionLocked(
 	}
 	options = permissionConfigOptions(record.Harness, options)
 	settings, _ := settingsFromConfigOptions(record.Harness, previous, options, approvalFixed)
+	if configID != "mode" && runsApprovalMode(controller.conv, options, previous.ApprovalMode) {
+		settings.ApprovalMode = previous.ApprovalMode
+	}
 	if configID == "mode" && !approvalFixed {
 		if mode, ok := explicitModeApproval(options, value.Select); ok {
 			settings.ApprovalMode = mode
+			if keepApproval {
+				settings.ApprovalMode = previous.ApprovalMode
+			}
 		}
 	}
 	if aoAutoApprove && !approvalFixed && settings.ApprovalMode != domain.PermissionModeAuto && settings.ApprovalMode != domain.PermissionModeBypassPermissions {
@@ -3624,6 +3644,9 @@ func (s *Service) setConfigOptionLocked(
 	// A mode with no AO setting (Claude's Don't Ask) moves no column the settings trigger watches.
 	if !storedSettingsChanged(previous, settings) {
 		_ = controller.NoteConfigOptionsChanged(ctx, s.now())
+	}
+	if !approvalFixed {
+		options = offerSavedMode(record.Harness, controller.conv, options, settings.ApprovalMode)
 	}
 	return composerConfigOptions(record.Harness, options), nil
 }
@@ -3668,6 +3691,54 @@ func restoreOpenCodeMode(ctx context.Context, conv ports.ChatConversation, mode 
 		}
 	}
 	return errors.Errorf("restore OpenCode mode %q: provider did not confirm selected mode", mode)
+}
+
+// runsApprovalMode reports whether the provider's mode is the one it uses for approval, which can carry another
+// mode's name: Claude runs Full access as acceptEdits when it is root.
+func runsApprovalMode(conv ports.ChatConversation, options []ports.ChatConfigOption, approval domain.PermissionMode) bool {
+	reporter, ok := conv.(ports.ChatApprovalModeReporter)
+	if !ok || approval == "" {
+		return false
+	}
+	mode := reporter.ProviderModeFor(approval)
+	return mode != "" && slices.ContainsFunc(options, func(option ports.ChatConfigOption) bool {
+		return option.ID == "mode" && option.Current.Select == mode
+	})
+}
+
+// unlistedSavedMode returns the provider mode that runs the saved approval when Claude does not list the
+// approval itself, as with Full access when it is root.
+func unlistedSavedMode(harness domain.AgentHarness, conv ports.ChatConversation, options []ports.ChatConfigOption, approval domain.PermissionMode) (string, bool) {
+	reporter, ok := conv.(ports.ChatApprovalModeReporter)
+	if harness != domain.HarnessClaudeCode || !ok || approval == "" {
+		return "", false
+	}
+	mode := reporter.ProviderModeFor(approval)
+	for _, option := range options {
+		if option.ID != "mode" {
+			continue
+		}
+		listed := slices.ContainsFunc(option.Choices, func(choice ports.ChatConfigOptionChoice) bool { return choice.PermissionMode == approval })
+		runs := slices.ContainsFunc(option.Choices, func(choice ports.ChatConfigOptionChoice) bool { return choice.Value == mode })
+		return mode, runs && !listed
+	}
+	return "", false
+}
+
+// offerSavedMode lists the saved approval while the chat is in Plan, so clients can return to it on leaving.
+func offerSavedMode(harness domain.AgentHarness, conv ports.ChatConversation, options []ports.ChatConfigOption, approval domain.PermissionMode) []ports.ChatConfigOption {
+	if _, ok := unlistedSavedMode(harness, conv, options, approval); !ok {
+		return options
+	}
+	out := slices.Clone(options)
+	for i := range out {
+		if out[i].ID == "mode" && out[i].Current.Select == "plan" {
+			out[i].Choices = append(slices.Clone(out[i].Choices), ports.ChatConfigOptionChoice{
+				Value: string(approval), Name: "Full access", PermissionMode: approval,
+			})
+		}
+	}
+	return out
 }
 
 // explicitModeApproval applies a mode the user picked through the config-option
