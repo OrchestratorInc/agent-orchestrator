@@ -66,6 +66,7 @@ import { Image as ImageIcon } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import { continuesMentionName, countMentionText, mentionSplitter, mentionText, uniqueMentions, type ComposerMention } from "../../lib/cloud-mentions";
 import { cn } from "../../lib/utils";
+import { AOMascot } from "../AOMascot";
 import type { DictationStage } from "./useDictation";
 import { isWebLink } from "../../lib/external-link-policy";
 import { createDraftFaviconWarmer, isPullRequestLink } from "../../lib/link-preload";
@@ -444,7 +445,7 @@ function ComposerSessionMark({ href, provider }: { href: string; provider?: stri
 			href={href}
 			sourceHostId={sessionHostId}
 			sourceKind={sessionSourceKind}
-			fallback={provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm! shrink-0 self-center" /> : null}
+			fallback={provider ? <AgentAvatar provider={provider} decorative className="size-icon-sm! shrink-0 self-center" /> : <AOMascot className="size-icon-sm shrink-0 self-center" />}
 		/>
 	);
 }
@@ -1199,6 +1200,8 @@ function editorSnapshot(): ComposerEditorSnapshot {
 
 function focusEditor(editor: LexicalEditor): void {
 	const root = editor.getRootElement();
+	// An inert field cannot take focus, but its update would still pull the caret out of the one that has it.
+	if (root?.closest("[inert]")) return;
 	const native = getDOMSelectionFromTarget(root);
 	// A native caret move can precede Lexical's queued selectionchange. Adopt it
 	// before focus restores the editor selection, including background clicks.
@@ -1602,6 +1605,7 @@ const EditorBridge = forwardRef<
 			},
 			appendText: (text) => {
 				editor.update(() => {
+					if (document.activeElement !== editor.getRootElement()) $addUpdateTag(SKIP_DOM_SELECTION_TAG);
 					$getRoot().selectEnd();
 					const selection = $getSelection();
 					if ($isRangeSelection(selection)) selection.insertRawText(text);

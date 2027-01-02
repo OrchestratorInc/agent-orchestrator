@@ -680,9 +680,14 @@ type Manager struct {
 	// commitAttribution reports the Orchestrator attribution beta; nil is off.
 	commitAttributionMu sync.Mutex
 	commitAttribution   func(context.Context) bool
+	// moreArtifacts reports the More Artifacts preview; nil is off.
+	moreArtifactsMu sync.Mutex
+	moreArtifacts   func(context.Context) bool
 	// backgroundCI reports the Background CI setting; nil is off.
 	backgroundCIMu sync.Mutex
 	backgroundCI   func(context.Context) bool
+	// slack reports whether AO Cloud offers Slack bots; nil is no.
+	slack func() bool
 	// claudeInChrome applies the app's Claude in Chrome choice; see
 	// claude_in_chrome.go.
 	claudeInChrome claudeInChromeState
@@ -2095,11 +2100,13 @@ func (m *Manager) Spawn(ctx context.Context, cfg ports.SpawnConfig) (result doma
 	if ws.Path == "" {
 		fetched := BeginSpawnStep(ctx, SpawnStepBranchFetch)
 		baseRefs := m.refreshDefaultBranchesBestEffort(ctx, project, strings.TrimSpace(cfg.BaseBranch) != "")
-		m.fetchRequestedBranchBestEffort(ctx, project, cfg.Branch)
-		fetched(nil)
-		created := BeginSpawnStep(ctx, SpawnStepWorktree)
-		ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
-		created(err)
+		err = m.fetchRequestedBranch(ctx, project, cfg)
+		fetched(err)
+		if err == nil {
+			created := BeginSpawnStep(ctx, SpawnStepWorktree)
+			ws, workspaceProject, err = m.createSessionWorkspace(ctx, project, cfg, id, branch, baseRefs)
+			created(err)
+		}
 	}
 	if err != nil {
 		if ws.Path != "" {
@@ -2766,9 +2773,10 @@ func (m *Manager) resolveAgentConfigOnce(ctx context.Context, cfg ports.SpawnCon
 	if resolved.Effort == "" {
 		return resolved, nil
 	}
-	if selected == nil {
-		// The saved catalog does not list the model, so the CLI owns its
-		// capabilities, including its default model when none was selected.
+	if selected == nil || (len(selected.Efforts) == 0 && (catalog.CustomEndpoint || catalog.Source == "configured")) {
+		// The saved catalog does not list the model (or is an endpoint catalog
+		// with no effort metadata for it), so the CLI owns its capabilities,
+		// including its default model when none was selected.
 		// Terminals preserve inherited effort for the CLI to validate.
 		// A level no Claude model accepts is still certain.
 		if clearUnconfirmedInheritedEffort {
@@ -3098,24 +3106,31 @@ type defaultBranchRefreshTarget struct {
 	waitForFetch     bool
 }
 
-// fetchRequestedBranchBestEffort updates origin/<branch> for a branch the
-// caller named. Without it, a branch pushed from another machine but not yet
-// fetched here is treated as new and seeded from the default branch.
-func (m *Manager) fetchRequestedBranchBestEffort(ctx context.Context, project domain.ProjectRecord, branch string) {
+// fetchRequestedBranch updates origin/<branch> for a branch the caller named.
+// Without it, a branch pushed from another machine but not yet fetched here is
+// treated as new and seeded from the default branch. It fails only when that
+// could still happen: the branch is unknown here, the remote could not be
+// asked, and the caller did not say the branch is new.
+func (m *Manager) fetchRequestedBranch(ctx context.Context, project domain.ProjectRecord, cfg ports.SpawnConfig) error {
+	branch := cfg.Branch
 	if strings.TrimSpace(branch) == "" || project.Kind.WithDefault() != domain.ProjectKindSingleRepo || strings.TrimSpace(project.Path) == "" {
-		return
+		return nil
 	}
 	refresher, ok := m.workspace.(ports.WorkspaceDefaultBranchRefresher)
 	if !ok {
-		return
+		return nil
 	}
 	fetchCtx, cancel := context.WithTimeout(ctx, m.defaultBranchRefreshTimeout)
 	defer cancel()
-	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch}
+	target := ports.WorkspaceDefaultBranch{Remote: "origin", Branch: branch, BaseRef: "refs/remotes/origin/" + branch, Requested: true}
 	if err := refresher.FetchDefaultBranch(fetchCtx, project.Path, target); err != nil {
+		if errors.Is(err, ports.ErrWorkspaceBranchNotFetched) && !cfg.RequireNewBranch {
+			return errors.Join(ctx.Err(), err)
+		}
 		m.logger.Debug("spawn: requested branch fetch failed; continuing with local refs",
 			"projectID", project.ID, "branch", branch, "error", err)
 	}
+	return nil
 }
 
 func (m *Manager) refreshDefaultBranchesBestEffort(ctx context.Context, project domain.ProjectRecord, explicitBaseOverride bool) map[string]string {
@@ -4095,20 +4110,36 @@ type KillResult struct {
 
 // Kill waits for workspace retirement for internal callers that depend on it.
 func (m *Manager) Kill(ctx context.Context, id domain.SessionID) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow, nil)
+	result, err := m.kill(ctx, id, cleanupNow, nil, nil)
 	return result.Freed, err
 }
 
 // KillMerged archives a merged worker only if its original controller is still current.
 func (m *Manager) KillMerged(ctx context.Context, id domain.SessionID, owner domain.SessionControllerOwner) (bool, error) {
-	result, err := m.kill(ctx, id, cleanupNow, &owner)
+	result, err := m.kill(ctx, id, cleanupNow, &owner, nil)
+	return result.terminated, err
+}
+
+// KillMergedIf re-checks allow after locking and fencing intake, before teardown.
+func (m *Manager) KillMergedIf(
+	ctx context.Context,
+	id domain.SessionID,
+	owner domain.SessionControllerOwner,
+	allow func(context.Context, domain.SessionRecord) (bool, error),
+) (bool, error) {
+	result, err := m.kill(ctx, id, cleanupNow, &owner, allow)
 	return result.terminated, err
 }
 
 // RequestKill stops the agent and persists terminal intent before returning.
 // Configured cleanup commands use the daemon's existing background workers.
 func (m *Manager) RequestKill(ctx context.Context, id domain.SessionID) (KillResult, error) {
-	return m.kill(ctx, id, cleanupInBackground, nil)
+	return m.kill(ctx, id, cleanupInBackground, nil, nil)
+}
+
+// ChatMergeArchiveFreezer verifies a chat is idle and fences intake until release runs.
+type ChatMergeArchiveFreezer interface {
+	BeginMergeArchive(ctx context.Context, id domain.SessionID, check func(context.Context) (bool, error)) (release func(), ok bool, err error)
 }
 
 // stopSessionController tears down a session's one controller for a kill,
@@ -4144,7 +4175,13 @@ const (
 	keepWorkspace
 )
 
-func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCleanup, expectedOwner *domain.SessionControllerOwner) (KillResult, error) {
+func (m *Manager) kill(
+	ctx context.Context,
+	id domain.SessionID,
+	cleanup killCleanup,
+	expectedOwner *domain.SessionControllerOwner,
+	allow func(context.Context, domain.SessionRecord) (bool, error),
+) (KillResult, error) {
 	// Teardown deliberately stops riding the caller's context. Kill runs a
 	// sequence (stop the agent, tear the controller down, mark the row
 	// terminated, drop the worktree) where being cancelled partway leaves a session
@@ -4188,19 +4225,91 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 	if err != nil {
 		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
 	}
-	if !ok || (expectedOwner != nil && (rec.ControllerOwner() != *expectedOwner || rec.IsPinned || rec.MidTurnForMergeArchive() || m.chatStartPending(rec))) {
+	if !ok {
 		return KillResult{}, nil
+	}
+	var releaseChatFence func()
+	if expectedOwner != nil {
+		mergeEligible := func(checkCtx context.Context, cur domain.SessionRecord) (bool, error) {
+			if cur.ControllerOwner() != *expectedOwner || cur.IsTerminated || cur.IsPinned || cur.MidTurnForMergeArchive() || m.chatStartPending(cur) {
+				return false, nil
+			}
+			if allow != nil {
+				return allow(checkCtx, cur)
+			}
+			return true, nil
+		}
+		if eligible, err := mergeEligible(ctx, rec); err != nil {
+			return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+		} else if !eligible {
+			return KillResult{}, nil
+		}
+		if m.holdsArchiveNonChat(ctx, rec) {
+			return KillResult{}, nil
+		}
+		if domain.NormalizeSessionMode(rec.Mode) == domain.SessionModeChat {
+			if freezer, ok := m.chat.(ChatMergeArchiveFreezer); ok {
+				fencedRec := rec
+				release, fenced, err := freezer.BeginMergeArchive(ctx, id, func(checkCtx context.Context) (bool, error) {
+					fresh, found, readErr := m.store.GetSession(checkCtx, id)
+					if readErr != nil || !found {
+						return false, readErr
+					}
+					eligible, err := mergeEligible(checkCtx, fresh)
+					if err != nil || !eligible {
+						return false, err
+					}
+					if m.awaitsSubagents(checkCtx, fresh.ID) || m.shellRunsProgram(checkCtx, fresh.ID) {
+						return false, nil
+					}
+					fencedRec = fresh
+					return true, nil
+				})
+				if err != nil {
+					return KillResult{}, errors.Errorf("kill %s: fence chat: %w", id, err)
+				}
+				if !fenced {
+					return KillResult{}, nil
+				}
+				releaseChatFence = release
+				defer func() {
+					if releaseChatFence != nil {
+						releaseChatFence()
+					}
+				}()
+				rec = fencedRec
+			}
+		} else {
+			fresh, found, readErr := m.store.GetSession(ctx, id)
+			if readErr != nil {
+				return KillResult{}, errors.Errorf("kill %s: %w", id, readErr)
+			}
+			if !found {
+				return KillResult{}, nil
+			}
+			if eligible, err := mergeEligible(ctx, fresh); err != nil {
+				return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+			} else if !eligible {
+				return KillResult{}, nil
+			}
+			rec = fresh
+		}
 	}
 	if err := m.EndSubagents(ctx, id); err != nil {
 		return KillResult{}, errors.Errorf("kill %s: end subagents: %w", id, err)
 	}
 	m.stopPreviewBestEffort(ctx, id)
 	m.destroyBrowserBestEffort(ctx, id)
-	ws := workspaceInfo(rec)
+	var removedRepoErr error
+	ws, err := m.workspaceFor(ctx, rec)
+	if errors.Is(err, ports.ErrWorkspaceRepoUnavailable) {
+		ws, removedRepoErr = workspaceInfo(rec), err
+	} else if err != nil {
+		return KillResult{}, errors.Errorf("kill %s: %w", id, err)
+	}
 
 	var workspaceProjectRows []ports.WorkspaceRepoInfo
 	workspaceProject := false
-	var removedRepoErr error
 	if rows, ok, rowErr := m.workspaceProjectRows(ctx, rec); errors.Is(rowErr, ports.ErrWorkspaceRepoUnavailable) {
 		removedRepoErr = rowErr
 		workspaceProject = true
@@ -4266,6 +4375,10 @@ func (m *Manager) kill(ctx context.Context, id domain.SessionID, cleanup killCle
 		// Workspace-project rows remain inventory for a later cleanup retry.
 		if err := m.recordKillTermination(ctx, id, !workspaceProject, &result); err != nil {
 			return result, err
+		}
+		if releaseChatFence != nil {
+			releaseChatFence()
+			releaseChatFence = nil
 		}
 		if cleanup == keepWorkspace {
 			m.recordSettledWorkspaceCleanup(ctx, rec, domain.DispositionNotApplicable)
@@ -4443,7 +4556,10 @@ func (m *Manager) retireForReplacement(ctx context.Context, id domain.SessionID,
 		return m.retireWorkspaceProjectForReplacement(ctx, rec, rows)
 	}
 
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return errors.Errorf("retire replacement %s: %w", id, err)
+	}
 	staleWorkspace := false
 	if _, err := m.workspace.StashUncommitted(ctx, ws); err != nil {
 		if !errors.Is(err, ports.ErrWorkspaceStale) {
@@ -5942,7 +6058,10 @@ func (m *Manager) saveAndTeardownOne(ctx context.Context, rec domain.SessionReco
 	}
 
 	// 1. Capture uncommitted work (ref may be "" for clean worktrees).
-	ws := workspaceInfo(rec)
+	ws, err := m.workspaceFor(ctx, rec)
+	if err != nil {
+		return errors.Errorf("save %s: %w", rec.ID, err)
+	}
 	ref, err := m.workspace.StashUncommitted(ctx, ws)
 	if err != nil {
 		return errors.Errorf("save %s: stash: %w", rec.ID, err)
@@ -6051,7 +6170,7 @@ func (m *Manager) reconcileLive(ctx context.Context, rec domain.SessionRecord) e
 	var ws ports.WorkspaceInfo
 	var restoreErr error
 	if legacyScratch {
-		ws = workspaceInfo(rec)
+		ws, restoreErr = m.workspaceFor(ctx, rec)
 	} else {
 		ws, restoreErr = m.restoreSessionWorkspace(ctx, project, rec)
 	}
@@ -6569,18 +6688,21 @@ func (m *Manager) restoreAllSession(ctx context.Context, rec domain.SessionRecor
 		}
 		ws = workspaceInfoFromRepoInfo(root)
 	} else {
-		var restoreErr error
-		ws, restoreErr = m.workspace.Restore(ctx, ports.WorkspaceConfig{
-			ProjectID:     rec.ProjectID,
-			SessionID:     rec.ID,
-			Kind:          rec.Kind,
-			SessionPrefix: sessionPrefix(project),
-			Branch:        rec.Metadata.Branch,
-			LastBranch:    lastCheckedOutBranch(rec),
-			BaseBranch:    project.Config.WorktreeBaseBranch(),
-			BaseRef:       rec.Metadata.DiffBaseRef,
-			Path:          rec.Metadata.WorkspacePath,
-		})
+		repoPath, restoreErr := m.sessionRepoPath(ctx, rec)
+		if restoreErr == nil {
+			ws, restoreErr = m.workspace.Restore(ctx, ports.WorkspaceConfig{
+				ProjectID:     rec.ProjectID,
+				SessionID:     rec.ID,
+				Kind:          rec.Kind,
+				SessionPrefix: sessionPrefix(project),
+				Branch:        rec.Metadata.Branch,
+				LastBranch:    lastCheckedOutBranch(rec),
+				BaseBranch:    project.Config.WorktreeBaseBranch(),
+				BaseRef:       rec.Metadata.DiffBaseRef,
+				RepoPath:      repoPath,
+				Path:          rec.Metadata.WorkspacePath,
+			})
+		}
 		if restoreErr != nil {
 			m.logger.Error("restore-all: workspace restore failed", "sessionID", rec.ID, "error", restoreErr)
 			captureBackgroundFault(ctx, restoreErr, "boot_restore", "restore_workspace")
@@ -6741,6 +6863,10 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 				return ports.WorkspaceInfo{}, err
 			}
 		}
+		repoPath, err := m.sessionRepoPath(ctx, rec)
+		if err != nil {
+			return ports.WorkspaceInfo{}, err
+		}
 		ws, err := m.workspace.Restore(ctx, ports.WorkspaceConfig{
 			ProjectID:     rec.ProjectID,
 			SessionID:     rec.ID,
@@ -6751,6 +6877,7 @@ func (m *Manager) restoreSessionWorkspace(ctx context.Context, project domain.Pr
 			MergedHeads:   mergedHeads,
 			BaseBranch:    project.Config.WorktreeBaseBranch(),
 			BaseRef:       rec.Metadata.DiffBaseRef,
+			RepoPath:      repoPath,
 			Path:          rec.Metadata.WorkspacePath,
 		})
 		if err != nil {
@@ -8119,7 +8246,13 @@ func (m *Manager) Cleanup(ctx context.Context, project domain.ProjectID) (Cleanu
 		if !rec.IsTerminated || settled[rec.ID] {
 			continue
 		}
-		ws := workspaceInfo(rec)
+		ws, err := m.workspaceFor(ctx, rec)
+		if err != nil {
+			m.logger.Error("cleanup: resolve session repo", "sessionID", rec.ID, "error", err)
+			refusal := cleanupRefusalFor(err)
+			result.Skipped = append(result.Skipped, CleanupSkip{SessionID: rec.ID, Code: refusal.code, Reason: refusal.reason})
+			continue
+		}
 		if ws.Path == "" {
 			m.cleanupAgentWorkspace(ctx, rec, "")
 			m.cleanupSystemPromptDir(rec.ID)
@@ -8658,7 +8791,10 @@ func (m *Manager) spawnTexts(ctx context.Context, cfg ports.SpawnConfig, session
 // agent runs as a chat session, the only mode with the html tools and ao render.
 // requestedOutput is the deliverable requested at spawn.
 func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID, sessionID domain.SessionID, requestedOutput domain.RequestedOutput, chat bool) (string, error) {
-	project, err := m.loadProject(ctx, projectID)
+	if kind != domain.KindOrchestrator && kind != domain.KindWorker && kind != domain.KindSubagent {
+		return "", nil
+	}
+	project, err := m.promptProject(ctx, projectID, sessionID)
 	if err != nil {
 		return "", err
 	}
@@ -8732,7 +8868,7 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 
 	if projectID != "" {
-		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, projectID)
+		workspacePrompt, repoNames, err := m.workspaceProjectPrompt(ctx, kind, project)
 		if err != nil {
 			return "", err
 		}
@@ -8774,6 +8910,9 @@ func (m *Manager) buildSystemPrompt(ctx context.Context, kind domain.SessionKind
 	}
 	if artifactPrompt := strings.TrimSpace(m.artifactPrompt(sessionID, chat)); artifactPrompt != "" {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactPrompt)
+		if !v2Orchestrator && m.moreArtifactsEnabled(ctx) {
+			cfg.AdditionalSections = append(cfg.AdditionalSections, slidesPrompt, sheetsPrompt, docsPrompt)
+		}
 	}
 	if kind == domain.KindWorker && requestedOutput == domain.RequestedOutputArtifact {
 		cfg.AdditionalSections = append(cfg.AdditionalSections, artifactOutputPrompt)
@@ -8878,15 +9017,11 @@ func (m *Manager) orchestratorV2SkillPointer(chat, browserRun bool) string {
 	return pointer + "\n\n" + chatPagesSection
 }
 
-func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, projectID domain.ProjectID) (prompt string, repoNames []string, err error) {
-	project, err := m.loadProject(ctx, projectID)
-	if err != nil {
-		return "", nil, err
-	}
+func (m *Manager) workspaceProjectPrompt(ctx context.Context, kind domain.SessionKind, project domain.ProjectRecord) (prompt string, repoNames []string, err error) {
 	if project.Kind.WithDefault() != domain.ProjectKindWorkspace {
 		return "", nil, nil
 	}
-	repos, err := m.store.ListWorkspaceRepos(ctx, string(projectID))
+	repos, err := m.store.ListWorkspaceRepos(ctx, project.ID)
 	if err != nil {
 		return "", nil, errors.Errorf("list workspace repos for prompt: %w", err)
 	}
@@ -9066,10 +9201,41 @@ func (m *Manager) artifactPrompt(id domain.SessionID, chat bool) string {
 		"An orchestrator instruction counts as a user request only when it says the human asked for that output. " +
 		"Keep routine summaries, final answers, plans, status notes and test evidence in your chat or terminal reply unless the user explicitly requests them as files." + inThread + "\n\n" +
 		"Write deliverables outside a pull request to `" + dir + "`, never into the git workspace. " +
-		"Put working material (drafts, logs, caches, build output, generator scripts, internal review visuals) in the system temp directory.\n\n" +
+		"Put working material (drafts, logs, caches, build output, generator scripts, internal review visuals) in the system temp directory. " +
+		"Before/after pictures and recordings for a PR/MR go on that PR/MR, never here, and a brief you write asks for them there: `commands/pr.md` says how to attach them.\n\n" +
 		"Run `ao artifact add <path>` once per finished deliverable, registering only the entry file (revisions overwrite the existing file). " +
 		"Saving or attaching a file does not authorize publishing it: run `ao artifact share <path>` only when the user asks for a link or project rules require one (it makes a private link; only the user makes a link public). " +
 		"Read the `commands/artifact.md` guide before creating, revising, or sharing artifacts."
+}
+
+// docsPrompt is added while the More Artifacts preview is on.
+const docsPrompt = "## Docs\n\n" +
+	"When the user asks for a written document to keep, such as a report, a plan, a spec, a proposal or notes, read the `commands/docs.md` guide and write it as one Markdown artifact, `<name>.md`: the user sees it as a document and edits it by hand. " +
+	"Files that belong in the repository keep their own format. Make a Word or PDF file only when they ask for that format."
+
+// slidesPrompt is added while the More Artifacts preview is on.
+const slidesPrompt = "## Slides\n\n" +
+	"When the user asks for slides, a deck or a presentation, read the `commands/slides.md` guide and write it as one `<name>.slides.html` artifact: the user sees it as slides and edits them by hand. " +
+	"Make a PowerPoint or PDF file only when they ask for that format."
+
+// sheetsPrompt is added while the More Artifacts preview is on.
+const sheetsPrompt = "## Sheets\n\n" +
+	"When the user asks for a spreadsheet, a budget, a tracker or a table with formulas, read the `commands/sheets.md` guide and write it as one `<name>.sheet.html` artifact: the user sees it as a spreadsheet and edits it by hand. " +
+	"Make an Excel or CSV file only when they ask for that format."
+
+// SetMoreArtifactsEnabled supplies the More Artifacts preview switch. Sessions
+// already running keep the instructions they started with.
+func (m *Manager) SetMoreArtifactsEnabled(enabled func(context.Context) bool) {
+	m.moreArtifactsMu.Lock()
+	defer m.moreArtifactsMu.Unlock()
+	m.moreArtifacts = enabled
+}
+
+func (m *Manager) moreArtifactsEnabled(ctx context.Context) bool {
+	m.moreArtifactsMu.Lock()
+	enabled := m.moreArtifacts
+	m.moreArtifactsMu.Unlock()
+	return enabled != nil && enabled(ctx)
 }
 
 // artifactOutputPrompt is added for a session spawned with the artifact output

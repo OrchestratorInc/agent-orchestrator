@@ -205,6 +205,7 @@ type AppSetting struct {
 	StandaloneDefault                 string
 	BrowserScripts                    bool
 	BackgroundCI                      bool
+	MoreArtifacts                     bool
 }
 
 type Automation struct {
@@ -274,6 +275,8 @@ type BotMention struct {
 	Reply           string
 	ReplyShared     int64
 	CreatedAt       time.Time
+	CloudOrgID      string
+	CloudSequence   int64
 }
 
 type CancelledMove struct {
@@ -526,6 +529,7 @@ type ConversationTurn struct {
 	ReasoningEffort                string
 	UsageLimitArmVersion           int64
 	UsageLimitRequiresVerification int64
+	QuickRepliesJson               string
 }
 
 type DeletedSessionAccountUsage struct {

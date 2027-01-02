@@ -43,6 +43,7 @@ type Store interface {
 	UnsharedBotReplies(context.Context, domain.ProjectID) ([]domain.BotMention, error)
 	SettleBotMention(context.Context, domain.BotMention, domain.BotMentionState, string) error
 	SetBotMentionNeedsInputTold(context.Context, domain.BotMention, bool) error
+	SetBotMentionCloudSequence(context.Context, domain.BotMention, int64) error
 	MarkBotReplyShared(context.Context, domain.BotMention) error
 	BotMentionTurn(context.Context, domain.SessionID, string) (string, bool, error)
 	TurnByID(context.Context, string) (domain.ConversationTurn, error)
@@ -103,7 +104,9 @@ type Mention struct {
 	ProjectID domain.ProjectID
 	Name      string
 	// Host names the user's other machine the orchestrator runs on; the desktop delivers to it.
-	Host string
+	Host           string
+	CloudOrgID     string
+	CloudSessionID domain.SessionID
 }
 
 // Plan is a checked set of mentions, ready to deliver once the message is accepted.
@@ -149,12 +152,23 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 	}
 	plan := Plan{}
 	names := make([]string, 0, len(mentions))
-	var local, remote []string
+	var followed, remote []string
 	for _, mention := range mentions {
 		if mention.Host != "" {
 			name := senderName(orElse(mention.Name, string(mention.ProjectID))) + " on " + senderName(mention.Host)
 			names = append(names, name)
 			remote = append(remote, name)
+			continue
+		}
+		if mention.CloudOrgID != "" {
+			name := senderName(orElse(mention.Name, string(mention.ProjectID)))
+			names = append(names, name)
+			followed = append(followed, name)
+			plan.mentions = append(plan.mentions, domain.BotMention{
+				OriginSessionID: origin, OriginProjectID: session.ProjectID, ClientMessageID: clientMessageID,
+				OriginName: senderName(shown[string(session.ProjectID)]), TargetProjectID: mention.ProjectID,
+				TargetSessionID: mention.CloudSessionID, TargetName: name, CloudOrgID: mention.CloudOrgID,
+			})
 			continue
 		}
 		if mention.ProjectID == session.ProjectID {
@@ -166,7 +180,7 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 			return Plan{}, err
 		}
 		names = append(names, name)
-		local = append(local, name)
+		followed = append(followed, name)
 		plan.mentions = append(plan.mentions, domain.BotMention{
 			OriginSessionID: origin, OriginProjectID: session.ProjectID, ClientMessageID: clientMessageID,
 			OriginName: senderName(shown[string(session.ProjectID)]), TargetProjectID: mention.ProjectID,
@@ -176,8 +190,8 @@ func (s *Service) Prepare(ctx context.Context, origin domain.SessionID, clientMe
 	replies := "Their replies, or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. "
 	if len(remote) > 0 {
 		replies = "An answer from " + strings.Join(remote, ", ") + " arrives in this chat as a message sent from that machine. "
-		if len(local) > 0 {
-			replies = "Replies from " + strings.Join(local, ", ") + ", or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. " + replies
+		if len(followed) > 0 {
+			replies = "Replies from " + strings.Join(followed, ", ") + ", or a notice that it did not reach them, will appear in this chat and be given to you with the user's next message. " + replies
 		}
 	}
 	plan.OriginNote = "The user mentioned " + strings.Join(names, ", ") + " (their other orchestrators), so AO is also sending this message there. " +
@@ -237,7 +251,7 @@ func (s *Service) Deliver(ctx context.Context, plan Plan, text string) {
 			}
 			continue
 		}
-		if !recorded {
+		if !recorded || mention.CloudOrgID != "" {
 			continue
 		}
 		relays.Go(func() { s.deliver(ctx, mention, sharedText(mention, plan.mentions, text)) })
@@ -282,6 +296,26 @@ func notDelivered(m domain.BotMention) string {
 
 func working(m domain.BotMention) string {
 	return m.TargetName + " is working on it."
+}
+
+func needsInput(m domain.BotMention) string {
+	return m.TargetName + " needs an answer from you in its chat before it can reply."
+}
+
+func noWrittenReply(m domain.BotMention) string {
+	return m.TargetName + " finished without a written reply. Open its chat to see what it did."
+}
+
+func unconfirmed(m domain.BotMention) domain.BotReply {
+	text := "Your message is not in " + m.TargetName + "'s chat, so it will not answer. Check its chat before sending it again."
+	if m.CloudOrgID != "" {
+		text = "Orchestrator could not confirm that your message reached " + m.TargetName + ". Check its chat before sending it again."
+	}
+	return domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyUnconfirmed, Text: text}
+}
+
+func gaveUp(m domain.BotMention) string {
+	return m.TargetName + " has not answered in a week, so this chat stopped waiting. Open its chat to see where it is."
 }
 
 // relay returns at the deadline even while the chat's send lock, which ignores ctx, is held.
@@ -367,6 +401,9 @@ func (s *Service) RunPending(ctx context.Context) int {
 }
 
 func (s *Service) check(ctx context.Context, m domain.BotMention) error {
+	if m.CloudOrgID != "" {
+		return s.checkCloud(ctx, m)
+	}
 	project, found, err := s.store.GetProject(ctx, string(m.TargetProjectID))
 	if err != nil {
 		return err
@@ -389,8 +426,7 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 		if s.now().Sub(m.CreatedAt) < deliveryGrace {
 			return nil
 		}
-		return s.settle(ctx, m, domain.BotMentionFailed, domain.BotReply{Status: domain.BotReplyFailed, Reason: domain.BotReplyUnconfirmed,
-			Text: "Your message is not in " + m.TargetName + "'s chat, so it will not answer. Check its chat before sending it again."})
+		return s.settle(ctx, m, domain.BotMentionFailed, unconfirmed(m))
 	}
 	state, text, err := s.store.WakeTurnReply(ctx, turnID)
 	if err != nil {
@@ -399,7 +435,7 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 	switch state {
 	case domain.TurnStateCompleted:
 		return s.settle(ctx, m, domain.BotMentionReplied, domain.BotReply{Status: domain.BotReplyAnswered,
-			Text: orElse(text, m.TargetName+" finished without a written reply. Open its chat to see what it did.")})
+			Text: orElse(text, noWrittenReply(m))})
 	case domain.TurnStateRecovered:
 		if text, err = s.store.TurnFinalText(ctx, turnID); err != nil {
 			return err
@@ -427,20 +463,23 @@ func (s *Service) check(ctx context.Context, m domain.BotMention) error {
 		return s.fail(ctx, m, m.TargetName+" stopped running before it answered.")
 	}
 	if s.now().Sub(m.CreatedAt) >= maxPending {
-		return s.fail(ctx, m, m.TargetName+" has not answered in a week, so this chat stopped waiting. Open its chat to see where it is.")
+		return s.fail(ctx, m, gaveUp(m))
 	}
-	needsInput := session.Activity.State.NeedsInput()
-	if needsInput == m.NeedsInputTold {
+	return s.tellProgress(ctx, m, session.Activity.State.NeedsInput())
+}
+
+func (s *Service) tellProgress(ctx context.Context, m domain.BotMention, waiting bool) error {
+	if waiting == m.NeedsInputTold {
 		return nil
 	}
 	reply := domain.BotReply{Status: domain.BotReplyWorking, Text: working(m)}
-	if needsInput {
-		reply = domain.BotReply{Status: domain.BotReplyNeedsInput, Text: m.TargetName + " needs an answer from you in its chat before it can reply."}
+	if waiting {
+		reply = domain.BotReply{Status: domain.BotReplyNeedsInput, Text: needsInput(m)}
 	}
 	if err := s.tell(ctx, m, reply); err != nil {
 		return err
 	}
-	return s.store.SetBotMentionNeedsInputTold(ctx, m, needsInput)
+	return s.store.SetBotMentionNeedsInputTold(ctx, m, waiting)
 }
 
 func (s *Service) fail(ctx context.Context, m domain.BotMention, text string) error {
@@ -455,7 +494,7 @@ func (s *Service) settle(ctx context.Context, m domain.BotMention, state domain.
 		return err
 	}
 	if !slices.ContainsFunc(pending, func(p domain.BotMention) bool {
-		return p.OriginSessionID == m.OriginSessionID && p.ClientMessageID == m.ClientMessageID && p.TargetProjectID == m.TargetProjectID
+		return p.OriginSessionID == m.OriginSessionID && p.ClientMessageID == m.ClientMessageID && p.TargetProjectID == m.TargetProjectID && p.CloudSequence == m.CloudSequence
 	}) {
 		return nil
 	}
@@ -474,7 +513,7 @@ func (s *Service) tell(ctx context.Context, m domain.BotMention, reply domain.Bo
 	if running {
 		origin = current.ID
 	}
-	reply.Name, reply.ProjectID, reply.SessionID = m.TargetName, m.TargetProjectID, m.TargetSessionID
+	reply.Name, reply.ProjectID, reply.SessionID, reply.CloudOrgID = m.TargetName, m.TargetProjectID, m.TargetSessionID, m.CloudOrgID
 	reply.Mention = strings.Join([]string{string(m.OriginSessionID), m.ClientMessageID, string(m.TargetProjectID)}, ":")
 	// One key for every final outcome, so a retry after a failed settle replaces its notice.
 	// Waiting on the user gets its own, so it arrives as a new message.

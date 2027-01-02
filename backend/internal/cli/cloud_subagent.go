@@ -84,9 +84,6 @@ func (c *commandContext) cloudStartSubagent(ctx context.Context, payload []byte)
 	if err := json.Unmarshal(payload, &req); err != nil {
 		return nil, err
 	}
-	if req.Kind != "subagent" {
-		return nil, cloudRefusal("this command is not available on Orchestrator Cloud yet (POST sessions)")
-	}
 	mode, ok := cloudSubagentModes[req.ApprovalMode]
 	if !ok {
 		return nil, usageError{fmt.Errorf("--permission %s is not available on Orchestrator Cloud: use default, accept-edits, auto or bypass-permissions", req.ApprovalMode)}
@@ -127,7 +124,11 @@ func (c *commandContext) cloudSubagentResult(ctx context.Context, id string) (an
 }
 
 func (c *commandContext) cloudSessionCall(ctx context.Context, method, id, action string, body any) error {
-	err := c.cloudCall(ctx, method, "/sessions/"+url.PathEscape(id)+action, body, uuid.NewString(), nil)
+	return c.cloudSessionRequest(ctx, method, id, action, body, uuid.NewString(), nil)
+}
+
+func (c *commandContext) cloudSessionRequest(ctx context.Context, method, id, action string, body any, key string, out any) error {
+	err := c.cloudCall(ctx, method, "/sessions/"+url.PathEscape(id)+action, body, key, out)
 	if !cloudNotFound(err) {
 		return err
 	}
@@ -135,7 +136,7 @@ func (c *commandContext) cloudSessionCall(ctx context.Context, method, id, actio
 	if findErr != nil {
 		return err
 	}
-	return c.cloudCall(ctx, method, cloudSubagentPath(subagent, action), body, uuid.NewString(), nil)
+	return c.cloudCall(ctx, method, cloudSubagentPath(subagent, action), body, key, out)
 }
 
 func (c *commandContext) cloudSubagentsOf(ctx context.Context, sessionID string) ([]cloudSubagentWire, error) {

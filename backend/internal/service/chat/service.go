@@ -133,6 +133,7 @@ type Service struct {
 	wakeMu             sync.Mutex
 	waking             map[domain.SessionID]int
 	sendHolds          map[domain.SessionID]chan struct{}
+	hibernatedAppends  map[domain.SessionID]int
 	wakeRuns           map[domain.SessionID]*wakeRun
 	backgroundWakes    map[domain.SessionID]*backgroundWake
 	autoResumeMu       sync.Mutex
@@ -487,6 +488,7 @@ func New(opts Options) *Service {
 		probed:                 make(map[domain.AgentHarness]ports.ChatCapabilities),
 		waking:                 make(map[domain.SessionID]int),
 		sendHolds:              map[domain.SessionID]chan struct{}{},
+		hibernatedAppends:      map[domain.SessionID]int{},
 		wakeRuns:               make(map[domain.SessionID]*wakeRun),
 		backgroundWakes:        make(map[domain.SessionID]*backgroundWake),
 		promptSuggestionSlots:  make(chan struct{}, 2),
@@ -1991,7 +1993,13 @@ func (s *Service) Send(
 					return domain.ConversationTurn{}, err
 				}
 				msg.ClientPayloadHash = existing.ClientPayloadHash
-				return controller.Send(ctx, msg)
+				admitted, release, admitErr := s.workingController(ctx, id)
+				if admitErr != nil {
+					return domain.ConversationTurn{}, admitErr
+				}
+				turn, sendErr := admitted.Send(ctx, msg)
+				release()
+				return turn, sendErr
 			}
 		}
 	}
@@ -2000,8 +2008,13 @@ func (s *Service) Send(
 		return domain.ConversationTurn{}, err
 	}
 	orchestratorNote, heard := s.heardUser(ctx, record, msg)
+	// A channel's message brings nothing from elsewhere into its reply.
+	inChannel := domain.FromSlackChannel(msg.ClientMessageID)
+	if inChannel {
+		orchestratorNote = ""
+	}
 	var reports reportsvc.PreparedBatch
-	if s.reports != nil && msg.Origin != domain.MessageOriginAutomation && !s.steersIntoRunningTurn(ctx, id) {
+	if s.reports != nil && !inChannel && msg.Origin != domain.MessageOriginAutomation && !s.steersIntoRunningTurn(ctx, id) {
 		var err error
 		reports, err = s.reports.PreparePiggyback(ctx, id)
 		if err != nil {
@@ -2011,6 +2024,7 @@ func (s *Service) Send(
 	}
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, orchestratorNote)
 	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, msg.AgentNote)
+	msg.Text = reportsvc.AppendNoteToUserMessage(msg.Text, domain.SlackMessageNote(msg.ClientMessageID))
 	var turn domain.ConversationTurn
 	if record.ProvisionState.IsProvisioning() || record.HibernatedAt != nil || behindAccountMove {
 		// Keep messages on the durable queue until provisioning finishes so a
@@ -2056,7 +2070,7 @@ func (s *Service) Send(
 		}
 		return turn, err
 	}
-	heard(turn.ID != "")
+	heard(turn.ID != "" && !inChannel)
 	if s.reports != nil {
 		if turn.ID == "" {
 			// A retried client message did not record the newly claimed reports.
@@ -2263,7 +2277,7 @@ func (t *excerptTranscript) pairTurn(ctx context.Context, turnID string) excerpt
 	if user.Len() == 0 || assistant.Len() == 0 {
 		return excerptTurn{err: errors.Errorf("%w: source turn has no complete user and assistant messages", ErrExcerptStale)}
 	}
-	return excerptTurn{user: truncateExcerptContext(user.String()), assistant: truncateExcerptContext(assistant.String())}
+	return excerptTurn{user: truncateExcerptContext(domain.WithoutSlackReply(user.String())), assistant: truncateExcerptContext(assistant.String())}
 }
 
 // validateExcerptReferences checks what can be checked without the transcript,

@@ -514,6 +514,18 @@ describe("AgentModelPicker", () => {
 		expect(await screen.findByText("GPT X")).toBeInTheDocument();
 	});
 
+	it("names the saved model and effort while the chat is still being read", () => {
+		const client = new QueryClient();
+		client.setQueryData(["agent-models", "claude-code"], { models: [{ id: "claude-opus-5-6", label: "Claude Opus 5.6" }] });
+		render(
+			<QueryClientProvider client={client}>
+				<TurnSettingsBar harness="claude-code" models={[]} settings={{ model: "claude-opus-5-6", reasoningEffort: "high" }} disabled onChange={vi.fn()}
+					agentSwitch={{ projectId: "p", onPendingChange: vi.fn() }} />
+			</QueryClientProvider>,
+		);
+		expect(pickerTrigger()).toHaveTextContent("Opus 5.6High");
+	});
+
 	it("lists the agent's models while it starts, checked on the saved one, until it reports its own", async () => {
 		const user = userEvent.setup();
 		const { current } = open(undefined, false, "codex", { models: [], modelId: undefined, modelLabel: "Codex" }, false, true, "gpt-x");

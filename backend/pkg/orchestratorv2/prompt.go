@@ -38,6 +38,8 @@ type PromptInput struct {
 	ExactReviews bool
 	// Questions is set by a Cloud control plane that asks the orchestrator its workers' questions first. Local always does.
 	Questions bool
+	// Slack says AO Cloud offers Slack bots, so `ao slack send` works once the user adds one.
+	Slack bool
 }
 
 // SystemPrompt is the V2 orchestrator's standing prompt, before its identity, rules and objective.
@@ -47,13 +49,14 @@ func SystemPrompt(in PromptInput) string {
 	in.Questions = in.Questions || in.Host == Local
 	data := struct {
 		PromptInput
-		Cloud       bool
-		ReplyRule   string
-		LinkRule    string
-		AskReview   string
-		ReviewYes   string
-		ReviewStart string
-	}{in, in.Host == Cloud, ReplyRule, SessionLinkRule("{orchestrator-id}"), askReview(in.Host), reviewYes, startReview(in.Host, in.ExactReviews, "ao review trigger <id>", "the task's")}
+		Cloud        bool
+		ReplyRule    string
+		QuestionRule string
+		LinkRule     string
+		AskReview    string
+		ReviewYes    string
+		ReviewStart  string
+	}{in, in.Host == Cloud, ReplyRule, QuestionRule, SessionLinkRule("{orchestrator-id}"), askReview(in.Host), reviewYes, startReview(in.Host, in.ExactReviews, "ao review trigger <id>", "the task's")}
 	if err := promptTemplate.Execute(&b, data); err != nil {
 		panic(err)
 	}

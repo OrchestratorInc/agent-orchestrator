@@ -12,7 +12,7 @@ import { setSessionPreviewDragSuppressed } from "../hooks/useSessionPreviewHover
 import { useLatestCallback } from "../hooks/useStable";
 import { useTitleMarquee } from "../hooks/useTitleMarquee";
 import { apiErrorMessage } from "../lib/api-client";
-import { sessionUiKey } from "../lib/hosts";
+import { cloudHostOrg, sessionUiKey } from "../lib/hosts";
 import type { SessionRowIndicator } from "../lib/session-presentation";
 import { dropZoneAt, folderDropZones, groupEndDropId, isPinnedWorker, sessionDropZones, type DropGroup, type PlaceSession, type SessionSlot } from "../lib/sidebar-order";
 import { cn } from "../lib/utils";
@@ -52,7 +52,7 @@ export function SessionRowMenuItems({ session, ...options }: { session: Workspac
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
 	const scope = useContext(FolderScopeContext);
-	const folders = useProjectFolders(session.cloud ? null : scope);
+	const folders = useProjectFolders(Boolean(session.cloud) === Boolean(cloudHostOrg(scope?.hostId)) ? scope : null);
 	const setFolderDraft = useSidebarViewStore((state) => state.setFolderDraft);
 	const key = sessionUiKey(session.id, session.hostId);
 	const current = folders?.find((folder) => folder.sessionKeys.includes(key));

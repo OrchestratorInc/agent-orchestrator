@@ -209,6 +209,31 @@ type orchestratorIdentity struct {
 	FirstFocus        string `json:"firstFocus,omitempty"`
 
 	StoppedWork *stoppedOrchestratorWork `json:"stoppedWork,omitempty"`
+
+	ObjectiveRulesFor string           `json:"objectiveRulesFor,omitempty"`
+	PreviousSetup     *objectiveSetup  `json:"previousSetup,omitempty"`
+	ObjectiveReview   *objectiveReview `json:"objectiveReview,omitempty"`
+}
+
+// objectiveSetup mirrors domain.ObjectiveSetup.
+type objectiveSetup struct {
+	Objective      string          `json:"objective"`
+	Template       string          `json:"template,omitempty"`
+	Rules          string          `json:"rules,omitempty"`
+	PRWatch        bool            `json:"prWatch,omitempty"`
+	Routines       []routineConfig `json:"routines,omitempty"`
+	WatchesEndedAt time.Time       `json:"watchesEndedAt,omitzero"`
+	RoutinesEnded  bool            `json:"routinesEnded,omitempty"`
+}
+
+// objectiveReview mirrors domain.ObjectiveReview.
+type objectiveReview struct {
+	From string    `json:"from,omitempty"`
+	At   time.Time `json:"at"`
+	Told bool      `json:"told,omitempty"`
+
+	SentFrom string    `json:"sentFrom,omitempty"`
+	SentAt   time.Time `json:"sentAt,omitzero"`
 }
 
 // stoppedOrchestratorWork mirrors domain.StoppedOrchestratorWork.

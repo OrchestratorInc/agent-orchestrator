@@ -39,8 +39,9 @@ export function readDraftMentions(scopeKey: string): ComposerMention[] {
 		cacheFor(store).set(scopeKey, raw);
 		if (!raw) return [];
 		const saved = JSON.parse(raw) as unknown;
-		return Array.isArray(saved) ? saved.filter(valid).map(({ kind, id, name, look, at }) => ({
-			kind, id, name, ...(typeof look === "string" ? { look } : {}), ...(typeof at === "number" ? { at } : {}),
+		return Array.isArray(saved) ? saved.filter(valid).map(({ kind, id, name, look, hostId, host, cloudOrgId, at }) => ({
+			kind, id, name, ...(typeof look === "string" ? { look } : {}),
+			...(typeof hostId === "string" ? { hostId } : {}), ...(typeof host === "string" ? { host } : {}), ...(typeof cloudOrgId === "string" ? { cloudOrgId } : {}), ...(typeof at === "number" ? { at } : {}),
 		})) : [];
 	} catch {
 		return [];

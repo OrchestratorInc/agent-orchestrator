@@ -32,6 +32,7 @@ import (
 	"github.com/aoagents/agent-orchestrator/backend/internal/domain"
 	"github.com/aoagents/agent-orchestrator/backend/internal/filesnapshot"
 	"github.com/aoagents/agent-orchestrator/backend/internal/ports"
+	"github.com/aoagents/agent-orchestrator/backend/pkg/quickreply"
 )
 
 const (
@@ -170,6 +171,7 @@ type Store interface {
 	AppendCommandOutput(ctx context.Context, conversationID, providerItemID, delta string, now time.Time) (bool, error)
 	SetTurnDiff(ctx context.Context, conversationID, providerTurnID string, diff domain.ConversationTurnDiff, now time.Time) (bool, error)
 	SetTurnArtifacts(ctx context.Context, conversationID, providerTurnID string, artifacts []domain.ConversationTurnArtifact) (bool, error)
+	SetTurnQuickReplies(ctx context.Context, conversationID, providerTurnID string, replies []quickreply.Reply) (bool, error)
 
 	// Streamed provider prose for an activity: reasoning summaries, terminal
 	// keystrokes, tool progress. Appended many times and then replaced by the
@@ -235,6 +237,7 @@ const (
 	controllerHandoffInterfaceInterrupt
 	controllerHandoffIdleBranch
 	controllerHandoffHibernate
+	controllerHandoffMergeArchive
 )
 
 func interfaceHandoff(policy domain.SessionInterfaceTransitionPolicy) controllerHandoff {
@@ -409,6 +412,7 @@ type Controller struct {
 	// daemonStoppedTurn is the turn Orchestrator itself asked the provider to stop; its end releases the queue.
 	daemonStoppedTurn string
 	branchHandoffDone chan struct{}
+	mergeArchiveDone  chan struct{}
 	// keepQueuedThroughHandoff is set when an idle provider switch found queued
 	// messages waiting on a failed turn's queue hold. They go on with the chat, so
 	// this controller's end must not settle them as work it left behind. Edits and
@@ -2002,10 +2006,13 @@ func (c *Controller) sendLocked(
 		}
 	}
 	c.mu.Lock()
-	handoff := c.handoff != controllerHandoffNone
+	handoff := c.handoff
 	pauseDrain := c.pauseDrainForSwitch
 	c.mu.Unlock()
-	if handoff || c.waitingForResume(ctx) {
+	if handoff == controllerHandoffMergeArchive {
+		return domain.ConversationTurn{}, ErrNoController
+	}
+	if handoff != controllerHandoffNone || c.waitingForResume(ctx) {
 		return domain.ConversationTurn{}, ErrControllerHandoff
 	}
 	// A retry of a message AO already recorded gets its usual answer; anything
@@ -5962,6 +5969,32 @@ func (c *Controller) handoffActive() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return c.handoff != controllerHandoffNone
+}
+
+func (c *Controller) handoffErr() error {
+	c.mu.Lock()
+	handoff := c.handoff
+	c.mu.Unlock()
+	if handoff == controllerHandoffMergeArchive {
+		return ErrNoController
+	}
+	if handoff != controllerHandoffNone {
+		return ErrControllerHandoff
+	}
+	return nil
+}
+
+func (c *Controller) releaseMergeArchive() {
+	c.mu.Lock()
+	done := c.mergeArchiveDone
+	c.mergeArchiveDone = nil
+	if c.handoff == controllerHandoffMergeArchive && !c.terminating {
+		c.handoff = controllerHandoffNone
+	}
+	c.mu.Unlock()
+	if done != nil {
+		close(done)
+	}
 }
 
 // planItemID keys a plan's timeline row. The provider sends no item id with a plan

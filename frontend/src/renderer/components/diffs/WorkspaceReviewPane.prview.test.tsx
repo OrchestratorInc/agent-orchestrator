@@ -89,7 +89,7 @@ describe("WorkspaceReviewPane PR threads and view options", () => {
 		patch = "diff --git a/main.go b/main.go\n";
 		scrollToMock.mockReset();
 		getMock.mockReset().mockImplementation(async (path: string) => path.endsWith("/pr")
-			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads: THREADS }] } }
+			? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, mergeability: {}, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads: THREADS }] } }
 			: { data: {} });
 		postMock.mockReset().mockImplementation(async (path: string) => path.endsWith("/workspace/diffs")
 			? { data: { sessionId: "sess-1", workspaceVersion: "v1", groups: [{ repository: "", patch, truncated: false, includedPaths: ["main.go"], deferred: [] }] } }
@@ -108,7 +108,7 @@ describe("WorkspaceReviewPane PR threads and view options", () => {
 
 	it("shows only its own PR's threads when it reviews one PR that shares its head with another", async () => {
 		const other = "https://github.com/o/r/pull/2";
-		const pr = (url: string, number: number, threads: unknown[]) => ({ url, number, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads });
+		const pr = (url: string, number: number, threads: unknown[]) => ({ url, number, provider: "github", state: "open", headSha, mergeability: {}, review: {}, reviewObservedAt: "2026-11-25T10:00:00Z", threads });
 		getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
 			? { data: { sessionId: "sess-1", prs: [pr(PR_URL, 1, THREADS), pr(other, 2, [{ id: "OTHER", path: "main.go", line: 15, resolved: false, comments: [comment("9", "From the other PR")] }])] } }
 			: { data: {} });
@@ -181,7 +181,7 @@ describe("WorkspaceReviewPane PR threads and view options", () => {
 		vi.useFakeTimers({ shouldAdvanceTime: true });
 		try {
 			getMock.mockImplementation(async (path: string) => path.endsWith("/pr")
-				? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
+				? { data: { sessionId: "sess-1", prs: [{ url: PR_URL, number: 1, provider: "github", state: "open", headSha, mergeability: {}, review: {}, reviewObservedAt: "0001-01-01T00:00:00Z", threads: [] }] } }
 				: { data: {} });
 			const onThreadRequestHandled = vi.fn();
 			const onThreadRequestMissed = vi.fn();
