@@ -61,13 +61,17 @@ vi.mock("./review-action-button", async () => {
 	const React = await import("react");
 	return { ReviewActionButton: (props: object) => React.createElement("ReviewActionButton", props) };
 });
+const page = vi.hoisted(() => ({ focused: true }));
 vi.mock("expo-router", async () => {
 	const React = await import("react");
 	const Toolbar = Object.assign(() => null, { Button: () => null });
 	return {
 		Stack: { Toolbar },
 		useLocalSearchParams: () => ({ sessionId: "worker-1", prNumber: "12", prUrl: "https://github.com/acme/repo/pull/12", hostId: fixtures.hostId }),
-		useFocusEffect: (effect: () => void) => React.useEffect(() => { effect(); }, [effect]),
+		useFocusEffect: (effect: () => void | (() => void)) => {
+			const { focused } = page;
+			React.useEffect(() => focused ? effect() : undefined, [effect, focused]);
+		},
 		useNavigation: () => ({ setOptions: vi.fn(), getState: () => ({ routes: [], index: 0 }) }),
 		useRouter: () => ({ push: vi.fn(), back: vi.fn(), canGoBack: () => false }),
 	};
@@ -121,9 +125,10 @@ vi.mock("./haptics", () => ({ haptics: { tap: vi.fn(), success: vi.fn(), select:
 vi.mock("./openGitHub", () => ({ openGitHub: vi.fn() }));
 vi.mock("./pageNavigation", () => ({ useOpenPage: () => fixtures.openPage }));
 vi.mock("./RouteErrorBoundary", () => ({ RouteErrorBoundary: () => null }));
-const cloudState = vi.hoisted(() => ({ client: {} as unknown, org: null as null | { id: string }, status: "signed-out", shared: [], sharedAccess: {} }));
+const cloudState = vi.hoisted(() => ({ client: {} as unknown, account: null as null | { id: string }, org: null as null | { id: string }, status: "signed-out", shared: [], sharedAccess: {} }));
 vi.mock("./cloud/CloudProvider", () => ({ useCloud: () => cloudState }));
 
+import { getSessionReviews } from "./api";
 import ReviewDetailScreen from "../app/review/[sessionId]";
 import { resetPRMerges } from "./prMergeTracker";
 
@@ -154,6 +159,7 @@ beforeEach(() => {
 	fixtures.hostStates = [{ hostId: "dev", name: "Studio Mac" }];
 	fixtures.connected = true;
 	cloudState.client = {};
+	cloudState.account = null;
 	cloudState.org = null;
 	cloudState.status = "signed-out";
 	const error = console.error;
@@ -533,6 +539,21 @@ describe("a Cloud worker's pull request", () => {
 		expect(mergeBar()).toHaveLength(1);
 	});
 
+	it.each(["account", "organization", "client"])("loads a new %s without waiting for or applying the old review", async (change) => {
+		const client = signedIn();
+		cloudState.account = { id: "first" };
+		const previous = Promise.withResolvers<Awaited<ReturnType<typeof client.getSessionReviewState>>>();
+		client.getSessionReviewState.mockReturnValueOnce(previous.promise);
+		await render();
+		if (change === "account") cloudState.account = { id: "second" };
+		if (change === "organization") cloudState.org = { id: "org-2" };
+		if (change === "client") signedIn();
+		await act(async () => { renderer!.update(<ReviewDetailScreen />); });
+		expect(mergeBar()).toHaveLength(1);
+		await act(async () => { previous.resolve({ sessionId: "worker-1", reviews: [], runs: [] }); });
+		expect(mergeBar()).toHaveLength(1);
+	});
+
 	it("names the squash Cloud does, whatever method this repository remembers", async () => {
 		const storage = (await import("@react-native-async-storage/async-storage")).default;
 		vi.mocked(storage.getItem).mockImplementation(async (key: string) => key === "ao.prMergeMethod" ? JSON.stringify({ "acme/repo": "rebase" }) : null);
@@ -644,6 +665,72 @@ describe("the PR page", () => {
 		await act(async () => { segments().props.onChange(section); });
 	}
 	beforeEach(() => { fixtures.getSession.mockRejectedValue(new Error("not found")); });
+
+	describe("while automatic review polls the page", () => {
+		beforeEach(() => {
+			vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+			fixtures.sessions = [worker({ autoReviewEnabled: true })];
+		});
+		afterEach(() => {
+			page.focused = true;
+			vi.useRealTimers();
+		});
+		const tick = async (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+
+		it("shows a first read slower than several polls, then recovers from a failed poll", async () => {
+			const first = Promise.withResolvers<unknown[]>();
+			fixtures.getSessionPR.mockReturnValueOnce(first.promise).mockResolvedValue([daemonPR({ title: "Updated" })]);
+			await render();
+			await tick(6_000);
+			await act(async () => { first.resolve([daemonPR()]); });
+			expect(texts()).toContain("Improve mobile review");
+			expect(fixtures.getSessionPR).toHaveBeenCalledOnce();
+
+			const paired = Promise.withResolvers<unknown[]>();
+			fixtures.getSessionPR.mockReturnValueOnce(paired.promise);
+			vi.mocked(getSessionReviews).mockRejectedValueOnce(new Error("offline"));
+			await tick(4_000);
+			expect(fixtures.getSessionPR).toHaveBeenCalledTimes(2);
+			await act(async () => { paired.resolve([]); });
+			expect(texts()).toContain("Improve mobile review");
+			await tick(2_000);
+			expect(texts()).toContain("Updated");
+		});
+
+		it.each(["pull", "state change"])("lets a %s supersede a poll and finish even if the poll returns first", async (action) => {
+			const poll = Promise.withResolvers<unknown[]>();
+			const fresh = Promise.withResolvers<unknown[]>();
+			fixtures.getSessionPR.mockResolvedValueOnce([daemonPR()]).mockReturnValueOnce(poll.promise).mockReturnValueOnce(fresh.promise);
+			await render();
+			await tick(2_000);
+			if (action === "pull") {
+				act(() => { void byType("ScrollView")[0].props.refreshControl.props.onRefresh(); });
+			} else {
+				const menu = byType("MenuView").find((node) => node.props.testID === "pr-state-menu")!;
+				await act(async () => { menu.props.onPressAction({ nativeEvent: { event: "draft" } }); });
+			}
+			await act(async () => { poll.resolve([daemonPR({ title: "Outdated" })]); });
+			await tick(4_000);
+			expect(fixtures.getSessionPR).toHaveBeenCalledTimes(3);
+			expect(texts()).toContain("Improve mobile review");
+			await act(async () => { fresh.resolve([daemonPR({ title: "Current" })]); });
+			expect(texts()).toContain("Current");
+		});
+
+		it("stops polling when covered and reads once on return", async () => {
+			fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
+			await render();
+			page.focused = false;
+			await act(async () => { renderer!.update(<ReviewDetailScreen />); });
+			fixtures.getSessionPR.mockResolvedValue([daemonPR({ title: "While away" })]);
+			await tick(6_000);
+			expect(texts()).toContain("Improve mobile review");
+			page.focused = true;
+			await act(async () => { renderer!.update(<ReviewDetailScreen />); });
+			expect(texts()).toContain("While away");
+			expect(fixtures.getSessionPR).toHaveBeenCalledTimes(2);
+		});
+	});
 
 	it("heads the page with the PR's state, repository, title and facts", async () => {
 		fixtures.getSessionPR.mockResolvedValue([daemonPR()]);
