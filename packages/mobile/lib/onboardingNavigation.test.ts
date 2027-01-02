@@ -53,7 +53,7 @@ describe("completeOnboarding", () => {
 	it("is used after signing in from onboarding brings in a machine", () => {
 		const onboarding = readFileSync(fileURLToPath(new URL("../app/onboarding.tsx", import.meta.url)), "utf8");
 		// "Continue signing in" while a sign-in is still open in the browser (Android).
-		expect(onboarding).toContain('title={waitingForBrowser ? "Continue signing in" : "Sign in"}');
+		expect(onboarding).toContain('title={waitingForBrowser ? "Continue signing in" : failure ? "Try again" : "Sign in"}');
 		expect(onboarding).toMatch(/await syncAccountHosts\(account\);[\s\S]*completeOnboarding\(navigation\);/);
 	});
 
