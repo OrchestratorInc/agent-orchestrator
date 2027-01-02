@@ -1520,18 +1520,28 @@ function CloudProjectCard({
 		if (!githubAppRepos.data.some((repo) => repo.githubRepositoryId === selectedRepoId)) setSelectedRepoId("");
 	}, [appConnected, selectedRepoId, githubAppRepos.data]);
 
+	// Sent again after a lost answer, the same key returns the orchestrator already made.
+	const ownAttempt = useRef<{ request: string; key: string; color: string }>(undefined);
 	const createOwnOrchestrator = (orgId: string, repo: { name: string; githubRepositoryId: string }, config: CloudCpCreateOrchestratorRequest["config"]) => {
 		const extraIds = extraRepoUrls.filter((url) => url !== "").map((url) => {
 			const id = githubAppRepos.data?.find((item) => sameRepository(canonicalGitHubUrl(item.fullName), url))?.githubRepositoryId;
 			if (!id) throw new AoError("CLOUD_REPO_NOT_GRANTED", t("createProject.couldNotAdd"));
 			return id;
 		});
+		const request = JSON.stringify([orgId, repo.githubRepositoryId, config]);
+		if (ownAttempt.current?.request !== request) ownAttempt.current = { request, key: crypto.randomUUID(), color: nextBotColor([]) };
+		const { key, color } = ownAttempt.current;
 		return createOrchestratorOnUsedRepository<CloudCpProject>({
 			name: repo.name,
 			repositoryIds: [repo.githubRepositoryId, ...extraIds],
-			create: async (name) => (await client.createOrchestrator(orgId, { name, color: nextBotColor([]), config })).project,
+			create: async (name) => (await client.createOrchestrator(orgId, { name, color, config }, { idempotencyKey: `${key}:${name}` })).project,
 			addRepository: async (projectId, id) => (await client.addProjectRepository(orgId, projectId, id)).project,
-			remove: (projectId) => client.deleteProject(orgId, projectId),
+			remove: async (projectId) => {
+				await client.deleteProject(orgId, projectId).catch((error: unknown) => {
+					if (!(error instanceof CloudCpError && error.status === 404)) throw error;
+				});
+				ownAttempt.current = undefined;
+			},
 		});
 	};
 
@@ -1595,6 +1605,7 @@ function CloudProjectCard({
 					try {
 						const project = await createOwnOrchestrator(org.id, selectedRepo, ownConfig);
 						await finishCreate(project, offering);
+						ownAttempt.current = undefined;
 						onCreated(project.id);
 					} catch (cause) {
 						setSubmitError(cause instanceof Error ? cause.message : t("createProject.couldNotAdd"));

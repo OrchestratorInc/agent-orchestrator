@@ -1,6 +1,10 @@
 const MAX_NAME_TRIES = 50;
 const MAX_NAME_LENGTH = 64;
 
+function errorCode(error: unknown) {
+	return (error as { code?: unknown } | null)?.code;
+}
+
 /**
  * Makes a private Cloud orchestrator on repositories another project already
  * has: the organization shares one project per repository, and a person's own
@@ -20,12 +24,18 @@ export async function createOrchestratorOnUsedRepository<P extends { id: string 
 		try {
 			project = await create(name.slice(0, MAX_NAME_LENGTH - suffix.length) + suffix);
 		} catch (error) {
-			if ((error as { code?: unknown } | null)?.code !== "orchestrator_name_taken" || number >= MAX_NAME_TRIES) throw error;
+			if (errorCode(error) !== "orchestrator_name_taken" || number >= MAX_NAME_TRIES) throw error;
 		}
 	}
 	const { id } = project;
 	try {
-		for (const repositoryId of repositoryIds) project = await addRepository(id, repositoryId);
+		for (const repositoryId of repositoryIds) {
+			try {
+				project = await addRepository(id, repositoryId);
+			} catch (error) {
+				if (errorCode(error) !== "repository_already_added") throw error;
+			}
+		}
 		return project;
 	} catch (error) {
 		await remove(id).catch(() => undefined);

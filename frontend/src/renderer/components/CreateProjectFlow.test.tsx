@@ -2692,6 +2692,7 @@ describe("CreateProjectFlow project import validation", () => {
 		);
 		settingsMocks.orchestratorMode = "v2";
 		cloudMocks.createOrchestrator
+			.mockRejectedValueOnce(new TypeError("Failed to fetch"))
 			.mockRejectedValueOnce(new CloudCpError("taken", { status: 409, code: "orchestrator_name_taken" }))
 			.mockResolvedValueOnce({ project: { id: "cp-own", config: {} } });
 		cloudMocks.addProjectRepository.mockResolvedValue({ project: { id: "cp-own", config: {} }, repositories: [] });
@@ -2708,9 +2709,14 @@ describe("CreateProjectFlow project import validation", () => {
 		await user.click(await screen.findByRole("combobox", { name: "Select a repository" }));
 		await user.click(await screen.findByRole("option", { name: /acme\/private-repo/ }));
 		await user.click(await screen.findByRole("button", { name: "Create" }));
+		await screen.findByText("Failed to fetch");
+		await user.click(screen.getByRole("button", { name: "Create" }));
 
 		await waitFor(() => expect(openProject).toHaveBeenCalledWith("cp-own"));
-		expect(cloudMocks.createOrchestrator.mock.calls.map(([, body]) => body.name)).toEqual(["r".repeat(64), `${"r".repeat(62)} 2`]);
+		expect(cloudMocks.createOrchestrator.mock.calls.map(([, body]) => body.name)).toEqual(["r".repeat(64), "r".repeat(64), `${"r".repeat(62)} 2`]);
+		const [lost, resent, numbered] = cloudMocks.createOrchestrator.mock.calls;
+		expect(resent).toEqual(lost);
+		expect(numbered?.[2].idempotencyKey).not.toBe(lost?.[2].idempotencyKey);
 		expect(cloudMocks.createOrchestrator.mock.lastCall?.[1].config).not.toHaveProperty("repos");
 		expect(cloudMocks.addProjectRepository).toHaveBeenCalledWith("org-1", "cp-own", "555");
 		expect(openProject).toHaveBeenCalledOnce();
