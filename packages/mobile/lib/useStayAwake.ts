@@ -1,5 +1,6 @@
 import { useFocusEffect } from "expo-router";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { AoError } from "../../shared/telemetry/ao-error";
 import type { ServerConfig } from "./config";
 import { haptics } from "./haptics";
 import { getStayAwake, setStayAwake, stayAwakeError, type StayAwake } from "./stayAwake";
@@ -44,7 +45,7 @@ export function useStayAwake(cfg: ServerConfig | null, notify: (text: string) =>
 			if (run !== latest.current) return;
 			const target = cfgRef.current;
 			try {
-				if (!target) throw new Error("No connection to this machine");
+				if (!target) throw new AoError("STAY_AWAKE_NO_CONNECTION", "No connection to this machine");
 				saved.current = await setStayAwake(target, on);
 			} catch (error) {
 				if (mounted.current) {
