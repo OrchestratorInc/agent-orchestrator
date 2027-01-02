@@ -435,7 +435,7 @@ export type CloudCpCreateComputeConnectionRequest = CreateComputeConnectionInput
 export type CloudCpUpdateComputeConnectionRequest = UpdateComputeConnectionInput;
 /** Where a session runs: AO Cloud, or one of the org's own compute connections. */
 export type CloudCpSessionCompute = SessionCompute;
-import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput, SlackConnection, SlackConnectionResponse, SlackAuthorization, ConnectSlackInput, SlackBot, SlackBotResponse, UpdateSlackBotInput, SlackBotList, SlackBotPlace, SlackChannel, SlackChannelList } from "../../../../../packages/cloud-client/src/types";
+import type { Project as CloudProjectSchema, OrchestratorMode as CloudOrchestratorModeSchema, ProjectRoutineList, ProjectFollowUpList, NeedsYouList, OrchestratorIdentityView as CloudOrchestratorIdentitySchema, SetOrchestratorIdentityInput, CreateOrchestratorInput, ProjectRepositoryEntry, ProjectRepositoryChange, EnsureChatOrchestratorInput, EnsureChatOrchestratorResult, ProjectConfig, ProjectAgentConfig, ProjectSettingsInput, ProjectEnvironment, ProjectIntakeStatus, ProjectTrackerIntake, BrowserSignins, Automation, AutomationRun, AutomationList, AutomationRunList, CreateAutomationInput, UpdateAutomationInput, Goal, GoalList, GoalEnvelope, GoalStepInput, CreateGoalInput, UpdateGoalInput, SetGoalPlanInput, UpdateGoalStepInput, GoalAction, ServiceKey, ServiceKeyLevel, ServiceKeyList, ServiceKeyComputer, SetServiceKeyComputersInput, CreateServiceKeyInput, CreatedServiceKey, Secret, SecretList, SecretMode, SecretInjection, CreateSecretInput, UpdateSecretInput, RepositoryRequest, SessionCommandRun, SessionCommandRunList, RunSessionCommandInput, SlackConnection, SlackConnectionResponse, SlackAuthorization, ConnectSlackInput, SlackBot, SlackBotResponse, UpdateSlackBotInput, SlackBotList, SlackBotPlace, SlackChannel, SlackChannelList } from "../../../../../packages/cloud-client/src/types";
 export type { ProjectRoutineList as CloudCpProjectRoutineList, ProjectFollowUpList as CloudCpProjectFollowUpList, NeedsYouList as CloudCpNeedsYouList };
 
 export type CloudCpProjectAgentConfig = ProjectAgentConfig;
@@ -463,6 +463,15 @@ export type CloudCpAutomationList = AutomationList;
 export type CloudCpAutomationRunList = AutomationRunList;
 export type CloudCpCreateAutomationRequest = CreateAutomationInput;
 export type CloudCpUpdateAutomationRequest = UpdateAutomationInput;
+export type CloudCpGoal = Goal;
+export type CloudCpGoalList = GoalList;
+export type CloudCpGoalEnvelope = GoalEnvelope;
+export type CloudCpGoalStepInput = GoalStepInput;
+export type CloudCpCreateGoalRequest = CreateGoalInput;
+export type CloudCpUpdateGoalRequest = UpdateGoalInput;
+export type CloudCpSetGoalPlanRequest = SetGoalPlanInput;
+export type CloudCpUpdateGoalStepRequest = UpdateGoalStepInput;
+export type CloudCpGoalAction = GoalAction;
 /** An organization key a script, CI job or bot calls AO Cloud with. */
 export type CloudCpServiceKey = ServiceKey;
 export type CloudCpServiceKeyLevel = ServiceKeyLevel;

@@ -27,7 +27,7 @@ import {
 	type UniqueIdentifier,
 } from "@dnd-kit/core";
 import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
-import { Archive, CalendarClock, ChevronDown, Copy, FolderPlus, GitPullRequest, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, WandSparkles, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
+import { Archive, CalendarClock, ListChecks, ChevronDown, Copy, FolderPlus, GitPullRequest, LayoutGrid, Package, Gauge, LogIn, LogOut, PanelLeft, Pin, PinOff, LoaderCircle, Laptop, Monitor, Pencil, Plus, RotateCw, Search, Settings, Settings2, Trash2, User, WandSparkles, ArrowLeft, MessagesSquare, MoreHorizontal, WifiOff } from "@/components/app-icons";
 import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffect, memo, useMemo, useRef, useState, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { flushSync } from "react-dom";
 import { artifactCount, groupArtifactsByProject, withKeptArtifacts } from "../lib/artifacts";
@@ -506,6 +506,7 @@ function useSelection() {
 	const goPullRequests = useCallback(() => void navigate({ to: "/pull-requests" }), [navigate]);
 	const goWrapped = useCallback(() => void navigate({ to: "/wrapped" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
+	const goGoals = useCallback(() => void navigate({ to: "/goals" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
 	// Only shows the page: looking at a paired device turns nothing on.
@@ -535,6 +536,7 @@ function useSelection() {
 		isPullRequests: pathname === "/pull-requests",
 		isWrapped: pathname === "/wrapped",
 		isThreads: pathname === "/threads",
+		isGoals: pathname === "/goals",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -546,6 +548,7 @@ function useSelection() {
 		goPullRequests,
 		goWrapped,
 		goThreads,
+		goGoals,
 		goUsage,
 		// Settings is a modal — open it in place so the current page (session
 		// terminal, board, etc.) stays underneath.
@@ -554,7 +557,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goPullRequests, goWrapped, goAutomations, goThreads, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goPullRequests, goWrapped, goAutomations, goThreads, goGoals, goUsage, goMobileDevices, goGlobalSettings, goHome, goProject, goSession, goSettings, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1116,6 +1119,9 @@ export const SidebarV2 = memo(function SidebarV2({
 						<SidebarStripButton active={selection.isAutomations} label={t("automations.title")} onClick={selection.goAutomations}>
 							<CalendarClock aria-hidden="true" />
 						</SidebarStripButton>
+						<SidebarStripButton active={selection.isGoals} label={t("goals.title")} onClick={selection.goGoals}>
+							<ListChecks aria-hidden="true" />
+						</SidebarStripButton>
 						<SidebarStripButton active={selection.isArtifacts} label={t("artifacts.title")} onClick={selection.goArtifacts}>
 							<Package aria-hidden="true" />
 						</SidebarStripButton>
@@ -1204,6 +1210,15 @@ export const SidebarV2 = memo(function SidebarV2({
 							label={t("automations.title")}
 							onClick={selection.goAutomations}
 							tooltip={isCollapsed ? t("automations.title") : undefined}
+						/>
+					</SidebarMenuItem>
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isGoals}
+							icon={<ListChecks aria-hidden="true" />}
+							label={t("goals.title")}
+							onClick={selection.goGoals}
+							tooltip={isCollapsed ? t("goals.title") : undefined}
 						/>
 					</SidebarMenuItem>
 					<SidebarMenuItem>

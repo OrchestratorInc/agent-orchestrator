@@ -1471,7 +1471,7 @@ describe("Sessions and orchestrators", () => {
 		renderSidebar({ workspaces: [project] });
 		const toolbar = () => document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
 		const button = within(toolbar()).getByRole("button", { name: "Pull requests" });
-		expect(within(toolbar()).getAllByRole("button")[2]).toBe(button);
+		expect(within(toolbar()).getAllByRole("button")[3]).toBe(button);
 		expect(button).not.toHaveAttribute("aria-current");
 		await user.click(button);
 		expect(navigateMock).toHaveBeenCalledWith({ to: "/pull-requests" });
@@ -1492,7 +1492,8 @@ describe("Sessions and orchestrators", () => {
 		const toolbar = document.querySelector<HTMLElement>('[data-slot="sidebar-header"] [data-sidebar-nav-strip]')!;
 		const buttons = within(toolbar).getAllByRole("button");
 		expect(buttons[0]).toHaveAccessibleName("Automations");
-		expect(buttons[1]).toHaveAccessibleName("Artifacts");
+		expect(buttons[1]).toHaveAccessibleName("Goals");
+		expect(buttons[2]).toHaveAccessibleName("Artifacts");
 		expect(within(toolbar).queryByRole("button", { name: /^Devices/ })).toBeNull();
 		expect(buttons.at(-2)).toHaveAccessibleName("Usage");
 		expect(buttons.at(-1)).toHaveAccessibleName("Search");

@@ -23,6 +23,7 @@ import {
 	Archive,
 	ArrowRightLeft,
 	CalendarClock,
+	ListChecks,
 	WandSparkles,
 	ChevronRight,
 	Copy,
@@ -611,6 +612,7 @@ function useSelection() {
 	const goArtifacts = useCallback(() => void navigate({ to: "/artifacts" }), [navigate]);
 	const goWrapped = useCallback(() => void navigate({ to: "/wrapped" }), [navigate]);
 	const goThreads = useCallback(() => void navigate({ to: "/threads" }), [navigate]);
+	const goGoals = useCallback(() => void navigate({ to: "/goals" }), [navigate]);
 	const goUsage = useCallback(() => void navigate({ to: "/usage" }), [navigate]);
 	const goStandaloneBoard = useCallback(() => void navigate({ to: "/sessions" }), [navigate]);
 	const goGlobalSettings = useCallback(() => openGlobalSettings(), [openGlobalSettings]);
@@ -640,6 +642,7 @@ function useSelection() {
 		isArtifacts: pathname === "/artifacts",
 		isWrapped: pathname === "/wrapped",
 		isThreads: pathname === "/threads",
+		isGoals: pathname === "/goals",
 		isUsage: pathname === "/usage",
 		activeRemoteHostId: params.hostId,
 		activeRemoteProjectId: params.hostId ? params.projectId : undefined,
@@ -651,6 +654,7 @@ function useSelection() {
 		goArtifacts,
 		goWrapped,
 		goThreads,
+		goGoals,
 		goUsage,
 		goStandaloneBoard,
 		// Settings is a modal — open it in place so the current page (session
@@ -660,7 +664,7 @@ function useSelection() {
 		goSettings,
 		goProject,
 		goSession,
-	}), [goArtifacts, goWrapped, goAutomations, goThreads, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
+	}), [goArtifacts, goWrapped, goAutomations, goThreads, goGoals, goUsage, goConnectMobile, goGlobalSettings, goHome, goProject, goSession, goSettings, goStandaloneBoard, params.hostId, params.projectId, params.sessionId, pathname]);
 }
 
 // The sidebar's resize line traces the center panel's left border, wherever its inset puts it.
@@ -1351,6 +1355,15 @@ export const Sidebar = memo(function Sidebar({
 							label={t("automations.title")}
 							onClick={selection.goAutomations}
 							tooltip={t("automations.title")}
+						/>
+					</SidebarMenuItem>
+					<SidebarMenuItem>
+						<SidebarTopNavRow
+							active={selection.isGoals}
+							icon={<ListChecks aria-hidden="true" />}
+							label={t("goals.title")}
+							onClick={selection.goGoals}
+							tooltip={t("goals.title")}
 						/>
 					</SidebarMenuItem>
 					<SidebarMenuItem>

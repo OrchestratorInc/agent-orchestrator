@@ -63,6 +63,7 @@ export type NavigateTarget =
 	| { to: "/settings" }
 	| { to: "/usage" }
 	| { to: "/automations" }
+	| { to: "/goals" }
 	| { to: "/artifacts" }
 	| { to: "/pull-requests" }
 	| { to: "/projects/$projectId"; params: { projectId: string } }
@@ -822,6 +823,13 @@ export function buildCommands(ctx: CommandPaletteContext, t: TFunction = appI18n
 		title: t("automations.title"),
 		keywords: ["schedule", "scheduled", "cron", "recurring"],
 		action: { kind: "navigate", target: { to: "/automations" } },
+	});
+	items.push({
+		id: "global-goals",
+		group: "global",
+		title: t("goals.title"),
+		keywords: ["goal", "plan", "planner", "steps", "objective"],
+		action: { kind: "navigate", target: { to: "/goals" } },
 	});
 	items.push({
 		id: "global-artifacts",

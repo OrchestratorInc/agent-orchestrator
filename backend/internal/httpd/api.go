@@ -87,6 +87,7 @@ type APIDeps struct {
 	AutoReview         controllers.AutoReviewInspector
 	Notifications      controllers.NotificationService
 	Reports            controllers.ReportService
+	Goals              controllers.GoalService
 	FollowUps          controllers.FollowUpService
 	SlackSends         controllers.SlackSendService
 	NeedsYou           controllers.NeedsYouService
@@ -252,6 +253,7 @@ type API struct {
 	reviews       *controllers.ReviewsController
 	notifications *controllers.NotificationsController
 	reports       *controllers.ReportsController
+	goals         *controllers.GoalsController
 	followUps     *controllers.FollowUpsController
 	slackSends    *controllers.SlackSendsController
 	needsYou      *controllers.NeedsYouController
@@ -353,6 +355,7 @@ func newAPIControllers(cfg config.Config, deps APIDeps, log *slog.Logger) *API {
 		reviews:       &controllers.ReviewsController{Svc: deps.Reviews, AutoReview: deps.AutoReview},
 		notifications: &controllers.NotificationsController{Svc: deps.Notifications, Stream: deps.NotificationStream},
 		reports:       &controllers.ReportsController{Svc: deps.Reports},
+		goals:         &controllers.GoalsController{Svc: deps.Goals},
 		followUps:     &controllers.FollowUpsController{Svc: deps.FollowUps},
 		slackSends:    &controllers.SlackSendsController{Svc: deps.SlackSends},
 		needsYou:      &controllers.NeedsYouController{Svc: deps.NeedsYou},
@@ -650,6 +653,7 @@ func (a *API) Register(root chi.Router) {
 			a.reviews.Register(r)
 			a.notifications.Register(r)
 			a.reports.Register(r)
+			a.goals.Register(r)
 			a.followUps.Register(r)
 			a.slackSends.Register(r)
 			a.needsYou.Register(r)
