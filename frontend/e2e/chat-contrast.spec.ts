@@ -52,6 +52,10 @@ for (const theme of ["dark", "light"]) {
 					}).toBeGreaterThanOrEqual(4.5);
 				}
 			}
+			const reply = page.getByRole("button", { name: /Show preview/ });
+			await expect(reply).toHaveCSS("color", "rgb(255, 255, 255)");
+			await reply.hover();
+			await expect(reply).toHaveCSS("color", "rgb(255, 255, 255)");
 			const editor = page.getByRole("region", { name: "Send and selected text" }).getByRole("combobox");
 			await editor.selectText();
 			await expect.poll(() => page.evaluate(() => window.getSelection()?.toString())).toBe("Selected text stays readable");

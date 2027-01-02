@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { I18nextProvider } from "react-i18next";
 import { appI18n } from "../../src/renderer/i18n";
 import { TooltipProvider } from "../../src/renderer/components/ui/tooltip";
+import { QuickReplies, QuickReplyStrip } from "../../src/renderer/components/chat/QuickReplyStrip";
 import { ChatComposer } from "../../src/renderer/components/chat/ChatComposer";
 import { SideComposer } from "../../src/renderer/components/chat/IndependentSideChats";
 import { HumanMessageEditor } from "../../src/renderer/components/chat/HumanMessageEditor";
@@ -44,6 +45,16 @@ createRoot(document.getElementById("root")!).render(
 				<Sample name="Side-chat send"><SideSample /></Sample>
 				<Sample name="Side-chat stop"><SideSample running /></Sample>
 				<Sample name="Message-edit send"><HumanMessageEditor text="An edited message" content={[]} sessionId="contrast" apiBaseUrl={null} pending={false} busy={false} onCancel={noop} onSend={noop} /></Sample>
+				<div className="cursor-chat-surface">
+					<QuickReplies.Provider value={{
+						messageId: "offer",
+						replies: [{ label: "Show preview", text: "Show preview", recommended: true }],
+						disabled: false,
+						onPick: noop,
+					}}>
+						<QuickReplyStrip />
+					</QuickReplies.Provider>
+				</div>
 			</div>
 		</main>
 	</TooltipProvider></I18nextProvider></QueryClientProvider>,
