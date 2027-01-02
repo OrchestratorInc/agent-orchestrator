@@ -15,7 +15,7 @@ export function createArtifactSearchEngine(exceptions, options) {
     if (signal?.aborted) throw new DOMException("Cancelled", "AbortError");
     return step.value;
   }
-  var cjkChar = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}]/u;
+  var cjkChar = /[\p{scx=Han}\p{scx=Hira}\p{scx=Kana}\uFF0C\uFF1A\uFF1F\uFF01\uFF08\uFF09]/u;
   function narrowChar(c) {
     var code = c.charCodeAt(0);
     return (code >= 0xFF10 && code <= 0xFF19) || (code >= 0xFF21 && code <= 0xFF3A) || (code >= 0xFF41 && code <= 0xFF5A)
@@ -30,7 +30,7 @@ export function createArtifactSearchEngine(exceptions, options) {
     if (!/^(?:\r\n|\n|\r)$/.test(segments[index].segment)) return false;
     var prev = baseChar(segments[index - 1]), next = baseChar(segments[index + 1]), before = baseChar(segments[index - 2]);
     if (!prev || !next) return false;
-    return (cjkChar.test(prev) && cjkChar.test(next)) || (prev === "-" && /[\p{L}\p{N}]/u.test(before) && /[0-9]/.test(next));
+    return (cjkChar.test(prev) && cjkChar.test(next)) || (/^[-\u2010]$/.test(prev) && /[\p{L}\p{N}]/u.test(before) && /[0-9]/.test(next));
   }
   function* fold(source) {
     if (/^[\x00-\x7F]*$/.test(source) && !(pdfLineWraps && /-(?:\r\n|\n|\r)[0-9]/.test(source))) {
