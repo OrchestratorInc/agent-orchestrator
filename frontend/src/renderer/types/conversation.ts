@@ -668,6 +668,8 @@ export interface OrchestratorMessageDetail {
 	text: string;
 	/** A long tell's rest, shown when opened. */
 	detail?: string;
+	/** A tell as it was written, when `text` and `detail` do not read as it. */
+	full?: string;
 	/** A digest's lines. */
 	items?: string[];
 	wakeKey?: string;
@@ -709,7 +711,7 @@ export function orchestratorTellText(text: string, detail?: string): string {
 
 /** What a tell or digest says, as the chat draws it. */
 export const orchestratorMessageText = (message: OrchestratorMessageDetail) =>
-	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(orchestratorTellText(message.text, message.detail));
+	message.kind === "digest" ? digestLines(message.items ?? []).join("\n\n") : withoutWakeTag(message.full ?? orchestratorTellText(message.text, message.detail));
 
 export interface SystemEventDetail {
 	event?:
