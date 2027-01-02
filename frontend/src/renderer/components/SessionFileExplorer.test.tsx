@@ -390,6 +390,26 @@ describe("SessionFileExplorer", () => {
 		actionsHost.remove();
 	});
 
+	it("keeps the Changes tab's layout choice in View options, not as a button in the row", async () => {
+		const rowHost = document.createElement("div");
+		rowHost.setAttribute("data-files-toolbar-row", "");
+		document.body.append(rowHost);
+		renderWithQuery(
+			<FilesTopbarHostContext.Provider value={rowHost}>
+				<SessionFileExplorer mode="changes" sessionId="sess-changes-row" />
+			</FilesTopbarHostContext.Provider>,
+		);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Split diff view" })).not.toBeInTheDocument();
+		await userEvent.click(screen.getByRole("button", { name: "View options" }));
+		expect(await screen.findByRole("menuitemcheckbox", { name: "Wrap lines" })).toBeInTheDocument();
+		await userEvent.click(screen.getByRole("menuitemradio", { name: "Split" }));
+		expect(screen.getByTestId("review-pane")).toBeInTheDocument();
+		expect(window.localStorage.getItem("ao.files.diffStyle")).toBe("split");
+		rowHost.remove();
+	});
+
 	it("defaults to the continuous changes review and can switch to the full file tree", async () => {
 		const sessionId = "sess-explorer-2";
 		renderWithQuery(<SessionFileExplorer sessionId={sessionId} />);
@@ -432,6 +452,74 @@ describe("SessionFileExplorer", () => {
 		expect(screen.queryByRole("button", { name: "View options" })).not.toBeInTheDocument();
 		expect(container.querySelector("header")).toBeNull();
 		titlebar.remove();
+	});
+
+	it("in its own Changes tab shows the review alone, and hands browsing to the Files tab", async () => {
+		const sessionId = "sess-changes-tab";
+		const onModeChange = vi.fn();
+		renderWithQuery(<SessionFileExplorer mode="changes" onModeChange={onModeChange} sessionId={sessionId} />);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		expect(await screen.findByRole("button", { name: /^Changes to review/ })).toBeInTheDocument();
+		expect(screen.queryByRole("tablist", { name: "File view" })).not.toBeInTheDocument();
+		expect(screen.queryByTestId("tree-changed-only")).not.toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "Browse all files" }));
+		expect(onModeChange).toHaveBeenCalledWith("files");
+		// The other tab shows the tree; this one keeps its review and the classic toggle's memory is untouched.
+		expect(screen.getByTestId("review-pane")).toBeInTheDocument();
+		expect(useUiStore.getState().inspectorSessions[sessionId]?.filesChangedOnly).toBeUndefined();
+	});
+
+	it("in its own Changes tab says there is nothing to review instead of falling back to the tree", async () => {
+		getMock.mockResolvedValue({
+			data: {
+				sessionId: "sess-clean",
+				files: [],
+				sections: { committed: [], staged: [], unstaged: [], untracked: [] },
+				commits: [],
+				summary: { additions: 0, deletions: 0, files: 0 },
+				truncated: false,
+				workspaceVersion: "clean-1",
+			},
+		});
+		renderWithQuery(<SessionFileExplorer mode="changes" sessionId="sess-clean" />);
+
+		expect(await screen.findByTestId("review-pane")).toBeInTheDocument();
+		expect(screen.queryByTestId("tree-changed-only")).not.toBeInTheDocument();
+	});
+
+	it("in its own Files tab shows the tree alone, even with changes to review", async () => {
+		const sessionId = "sess-files-tab";
+		const onOpenFile = vi.fn();
+		// The classic toggle was left on Changes; a pinned tab does not read it.
+		useUiStore.getState().setFilesChangedOnly(sessionId, true);
+		renderWithQuery(<SessionFileExplorer mode="files" onOpenFile={onOpenFile} sessionId={sessionId} />);
+
+		expect(await screen.findByTestId("tree-changed-only")).toHaveTextContent("false");
+		expect(screen.queryByTestId("review-pane")).not.toBeInTheDocument();
+		expect(screen.queryByRole("tablist", { name: "File view" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: /^Changes to review/ })).not.toBeInTheDocument();
+
+		await userEvent.click(screen.getByRole("button", { name: "select src/App.tsx" }));
+		expect(onOpenFile).toHaveBeenCalledWith("src/App.tsx", expect.objectContaining({ mode: "file" }));
+	});
+
+	it("a maximized Changes tab hands an edit to the Files tab and previews it once it is the tree", async () => {
+		const onModeChange = vi.fn();
+		const view = renderWithQuery(<SessionFileExplorer isMaximized mode="changes" onModeChange={onModeChange} sessionId="sess-max-tabs" />);
+
+		await userEvent.click(await screen.findByRole("button", { name: "Edit src/App.tsx" }));
+		expect(onModeChange).toHaveBeenCalledWith("files");
+
+		view.rerender(
+			<QueryClientProvider client={view.client}>
+				<TooltipProvider><SessionFileExplorer isMaximized mode="files" onModeChange={onModeChange} sessionId="sess-max-tabs" /></TooltipProvider>
+			</QueryClientProvider>,
+		);
+		const pane = await screen.findByTestId("content-pane");
+		expect(pane).toHaveTextContent("src/App.tsx");
+		expect(pane).toHaveAttribute("data-editing", "true");
 	});
 
 	it("hands a View in diff request back when there is nothing to review", async () => {

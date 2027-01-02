@@ -8,7 +8,7 @@ import { GitHubIcon } from "./GitHubIcon";
 import { artifactFileIcon, artifactTypeLabel } from "./artifact-file-icon";
 import { ArtifactShareMark } from "./ArtifactShareMark";
 import { useReconciledShareLinks, type ShareAccessByUrl } from "./ShareArtifactPopover";
-import { Chat, CheckWaves, Folder, Frame, List, Monitor, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
+import { Chat, CheckWaves, Folder, Frame, GitCompareArrows, List, Monitor, MousePointerClick, Package, Smartphone, SquareTerminal } from "@/components/app-icons";
 import { CloudDesktopPanel } from "./CloudDesktopPanel";
 import { useCloudDesktopStats } from "./CloudDesktopRevealWatcher";
 import { SessionCanvasView } from "./SessionCanvasView";
@@ -196,6 +196,7 @@ const INSPECTOR_SURFACES: Record<InspectorPanel, UiSurface> = {
 	sideChat: "inspector_side_chat",
 	subagents: "inspector_subagents",
 	files: "inspector_files",
+	changes: "inspector_changes",
 	artifacts: "inspector_artifacts",
 	canvas: "inspector_canvas",
 	task: "inspector_background_tasks",
@@ -213,14 +214,16 @@ export type { InspectorView } from "@aoagents/product-ui";
 
 type ListedPanel = Exclude<InspectorPanel, "session">;
 // Computer use is listed only once the session has made a call (availableViewDefs).
-const LAUNCHER_ORDER: readonly ListedPanel[] = ["summary", "browser", "desktop", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
+const LAUNCHER_ORDER: readonly ListedPanel[] = ["summary", "browser", "desktop", "changes", "files", "reviews", "pullRequests", "device", "computerUse", "artifacts", "canvas", "sideChat", "subagents", "task"];
 
 const VIEW_DEFS: {
 	id: ListedPanel;
-	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.desktop" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
+	labelKey: "inspector.summary" | "inspector.reviewTab" | "inspector.browser" | "inspector.desktop" | "inspector.device" | "inspector.computerUse" | "inspector.sideChat" | "inspector.subagents" | "inspector.files" | "files.reviewChanges" | "artifacts.title" | "inspector.canvas" | "backgroundTasks.title" | "inspector.pullRequest" | "pullRequests.title";
 	icon: ReactNode;
 }[] = [
 	{ id: "summary", labelKey: "inspector.summary", icon: <List /> },
+	// The modular sidebar's own tab for the session's changes; the classic Files tab holds them itself.
+	{ id: "changes", labelKey: "files.reviewChanges", icon: <GitCompareArrows aria-hidden="true" /> },
 	{ id: "files", labelKey: "inspector.files", icon: <Folder data-testid="files-viewer-icon" /> },
 	{ id: "reviews", labelKey: "inspector.reviewTab", icon: <CheckWaves /> },
 	{ id: "browser", labelKey: "inspector.browser", icon: <BrowserIcon aria-hidden="true" /> },
@@ -267,6 +270,7 @@ export const SessionInspector = memo(function SessionInspector({
 	onArtifactRequestConsumed,
 	onOpenArtifact,
 	onOpenFiles,
+	changesTab = false,
 	onOpenReviewFile,
 	onOpenReviewerChat,
 	onViewPRThreadInDiff,
@@ -313,7 +317,9 @@ export const SessionInspector = memo(function SessionInspector({
 	artifactRequest?: ArtifactOpenRequest | null;
 	onArtifactRequestConsumed?: (key: number) => void;
 	onOpenArtifact?: (target: { feedback?: boolean; path: string }) => void;
-	onOpenFiles?: () => void;
+	onOpenFiles?: (options?: { keepSelection?: boolean }) => void;
+	/** The host pins `filesView` to the open tab, so the review gets a Changes tab beside Files. */
+	changesTab?: boolean;
 	onOpenReviewFile?: (target: { line?: number; path: string }) => void;
 	onOpenReviewerChat?: (reviewId: string) => void;
 	/** Opens a PR review thread's file at its line, for the PR tab's "View in diff". */
@@ -334,6 +340,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const panelVisible = useContext(InspectorPanelVisibleContext);
 	const isInspectorVisible = isInspectorVisibleProp ?? panelVisible;
 	const orchestratorV2 = useOrchestratorV2Cached();
+	const changesView = changesTab ? "changes" : "files";
 	const hostId = hostIdProp ?? session?.hostId;
 	const uiSessionId = session ? sessionUiKey(session.id, hostId) : undefined;
 	const [internalView, setInternalView] = useState<InspectorView>("summary");
@@ -498,7 +505,7 @@ export const SessionInspector = memo(function SessionInspector({
 		for (const item of sideItems ?? []) tabs.set(`sideChat:${item.id}`, item);
 		return tabs;
 	}, [sideItems]);
-	const setView = useCallback((target: InspectorView) => {
+	const setView = useCallback((target: InspectorView, keepSelection = false) => {
 		const side = sideTabs.get(target);
 		side?.select();
 		const next = side ? "sideChat" : target;
@@ -513,11 +520,12 @@ export const SessionInspector = memo(function SessionInspector({
 		setInternalOpenTabs((prev) => normalizeInspectorOpenTabs(prev, next));
 		if (uiSessionId) openInspectorTab(uiSessionId, next);
 		onViewChange?.(next);
-		if (next === "files") onOpenFiles?.();
+		if (next === changesView) onOpenFiles?.({ keepSelection });
 		if (next !== "artifacts" && artifactRequest) setSettledArtifactRequestKey(artifactRequest.key);
-	}, [sideTabs, artifactRequest, browserView, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
+	}, [sideTabs, artifactRequest, browserView, changesView, dockedKey, onOpenFiles, onViewChange, openInspectorTab, setTabMenuOpen, uiSessionId]);
+	const switchTab = useCallback((target: InspectorView) => setView(target, true), [setView]);
 	const openReviews = useCallback(() => setView("reviews"), [setView]);
-	const openFilesView = useCallback(() => setView("files"), [setView]);
+	const openFilesView = useCallback(() => setView(changesView), [changesView, setView]);
 	const openArtifactsView = useCallback(() => setView("artifacts"), [setView]);
 	// The agent's first frame opens the canvas beside the chat, as a preview opens
 	// Browser; later drawing while another tab shows badges Canvas instead.
@@ -646,6 +654,7 @@ export const SessionInspector = memo(function SessionInspector({
 	const pendingNewBrowserTabRef = useRef(false);
 	const resolvedRequestedView: InspectorView = (() => {
 		if (requestedView === "pr" && launcherPRView) return launcherPRView;
+		if (requestedView === "changes" && !changesTab) return "files";
 		if (modularBrowserTabs) {
 			if (requestedView === "browser") {
 				return activeBrowserTabId ? browserTabView(activeBrowserTabId) : "browser";
@@ -725,6 +734,7 @@ export const SessionInspector = memo(function SessionInspector({
 		|| (entry.id === "artifacts" && ((session?.artifactFiles?.length ?? 0) > 0 || artifactRequestPending))
 		|| (entry.id === "canvas" && canvasShown))
 		: VIEW_DEFS.filter((entry) => (!hostId || entry.id !== "browser" || browserView) && (reviewsAvailable || entry.id !== "reviews")
+			&& (entry.id !== "changes" || changesTab)
 			// The host passes a side chat view only where side chats can run.
 			&& (entry.id !== "sideChat" || sideChatView !== undefined)
 			&& (entry.id !== "subagents" || subagentsView !== undefined)
@@ -1007,9 +1017,9 @@ export const SessionInspector = memo(function SessionInspector({
 			icon: iconOf(entry),
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "desktop" && cloudDesktopOn) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "canvas" && canvasUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
 			closable: true,
-			count: entry.id === "files" ? filesChangedCount : undefined,
+			count: entry.id === changesView ? filesChangedCount : undefined,
 			displayLabel:
-				entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
+				!changesTab && entry.id === "files" && filesChangedCount !== undefined && (filesChangedCount > 0 || hasWorkspaceInventory)
 					? t("files.tabCount", { count: filesChangedCount })
 					: label,
 			label,
@@ -1162,7 +1172,7 @@ export const SessionInspector = memo(function SessionInspector({
 			const ids = tabs.map((tab) => tab.id);
 			if (ids.length < 2) return;
 			const index = ids.indexOf(selectedTab);
-			setView(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
+			switchTab(ids[(Math.max(index, 0) + step + ids.length) % ids.length]!);
 		},
 		close: () => handleCloseTab(selectedTab),
 		reopen: () => {
@@ -1235,7 +1245,7 @@ export const SessionInspector = memo(function SessionInspector({
 		.map((entry) => ({
 			badge: (entry.id === "browser" && browserUnseen) || (entry.id === "artifacts" && artifactsUnseen) || (entry.id === "computerUse" && computerUseUnseen) || (entry.id === "device" && deviceOn),
 			count:
-				entry.id === "files"
+				entry.id === changesView
 					? filesChangedCount
 					: entry.id === "artifacts"
 						? session?.artifactFiles?.length
@@ -1250,7 +1260,7 @@ export const SessionInspector = memo(function SessionInspector({
 					? openTabIds.some((id) => isBrowserInspectorView(id))
 					: openTabSet.has(entry.id),
 			label: labelOf(entry),
-			shortcut: entry.id === "files" ? diffShortcutLabel : undefined,
+			shortcut: entry.id === changesView ? diffShortcutLabel : undefined,
 		}));
 	const openSessionPullRequest = (url: string) => setView(storedTabIds.find((id) => samePRUrl(prSidebarUrl(id), url)) ?? prSidebarView(url));
 	const reopenClosedBrowserTab = (tab: ClosedBrowserTab) => {
@@ -1307,11 +1317,12 @@ export const SessionInspector = memo(function SessionInspector({
 			setView(realActiveBrowserTabId ? browserTabView(realActiveBrowserTabId) : "browser");
 			return;
 		}
-		setView(next === "pr" && launcherPRView ? launcherPRView : next);
+		setView(next === "pr" && launcherPRView ? launcherPRView : next, openTabIds.includes(next));
 	};
+	const filesPanelView = view === "files" || view === "changes";
 	const toolbar = isBrowserInspectorView(view) && !browserPoppedOut ? (
 		<div className="browser-panel__topbar-host min-w-0 flex-1" ref={setBrowserTopbarHost} />
-	) : view === "files" && filesView ? (
+	) : filesPanelView && filesView ? (
 		<>
 			{/* The row is the Files header: SessionFileExplorer lays its whole header out in it. */}
 			<div className="files-panel__topbar-host min-w-0 flex-1" data-files-toolbar-row="" ref={setFilesTopbarHost} />
@@ -1470,7 +1481,7 @@ export const SessionInspector = memo(function SessionInspector({
 								if (item.id === "pullRequests" && session && (keepSubmenu || sidebarPRs.length > 0)) {
 									return <PullRequestsSubmenu key={item.id} {...submenu} onOpen={openSessionPullRequest} prs={sidebarPRs} session={session} />;
 								}
-								if (item.id === "files" && onOpenReviewFile && (keepSubmenu || (item.count && menuFiles?.length))) {
+								if (item.id === changesView && onOpenReviewFile && (keepSubmenu || (item.count && menuFiles?.length))) {
 									return <ChangedFilesSubmenu key={item.id} {...submenu} files={menuFiles} onOpen={(path) => onOpenReviewFile?.({ path })} />;
 								}
 								if (item.id === "browser" && modularBrowserTabs && browserView && (keepSubmenu || browserView.closedTabs.length > 0)) {
@@ -1489,7 +1500,7 @@ export const SessionInspector = memo(function SessionInspector({
 				)}
 				onReorderTabs={handleReorderTabs}
 				onTabDragStart={startSidebarTabDrag}
-				onViewChange={setView}
+				onViewChange={switchTab}
 				prView={
 					session && shownPRUrl && shownPRSession ? (
 						<PRTabPane

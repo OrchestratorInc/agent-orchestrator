@@ -49,6 +49,7 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 	sideChat: "side_chat",
 	subagents: "subagents",
 	files: "files",
+	changes: "changes",
 	artifacts: "artifacts",
 	canvas: "canvas",
 	task: "background_tasks",
@@ -59,7 +60,7 @@ const INSPECTOR_TELEMETRY_NAMES: Record<InspectorPanel, string> = {
 };
 
 /** The kinds of panel the inspector can show. */
-export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests" | "session";
+export type InspectorPanel = "summary" | "reviews" | "browser" | "desktop" | "device" | "sideChat" | "subagents" | "files" | "changes" | "artifacts" | "canvas" | "task" | "computerUse" | "pr" | "pullRequests" | "session";
 /** A tab's id: a panel, one pull request's own tab (`pr:<url>`), one browser tab (`browser:<tabId>`), one side chat (`sideChat:<id>`), one worker session's chat (`session:<id>`), or one subagent's (`subagent:<id>`). */
 export type InspectorView = Exclude<InspectorPanel, "session"> | `pr:${string}` | `browser:${string}` | `sideChat:${string}` | `session:${string}` | `subagent:${string}`;
 
@@ -474,7 +475,7 @@ export function SessionInspectorShellView({
 				className={cn(
 					inspectorBodyBaseClass,
 					!isVisible && "invisible pointer-events-none",
-					activeKind !== "browser" && activeKind !== "files" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "desktop" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && activeKind !== "session" && inspectorScrollableBodyClass,
+					activeKind !== "browser" && activeKind !== "files" && activeKind !== "changes" && activeKind !== "sideChat" && activeKind !== "subagents" && activeKind !== "artifacts" && activeKind !== "canvas" && activeKind !== "task" && activeKind !== "desktop" && activeKind !== "device" && activeKind !== "computerUse" && activeKind !== "pr" && activeKind !== "pullRequests" && activeKind !== "session" && inspectorScrollableBodyClass,
 					// Read-only details opt out of the app-wide `user-select: none` so they can be copied.
 					(activeKind === "summary" || activeKind === "reviews" || activeKind === "pr") && "select-text",
 					// The PR view scrolls itself, under its own sticky tabs.
@@ -482,7 +483,7 @@ export function SessionInspectorShellView({
 					activeKind === "browser" &&
 						!browserPoppedOut &&
 						"session-inspector__body--browser p-0 overflow-hidden [&>[role=tabpanel]]:border-0 [&>[role=tabpanel]]:rounded-none",
-					activeView === "files" && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
+					(activeView === "files" || activeView === "changes") && "p-0 overflow-hidden [&>[role=tabpanel]]:h-full",
 				)}
 				inert={!isVisible}
 				data-telemetry-surface={`inspector_${INSPECTOR_TELEMETRY_NAMES[activeKind]}`}
@@ -494,7 +495,7 @@ export function SessionInspectorShellView({
 				{activeView === "device" ? deviceView : null}
 				{activeKind === "sideChat" ? sideChatView : null}
 				{activeKind === "subagents" ? subagentsView : null}
-				{activeView === "files" ? filesView : null}
+				{activeView === "files" || activeView === "changes" ? filesView : null}
 				{activeView === "artifacts" ? artifactsView : null}
 				{activeView === "canvas" ? canvasView : null}
 				{activeView === "task" ? taskView : null}

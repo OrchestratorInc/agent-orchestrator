@@ -18,7 +18,7 @@ import {
 	CircleX,
 	Cloud,
 	Eye,
-	FileDiff,
+	GitCompareArrows,
 	Frame,
 	GitBranch,
 	GitMerge,
@@ -472,7 +472,7 @@ export const SessionQuickDetailsPanel = memo(function SessionQuickDetailsPanel({
 					type="button"
 				>
 					<span className="flex min-w-0 items-center gap-2 text-foreground group-hover:text-foreground">
-						<FileDiff aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
+						<GitCompareArrows aria-hidden="true" className="size-icon-sm shrink-0 text-muted-foreground group-hover:text-foreground" />
 						<span className="truncate font-medium">{t("quickDetails.changes")}</span>
 						{diff.files > 0 && (diff.additions > 0 || diff.deletions > 0) ? (
 							<span className="shrink-0 text-xs text-muted-foreground group-hover:text-foreground">

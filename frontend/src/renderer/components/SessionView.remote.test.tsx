@@ -802,7 +802,7 @@ it("shows a normal inspector and reads its changed files from the remote host on
 	expect(screen.getByText("Box A")).toBeInTheDocument();
 	expect(screen.getByRole("button", { name: /^PR #42.*Fix login/ })).toBeInTheDocument();
 	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
-	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-changes"));
 	expect(await screen.findByRole("region", { name: "Session files" })).toBeInTheDocument();
 	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
 	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
@@ -1026,7 +1026,7 @@ it("opens a TUI host file in a shared center tab and renames on that host", asyn
 	expect(await screen.findByTestId("remote-terminal-base")).toHaveTextContent("http://127.0.0.1:4000");
 	await userEvent.click(screen.getByRole("button", { name: "Open inspector panel" }));
 	await userEvent.click(await screen.findByTestId("inspector-add-tab"));
-	await userEvent.click(await screen.findByTestId("inspector-launcher-item-files"));
+	await userEvent.click(await screen.findByTestId("inspector-launcher-item-changes"));
 	await userEvent.click(await screen.findByRole("button", { name: "More actions" }));
 	await userEvent.click(await screen.findByRole("menuitem", { name: "Open full file" }));
 	expect(screen.getByRole("tab", { name: "page.tsx" })).toHaveAttribute("aria-selected", "true");

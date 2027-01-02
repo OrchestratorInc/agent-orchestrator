@@ -3754,6 +3754,7 @@
 	"files.explorer.filterPlaceholder": "Filter files",
 	"files.explorer.branchUnavailable": "{{branch}} 已不可用；正在显示已检出的分支。",
 	"files.explorer.empty": "This folder is empty",
+	"files.showingLastRead": "Showing what was last read.",
 	"files.explorer.noFilterMatches": "No files match this filter.",
 	"files.explorer.tree": "File tree",
 	"files.explorer.selectFile": "Select a file to preview",

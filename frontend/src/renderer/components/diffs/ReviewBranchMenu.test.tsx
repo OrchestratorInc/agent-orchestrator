@@ -166,9 +166,10 @@ describe("ReviewBranchMenu", () => {
 	});
 
 	it("lists 6 branches at a time in a 7-row scroll box that ends in Show more, keeping the picked one in reach", async () => {
-		renderMenu({ rows: manyRows(20) });
+		renderMenu({ rows: manyRows(20), truncated: true });
 		await openMenu();
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(6);
+		expect(screen.queryByRole("menuitem", { name: "Showing the 20 most recent branches" })).not.toBeInTheDocument();
 		const list = screen.getAllByRole("menuitemradio")[0].parentElement;
 		expect(list).toHaveClass("max-h-[16.125rem]", "overflow-y-auto");
 		// The same Show more as the commits list, at the end of the scroll.
@@ -182,6 +183,7 @@ describe("ReviewBranchMenu", () => {
 		await userEvent.click(screen.getByRole("menuitem", { name: "Show 2 more" }));
 		expect(screen.getAllByRole("menuitemradio")).toHaveLength(20);
 		expect(screen.queryByRole("menuitem", { name: /^Show \d+ more$/ })).not.toBeInTheDocument();
+		expect(screen.getByRole("menuitem", { name: "Showing the 20 most recent branches" })).toBeInTheDocument();
 		await userEvent.keyboard("{Escape}");
 
 		const picked = manyRows(20).map((row, index) => ({ ...row, selected: index === 9 }));

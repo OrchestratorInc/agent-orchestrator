@@ -4424,6 +4424,7 @@
 	"files.explorer.filterPlaceholder": "Filter files",
 	"files.explorer.branchUnavailable": "{{branch}} is no longer available; showing the checked-out branch.",
 	"files.explorer.empty": "This folder is empty",
+	"files.showingLastRead": "Showing what was last read.",
 	"files.explorer.noFilterMatches": "No files match this filter.",
 	"files.explorer.tree": "File tree",
 	"files.explorer.selectFile": "Select a file to preview",

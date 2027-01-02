@@ -9873,6 +9873,25 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.queryByRole("button", { name: "Archive session" })).not.toBeInTheDocument();
   });
 
+  it("gives the session's changes a tab of their own, beside Files", async () => {
+    const onOpenFiles = vi.fn();
+    renderWithQuery(<SessionInspector changesTab filesView={<div>workspace file review</div>} onOpenFiles={onOpenFiles} session={session([], { outputType: "pr" })} />);
+
+    // The tree's tab does not open (or reset) the review.
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-files"));
+    expect(screen.getByRole("tab", { name: "Files" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("workspace file review")).toBeInTheDocument();
+    expect(onOpenFiles).not.toHaveBeenCalled();
+
+    await userEvent.click(screen.getByTestId("inspector-add-tab"));
+    await userEvent.click(screen.getByTestId("inspector-launcher-item-changes"));
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent?.trim())).toEqual(["Summary", "Files", "Changes"]);
+    expect(screen.getByRole("tab", { name: "Changes" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText("workspace file review")).toBeInTheDocument();
+    expect(onOpenFiles).toHaveBeenCalledTimes(1);
+  });
+
   it("closes Summary like any tab and brings it back from the + menu", async () => {
     useUiStore.setState({ developerMode: true });
     renderWithQuery(<SessionInspector session={session([], { outputType: "pr" })} />);
@@ -10228,7 +10247,7 @@ describe("SessionInspector modular sidebar", () => {
     expect(screen.getAllByTestId("pull-request-list-row")).toHaveLength(1);
   });
 
-  it("lists changed files in a Files submenu that filters as you type and opens the file picked", async () => {
+  it("lists changed files in a Changes submenu that filters as you type and opens the file picked", async () => {
     const files = [
       { path: "src/App.tsx", status: "modified", additions: 2, deletions: 1, size: 120, binary: false },
       { path: "src/lib/util.ts", status: "added", additions: 4, deletions: 0, size: 60, binary: false },
@@ -10240,13 +10259,13 @@ describe("SessionInspector modular sidebar", () => {
       : respond(path));
     const onOpenReviewFile = vi.fn();
     renderWithQuery(
-      <SessionInspector onOpenReviewFile={onOpenReviewFile} session={session([])} />,
+      <SessionInspector changesTab onOpenReviewFile={onOpenReviewFile} session={session([])} />,
       undefined,
       (client) => client.setQueryData(sessionWorkspaceFilesQueryKey("sess-1"), { sessionId: "sess-1", truncated: false, files }),
     );
 
     await userEvent.click(screen.getByTestId("inspector-add-tab"));
-    act(() => screen.getByTestId("inspector-launcher-item-files").focus());
+    act(() => screen.getByTestId("inspector-launcher-item-changes").focus());
     await userEvent.keyboard("{ArrowRight}");
     const submenu = await screen.findByTestId("inspector-files-menu");
     expect(within(submenu).getAllByRole("menuitem").map((row) => row.getAttribute("data-changed-file"))).toEqual(["src/App.tsx", "src/lib/util.ts"]);

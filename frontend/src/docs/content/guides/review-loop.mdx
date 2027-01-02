@@ -60,7 +60,7 @@ In the inspector's **Reviews** tab, choose the reviewer agent (and offered model
 
 Every review run always ends on its own. A run is `queued`, then `launching` while the reviewer starts, then `running` once it has the task, and `cancelling` while a stop is confirmed. It ends `completed` (a verdict was submitted), `failed`, `cancelled`, or `superseded` (a newer commit replaced it). The daemon fails a run whose reviewer never starts working, exits, goes idle without submitting, or runs past its time limit, and force-stops a reviewer that ignores a cancel. `ao review ls` shows the reason for a failed run, for example `failed (turn_ended_without_submit)`; the inspector shows "Last review failed." with **Retry review**.
 
-Turn on **Auto-review** in a session's Reviews tab, or **Auto review PRs** in project settings (`autoReview`) for future workers. It starts only for an eligible PR head while the worker is idle. In **Files**, inspect workspace or PR changes and available commits; local inspection does not automatically publish a review. The mobile review and reviewer views expose the corresponding session results.
+Turn on **Auto-review** in a session's Reviews tab, or **Auto review PRs** in project settings (`autoReview`) for future workers. It starts only for an eligible PR head while the worker is idle. In **Changes**, inspect workspace or PR changes and available commits; local inspection does not automatically publish a review. The mobile review and reviewer views expose the corresponding session results.
 
 Automatic review pauses while a PR is a draft. After Orchestrator observes that it is ready, its head becomes eligible on a later sweep once the worker meets the idle gate. Explicit review triggers can still review drafts.
 

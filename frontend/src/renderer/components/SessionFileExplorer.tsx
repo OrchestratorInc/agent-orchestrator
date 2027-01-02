@@ -45,7 +45,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "./ui/resizable";
 
 import { useFilesActionsHost, useFilesTopbarHost } from "./files-topbar-host";
-import { FileTree, FileTreeSkeleton } from "./FileTree";
+import { FileTree, FileTreeSkeleton, type FileTreeFailure } from "./FileTree";
 import { FileContentPane, type FileOpenOptions, type FileViewMode } from "./FileContentPane";
 import { PanelMessage, RetryButton } from "./WorkspaceDiffView";
 import { WorkspaceReviewPane } from "./diffs/WorkspaceReviewPane";
@@ -65,13 +65,24 @@ function hasReviewableChanges(manifest: WorkspaceFilesResponse): boolean {
 		|| [sections.uncommitted, sections.staged, sections.unstaged, sections.untracked, sections.committed].some((section) => (section?.length ?? 0) > 0);
 }
 
+export type FilesPanelMode = "changes" | "files";
+
 type SessionFileExplorerProps = {
 	sessionId: string;
 	hostId?: string;
 	isMaximized?: boolean;
+	/**
+	 * Pins the explorer to one view for a sidebar that gives each its own tab:
+	 * "changes" is the review alone, "files" the tree alone, and neither draws
+	 * the toggle between them. Unset, the explorer holds both behind its toggle.
+	 */
+	mode?: FilesPanelMode;
+	/** With `mode` set: the explorer asks for the other view (its tab) instead of switching itself. */
+	onModeChange?: (mode: FilesPanelMode) => void;
 	onOpenFile?: (path: string, options?: FileOpenOptions) => void;
 	onSplitChange?: (split: boolean) => void;
 	onToggleMaximized?: (next: boolean) => void;
+	onUnsavedPath?: (path: string | null) => void;
 	/** Which Git scopes and branches the review offers; undefined while unknown. */
 	projectKind?: ProjectKind;
 	/** The session's branch, shown on the branch picker before its list loads. */
@@ -83,6 +94,7 @@ type SessionFileExplorerProps = {
 	workspacePending?: boolean;
 	/** False while a Cloud session's worker cannot answer: nothing is read, and what was read stays. */
 	workspaceReady?: boolean;
+	staleNotice?: { message: string; action?: ReactNode };
 	/** "View in diff": the review thread to bring into view. */
 	threadRequest?: { threadId: string; key: number };
 	onThreadRequestHandled?: () => void;
@@ -105,9 +117,12 @@ function SessionFileExplorerContent({
 	sessionId,
 	hostId,
 	isMaximized = false,
+	mode,
+	onModeChange,
 	onOpenFile,
 	onSplitChange,
 	onToggleMaximized,
+	onUnsavedPath,
 	projectKind,
 	checkedOutBranch,
 	session,
@@ -116,11 +131,17 @@ function SessionFileExplorerContent({
 	onThreadRequestHandled,
 	onThreadRequestMissed,
 	workspaceReady = true,
+	staleNotice,
 }: Omit<SessionFileExplorerProps, "workspacePending">) {
 	const { t } = useTranslation();
 	const [filter, setFilter] = useState("");
 	const [filterOpen, setFilterOpen] = useState(false);
 	const [treeEmpty, setTreeEmpty] = useState(false);
+	const [treeFailure, setTreeFailure] = useState<FileTreeFailure>();
+	const reportTreeEmpty = useCallback((empty: boolean, failure?: FileTreeFailure) => {
+		setTreeEmpty(empty);
+		setTreeFailure(failure);
+	}, []);
  const filtersBySource=useRef(new Map<string,string>());
 	const [internalSplit, setInternalSplit] = useState(() => window.localStorage.getItem("ao.files.diffStyle") === "split");
 	const split = controlledSplit ?? internalSplit;
@@ -139,8 +160,13 @@ function SessionFileExplorerContent({
 	const connectionState = useWorkspaceFileConnectionState(sessionId, hostId);
 	useLayoutEffect(() => markFileViewerPerformance("files-shell-painted"), []);
 
-	const changedOnly = useUiStore((state) => state.inspectorSessions[uiKey]?.filesChangedOnly ?? true);
-	const setFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
+	const storedChangedOnly = useUiStore((state) => state.inspectorSessions[uiKey]?.filesChangedOnly ?? true);
+	const storeFilesChangedOnly = useUiStore((state) => state.setFilesChangedOnly);
+	const changedOnly = mode ? mode === "changes" : storedChangedOnly;
+	const setFilesChangedOnly = (key: string, next: boolean) => {
+		if (!mode) storeFilesChangedOnly(key, next);
+		else if (next !== changedOnly) onModeChange?.(next ? "changes" : "files");
+	};
 
 	const filesQuery = useQuery({
 		...sessionWorkspaceFilesQueryOptions(sessionId, t("files.error.loadWorkspace"), hostId),
@@ -168,7 +194,7 @@ function SessionFileExplorerContent({
 		},
 	});
 	const branch = review.target.branch;
- const filterKey=`${uiKey}:${branchKey(branch)}`;
+ const filterKey=`${uiKey}:${branchKey(branch)}:${mode ?? ""}`;
  useEffect(()=>setFilter(filtersBySource.current.get(filterKey) ?? ""),[filterKey]);
 	// Browsing and file opening preserve this review source.
 	const onOtherBranch = branch.kind !== "checked_out";
@@ -178,10 +204,11 @@ function SessionFileExplorerContent({
 		[filesData],
 	);
 	const hasChanges = filesData ? hasReviewableChanges(filesData) : false;
-	const showChanges = changedOnly && (!filesData || hasChanges || onOtherBranch);
+	// Its own tab shows the review even with nothing to review, which then says so.
+	const showChanges = mode ? changedOnly : changedOnly && (!filesData || hasChanges || onOtherBranch);
  const source = review.target.source ?? WORKSPACE_SOURCE;
 	const splitView = !showChanges && isMaximized;
-	const showChangesTrigger = Boolean(filesData) && (hasChanges || onOtherBranch);
+	const showChangesTrigger = mode !== "files" && Boolean(filesData) && (hasChanges || onOtherBranch);
 	const branchMenu = review.branchMenu;
 
 	useEffect(() => {
@@ -258,7 +285,7 @@ function SessionFileExplorerContent({
 	const selectedPreviousPath = filesData?.files.find((file) => file.path === selectedPath)?.previousPath;
 
 	// Both live and historical sources support complete repository browsing.
-	const hasViewTabs = hasChanges || onOtherBranch;
+	const hasViewTabs = !mode && (hasChanges || onOtherBranch);
 	const setLayout = (next: boolean) => {
 		if (controlledSplit === undefined) setInternalSplit(next);
 		onSplitChange?.(next);
@@ -280,11 +307,15 @@ function SessionFileExplorerContent({
 	// changes, no pull request, no other branch picked) drops the whole row and
 	// shows just the tree. Until the manifest and the branch list say so, the
 	// row is kept and a review never jumps.
-	const showHeader = !filesTopbarHost || !filesData || hasViewTabs || review.hasPullRequest !== false;
+	// A tab of its own keeps the row only for what it would hold: the tree's
+	// branch picker and the maximized preview's controls, or the review's pickers.
+	const showHeader = !filesTopbarHost || !filesData
+		|| (mode === "files" ? Boolean(branchMenu) || splitView : mode === "changes" ? hasChanges || onOtherBranch || review.hasPullRequest !== false : hasViewTabs || review.hasPullRequest !== false);
 	const showTreeToggle = showHeader && splitView && !hasViewTabs;
 	// Without the header nothing can reopen a hidden tree, so it always shows.
 	const treeShown = treeOpen || !showHeader;
-	const emptyOverlay = treeShown && treeEmpty && selectedPath === null;
+	// A typed filter keeps the split, so the tree's own failure sits under a filter that still clears.
+	const emptyOverlay = treeShown && treeEmpty && selectedPath === null && filter.trim() === "";
 	// Maximized, the Changes review gets a rail of just its changed files, like
 	// the All files tree beside the preview; picking one scrolls to its diff.
 	const reviewFiles = review.target.files;
@@ -298,6 +329,7 @@ function SessionFileExplorerContent({
 	}, [review.target.state, reviewFiles]);
 	// A filter that matches none of the files empties the rail too; the review's
 	// own no-match message then takes the whole width. Matched as the review does.
+	// A rail that holds the filter stays, or nothing could clear it.
 	const reviewFilter = filter.trim().toLowerCase();
 	const reviewFilterMatches = !reviewFilter || (reviewFiles ?? []).some((file) => `${file.path} ${file.previousPath ?? ""}`.toLowerCase().includes(reviewFilter));
 	const [reviewTreePath, setReviewTreePath] = useState<string | null>(null);
@@ -315,7 +347,10 @@ function SessionFileExplorerContent({
 	// already holds text.
 	const toolbarRow = !isMaximized && Boolean(filesTopbarHost?.hasAttribute("data-files-toolbar-row"));
 	const setFilterValue = (value: string) => { setFilter(value); filtersBySource.current.set(filterKey, value); };
+	const filterInSummary = mode === "changes" && toolbarRow;
 	const filterShown = !toolbarRow || filterOpen || filter !== "";
+	const filterInRail = Boolean(mode) && isMaximized && Boolean(filesTopbarHost) && !filesActionsHost;
+	const [railSummaryHost, setRailSummaryHost] = useState<HTMLDivElement | null>(null);
 	// Escape unmounts the focused field; focus moves to the search button that replaces it.
 	const filterButtonRef = useRef<HTMLButtonElement>(null);
 	const refocusFilterButton = useRef(false);
@@ -325,7 +360,7 @@ function SessionFileExplorerContent({
 		filterButtonRef.current?.focus();
 	}, [filterShown]);
 	const filterField = (
-		<label className={cn("relative min-w-0", toolbarRow ? "w-52 shrink" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
+		<label className={cn("relative min-w-0", filterInSummary ? "w-40 shrink" : toolbarRow ? "w-52 shrink" : filterInRail ? "block w-full" : filesTopbarHost ? "files-popout-titlebar__filter block w-full" : "w-64 shrink")}>
 			<Search className="pointer-events-none absolute left-2.5 top-1/2 size-icon-sm -translate-y-1/2 text-passive" />
 			<Input
 				aria-label={t("files.explorer.filter")}
@@ -455,6 +490,8 @@ function SessionFileExplorerContent({
 				threadRequest={threadRequest}
 				onThreadRequestHandled={onThreadRequestHandled}
 				onThreadRequestMissed={onThreadRequestMissed}
+				summaryHost={filterInRail ? railSummaryHost : undefined}
+				summaryTrailing={filterInSummary ? (filterShown ? filterField : filterButton) : undefined}
 			/>
 		</div>
 	);
@@ -541,15 +578,15 @@ function SessionFileExplorerContent({
 					{showHeader ? viewTabs : null}
 					{showHeader ? pickers : null}
 					<span aria-hidden="true" className="min-w-0 flex-1" />
-					{filterShown ? filterField : filterButton}
+					{filterInSummary ? null : filterShown ? filterField : filterButton}
 					{showHeader ? viewControls : null}
 				</div>,
 				filesTopbarHost,
-			) : filesTopbarHost ? createPortal(filterField, filesTopbarHost) : null}
+			) : filesTopbarHost && !filterInRail ? createPortal(filterField, filesTopbarHost) : null}
 			{headerInTitlebar && filesTopbarHost ? (
 				<>
 					{createPortal(<div className="files-popout-titlebar__start">{showHeader ? pickers : null}</div>, filesTopbarHost)}
-					{createPortal(<div className="files-popout-titlebar__end flex shrink-0 items-center gap-1 pr-2">{showHeader ? viewControls : null}{maximizeButton}</div>, filesTopbarHost)}
+					{createPortal(<div className={cn("files-popout-titlebar__end flex shrink-0 items-center gap-1 pr-2", filterInRail && "ml-auto")}>{showHeader ? viewControls : null}{maximizeButton}</div>, filesTopbarHost)}
 				</>
 			) : filesActionsHost && maximizeButton ? createPortal(maximizeButton, filesActionsHost)
 				: filesTopbarHost && maximizeButton ? createPortal(<div className="ml-auto flex shrink-0 items-center pr-2">{maximizeButton}</div>, filesTopbarHost)
@@ -574,19 +611,32 @@ function SessionFileExplorerContent({
 					{review.notice}
 				</p>
 			) : null}
+			{staleNotice ? (
+				<div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pl-3 pr-1 text-caption text-muted-foreground" role="status">
+					<p className="min-w-0 flex-1">{staleNotice.message} {t("files.showingLastRead")}</p>
+					{staleNotice.action}
+				</div>
+			) : null}
    {!showChanges && source.kind === "snapshot" && (review.target.state === "pending" || review.sourcePending) ? <PanelMessage>{t("files.loading")}</PanelMessage> : showChanges ? (
 				filesQuery.isPending ? (
 					<PanelMessage>{t("files.loading")}</PanelMessage>
 				) : filesQuery.isError ? (
-					<PanelMessage action={<RetryButton onClick={() => {
-						clearMissingWorkspace(sessionId, hostId);
-						void filesQuery.refetch();
-					}} />}>
-						{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
-							: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
-							: filesQuery.error.message || t("files.error.loadWorkspace")}
-						{pollingStopped ? <span className="mt-1 block">{t("files.reviewPollingStopped")}</span> : null}
-					</PanelMessage>
+					<EmptyState
+						actions={<RetryButton onClick={() => {
+							clearMissingWorkspace(sessionId, hostId);
+							void filesQuery.refetch();
+						}} />}
+						className="min-h-0 flex-1 justify-center p-6 pb-empty-offset-y"
+						description={<>
+							{isMissingWorkspaceError(filesQuery.error) ? t("files.error.workspaceMissing")
+								: isWorkspaceNotFoundError(filesQuery.error) ? t("files.workspaceGone")
+								: filesQuery.error.message}
+							{pollingStopped ? <span className="block">{t("files.reviewPollingStopped")}</span> : null}
+						</>}
+						scene="emptyFolder"
+						size="panel"
+						title={t("files.error.loadWorkspace")}
+					/>
 				) : filesData ? (
 					isMaximized ? (
 						// The review keeps its panel whether or not the rail shows, so a
@@ -596,10 +646,14 @@ function SessionFileExplorerContent({
 							<ResizablePanel defaultSize="74%" id="files-review" minSize="40%">
 								{reviewPane}
 							</ResizablePanel>
-							{reviewRailShown && reviewFilterMatches ? (
+							{reviewRailShown && (reviewFilterMatches || filterInRail) ? (
 								<>
 									<ResizableHandle />
 									<ResizablePanel defaultSize="26%" id="files-review-rail" maxSize="50%" minSize="18%">
+										<div className="flex h-full min-h-0 flex-col">
+										{filterInRail ? <div className="shrink-0 px-3 pt-2">{filterField}</div> : null}
+										{filterInRail ? <div className="shrink-0 border-b border-border/70 py-1" ref={setRailSummaryHost} /> : null}
+										<div className="min-h-0 flex-1">
 										{reviewFiles ? (
 											<FileTree
 												changedOnly
@@ -613,6 +667,8 @@ function SessionFileExplorerContent({
 										) : review.target.state === "pending" ? (
 											<FileTreeSkeleton />
 										) : null}
+										</div>
+										</div>
 									</ResizablePanel>
 								</>
 							) : null}
@@ -627,13 +683,16 @@ function SessionFileExplorerContent({
 				<ResizablePanelGroup className="min-h-0 flex-1" inert={emptyOverlay}>
 					<ResizablePanel defaultSize="74%" minSize="40%">
 						<ContentScrollArea>
-							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
+							<FileContentPane onEdit={editsInCenter ? () => openPreviewInCenter("file", true) : undefined} onOpenInCenter={onOpenFile && selectedPath ? openPreviewInCenter : undefined} annotation={annotation} commitSha={previewRequest?.commitSha} hostId={hostId} initialEditing={previewRequest?.editing ?? false} initialMode={previewRequest?.mode} initialRequestKey={previewRequest?.key ?? 0} nothingToSelect={treeShown && treeEmpty} onUnsavedPath={onUnsavedPath} path={selectedPath} previousPath={selectedPreviousPath} scope={previewRequest?.scope} sessionId={sessionId} source={previewRequest?.source ?? source} split={split} toolbar="compact" />
 						</ContentScrollArea>
 					</ResizablePanel>
 					{treeShown ? (
 						<>
 							<ResizableHandle />
 							<ResizablePanel defaultSize="26%" minSize="18%" maxSize="50%">
+								<div className="flex h-full min-h-0 flex-col">
+								{filterInRail ? <div className="shrink-0 px-3 pb-1 pt-2">{filterField}</div> : null}
+								<div className="min-h-0 flex-1">
 								<FileTree
  source={source}
 									hostId={hostId}
@@ -641,12 +700,14 @@ function SessionFileExplorerContent({
 									changedOnlyData={changedOnlyData}
 									filterText={filter}
 									onSelectPath={handleSelectPath}
-									onEmptyChange={setTreeEmpty}
+									onEmptyChange={reportTreeEmpty}
 									onPrefetchPath={prefetchPath}
 									selectedPath={treeSelectedPath}
 									sessionId={sessionId}
 									workspaceReady={workspaceReady}
 								/>
+								</div>
+								</div>
 							</ResizablePanel>
 						</>
 					) : null}
@@ -655,7 +716,7 @@ function SessionFileExplorerContent({
 				    preview beside an empty tree. It covers the split rather than replacing
 				    it, so the tree that reports being empty stays mounted. */}
 				{emptyOverlay ? (
-					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" scene="emptyFolder" size="panel" title={t("files.explorer.empty")} />
+					<EmptyState className="absolute inset-0 justify-center bg-background p-6 pb-empty-offset-y" actions={treeFailure ? <RetryButton onClick={treeFailure.retry} /> : undefined} description={treeFailure?.reason} scene="emptyFolder" size="panel" title={treeFailure ? t("files.error.loadWorkspace") : t("files.explorer.empty")} />
 				) : null}
 				</div>
 			) : (

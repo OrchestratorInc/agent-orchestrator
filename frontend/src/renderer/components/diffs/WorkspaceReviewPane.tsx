@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { setDiffViewOption, useDiffViewOptions } from "../../lib/diff-view-options";
 import { threadLineShown, threadRowOrder, threadSide, type DiffThread } from "../../lib/diff-threads";
 import { prThreadDiffUrl } from "../../lib/pr-display";
@@ -7,7 +8,7 @@ import { fileReferenceSource } from "../../lib/file-reference-source";
 import { useQueries, useQueryClient } from "@tanstack/react-query";
 import { parsePatchFiles, type CodeViewItem, type FileDiffMetadata } from "@pierre/diffs";
 import { CodeView, type CodeViewHandle } from "@pierre/diffs/react";
-import { ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
+import { ChevronLeft, ChevronRight, FileCode2, MessageSquarePlus, MoreVertical, Pencil } from "@/components/app-icons";
 import { useTranslation } from "react-i18next";
 import {
 	fetchWorkspaceFileRevision,
@@ -222,6 +223,8 @@ export function WorkspaceReviewPane({
 	threadRequest,
 	onThreadRequestHandled,
 	onThreadRequestMissed,
+	summaryHost,
+	summaryTrailing,
 }: {
 	allowVerticalScrollChaining?: boolean;
 	annotation: FileAnnotationModel;
@@ -260,6 +263,9 @@ export function WorkspaceReviewPane({
 	onThreadRequestHandled?: () => void;
 	/** The requested thread can't be shown here: resolved and hidden, on another commit, or off the diff. */
 	onThreadRequestMissed?: (key: number) => void;
+	summaryHost?: HTMLElement | null;
+	/** The file filter, at the end of the summary line. */
+	summaryTrailing?: ReactNode;
 }) {
 	const { t } = useTranslation();
 	const queryClient = useQueryClient();
@@ -874,6 +880,36 @@ export function WorkspaceReviewPane({
 		if (refMoved) invalidateWorkspaceViews(queryClient, sessionId, hostId);
 	}, [hostId, queryClient, refMoved, sessionId]);
 
+	const summary = allFiles.length > 0 ? (
+		<ReviewSummaryBar
+			files={filteredFiles}
+			listOpen={fileListOpen}
+			onListOpenChange={setFileListOpen}
+			onPickFile={revealPath}
+			onPickThread={pickThread}
+			onToggleViewed={(file, checked) => markViewed(file, checked)}
+			elsewhere={threadElsewhere}
+			pager={pageCount > 1 ? (
+				<nav aria-label={t("files.reviewPages")} className="flex shrink-0 items-center gap-0.5 text-muted-foreground">
+					<HeaderActionTooltip label={t("files.previousPage")}>
+						<Button aria-label={t("files.previousPage")} disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="icon-xs" type="button" variant="quiet"><ChevronLeft aria-hidden="true" className="size-icon-sm" /></Button>
+					</HeaderActionTooltip>
+					<span className="whitespace-nowrap tabular-nums" role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
+					<HeaderActionTooltip label={t("files.nextPage")}>
+						<Button aria-label={t("files.nextPage")} disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="icon-xs" type="button" variant="quiet"><ChevronRight aria-hidden="true" className="size-icon-sm" /></Button>
+					</HeaderActionTooltip>
+				</nav>
+			) : undefined}
+			placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
+			rail={Boolean(summaryHost)}
+			threads={threads.open}
+			trailing={summaryHost ? undefined : summaryTrailing}
+			viewed={viewed}
+		/>
+	) : null;
+
+	const readMessages = [...new Set([firstError?.message, groupError?.message])].filter((message) => message);
+	const failedPaths = new Set(patchQueries.flatMap((query, index) => (query.error && !isStaleWorkspaceSnapshotError(query.error) ? batches[index] ?? [] : [])));
 	const fallbackFiles = files.filter((file) => file.binary || !metadataByPath.has(file.path));
 	// Keep non-text rows in Pierre's measured scroll content, including reviews
 	// with no text items. Its ResizeObserver tracks late image loads and collapse.
@@ -889,6 +925,7 @@ export function WorkspaceReviewPane({
 				const whitespaceOnly = unavailable && ignoreWhitespace && !firstError && !groupError;
 				const image = file.binary && !target.source && target.openable && isWorkspaceImagePath(file.path);
 				const isViewed = viewed.has(file.path);
+				const bodyShown = !collapsed && !(unavailable && failedPaths.has(file.path));
 				return (
 					<div className="mb-1.5 overflow-clip rounded-lg border border-border bg-background" key={file.path} ref={(node) => { if (node) fallbackRows.current.set(file.path, node); else fallbackRows.current.delete(file.path); }}>
 						{/* Sticks like the text cards' headers (Pierre's stickyHeaders), with the
@@ -896,12 +933,12 @@ export function WorkspaceReviewPane({
 						<div className="sticky top-0 z-10 bg-[var(--solid-bg-primary,var(--color-bg-primary))]">
 						<div data-selection-toolbar-header="" className="group/file-header flex h-9 min-w-0 items-center gap-2 pl-3 pr-1.5 hover:bg-interactive-hover/40">
 							<Pressable
-								aria-expanded={!collapsed}
-								aria-label={t(collapsed ? "files.expandFile" : "files.collapseFile", { file: file.path })}
+								aria-expanded={bodyShown}
+								aria-label={t(bodyShown ? "files.collapseFile" : "files.expandFile", { file: file.path })}
 								className="flex h-full min-w-0 flex-1 items-center gap-2 text-control focus-visible:underline"
 								onClick={() => toggleCollapsed(file)}
 							>
-								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", !collapsed && "rotate-90")} />
+								<ChevronRight aria-hidden="true" className={cn("size-icon-sm shrink-0 text-muted-foreground", bodyShown && "rotate-90")} />
 								<WorkspaceEntryIcon className="size-icon-lg" kind="file" name={file.path.split("/").pop() ?? file.path} />
 								<span className="truncate" title={file.path}>{file.path}</span>
 							</Pressable>
@@ -934,7 +971,7 @@ export function WorkspaceReviewPane({
 							</div>
 						</div>
 						</div>
-						{!collapsed ? (
+						{bodyShown ? (
 							<div className={cn("min-w-0", !image && "p-3")}>
 								{image ? (
 									<ImageDiffView path={file.path} sessionId={sessionId} hostId={hostId} split={split} status={file.status} version={workspaceVersion ?? ""} />
@@ -978,29 +1015,13 @@ export function WorkspaceReviewPane({
 				</PanelMessage>
 			) : (
 				<>
-			{pageCount > 1 ? (
-				<nav aria-label={t("files.reviewPages")} className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2 text-xs">
-					<Button disabled={pageIndex === 0} onClick={() => setPage({ key: pageKey, index: pageIndex - 1 })} size="sm" type="button" variant="secondary">{t("files.previousPage")}</Button>
-					<span role="status">{t("files.pageRange", { start: pageStart + 1, end: pageStart + files.length, total: filteredFiles.length })}</span>
-					<Button disabled={pageIndex === pageCount - 1} onClick={() => setPage({ key: pageKey, index: pageIndex + 1 })} size="sm" type="button" variant="secondary">{t("files.nextPage")}</Button>
-				</nav>
+			{summaryHost ? createPortal(summary, summaryHost) : summary}
+			{readMessages.length > 0 ? (
+				<div className="flex shrink-0 items-center gap-2 border-b border-border py-1 pl-3 pr-1 text-caption text-muted-foreground" data-file-panel-message="" role="alert">
+					<div className="min-w-0 flex-1">{readMessages.map((message) => <p key={message}>{message}</p>)}</div>
+					<RetryButton onClick={retryAll} />
+				</div>
 			) : null}
-			{allFiles.length > 0 ? (
-				<ReviewSummaryBar
-					files={filteredFiles}
-					listOpen={fileListOpen}
-					onListOpenChange={setFileListOpen}
-					onPickFile={revealPath}
-					onPickThread={pickThread}
-					onToggleViewed={(file, checked) => markViewed(file, checked)}
-					elsewhere={threadElsewhere}
-					placed={(entry) => threads.onCommit.some((shown) => shown.key === entry.key) && !threadElsewhere(entry)}
-					threads={threads.open}
-					viewed={viewed}
-				/>
-			) : null}
-			{firstError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{firstError.message}</PanelMessage> : null}
-			{groupError ? <PanelMessage action={<RetryButton onClick={retryAll} />}>{groupError.message}</PanelMessage> : null}
 			{loading && items.length === 0 ? <PanelMessage compact>{t("files.loadingDiff")}</PanelMessage> : null}
 			{files.length === 0 && !loading && !firstError && !groupError ? (
 				<EmptyMessage
