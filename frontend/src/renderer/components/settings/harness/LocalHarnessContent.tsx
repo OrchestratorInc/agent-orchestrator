@@ -1014,6 +1014,8 @@ export function LocalHarnessContent({ focusAgentId, hostId, search, onDetailChan
 			onCopyCommand={(command) => void copyText(agentId, command)}
 			onUpdate={() => requestUpdate(agentId)}
 			onViewSessions={(waiting) => setInUseSessions({ agentId, inUse: waiting })}
+			checkingAuth={checkingAuth.includes(agentId)}
+			onRefreshUsage={() => refreshInstalledAgent(agentId)}
 			onLogin={() => void startAuth(agentId)}
 			onConnect={() => setConnectRequest(agentId)}
 			onLogout={() => setLogoutRequest(agentId)}

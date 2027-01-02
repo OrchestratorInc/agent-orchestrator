@@ -18,7 +18,7 @@ import { ToolImageThumbsRow } from "./ToolImageThumbs";
 import { useSentAttachmentPreview } from "../../lib/sent-attachment-previews";
 import { CloudMessageAttachments } from "./CloudMessageAttachments";
 import { splitCloudAttachmentReferences } from "../../lib/cloud-attachments";
-import { createContext, Fragment, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
+import { createContext, Fragment, lazy, memo, useCallback, useContext, useEffect, useId, useLayoutEffect, Suspense, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type ComponentPropsWithRef, type CSSProperties, type HTMLAttributes, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { getI18n, useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -92,6 +92,7 @@ import {
 	ShieldCheck,
 	ShieldQuestion,
 	ShieldX,
+	Slack,
 	SquareTerminal,
 	Tag,
 	ToolQuestion,
@@ -197,7 +198,7 @@ import {
 } from "./activity-command";
 import { activityCommandStep, activityToolStep, describeCommandStep, fileBasename, pastTenseHoldsOnFailure, ranCommand, summaryShellCommand, webSearchActionFromOutput, type CommandStep, type StepIcon } from "./activity-step";
 import { actionDetails, describeConversationActivity, isSpawnFailure } from "./activity-action";
-import { ActionWorkerRow, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
+import { ActionWorkerRow, ChatProject, SpawnedAgentRow, spawnedWorker } from "./WorkerUpdates";
 import { Tooltip, TooltipContent, TooltipTrigger } from "../ui/tooltip";
 import { Button } from "../ui/button";
 import { formatTimeCompact } from "../../lib/format-time";
@@ -230,6 +231,8 @@ import {
 	type TurnArtifactChange,
 	type TurnDiff,
 } from "../../types/conversation";
+import { slackPlaceLabel } from "./slack-labels";
+import { SLACK_NEEDED_EVENT, slackPlaceOf, type SlackSent } from "../../../../../packages/shared/chat/slack";
 import { resolveTurnFilePath, turnFileOpenPath, turnPathHints } from "../../lib/turn-file-open-path";
 import { WorkspacePathSegments } from "../ChangedFilesList";
 import { WorkspaceEntryIcon } from "../WorkspaceEntryIcon";
@@ -670,10 +673,12 @@ function TwoRowTimelineMarker({
  *
  * While a compaction runs in a live turn the live row says so (see
  * LiveResponseStatus); this row is what stays in the turn. It has the live row's
- * height, slot and type, so the handoff between the two moves nothing.
+ * height, slot and type, so the handoff between the two moves nothing. In a chat
+ * drawn as bubbles it is a quiet reply bubble, as the usage limit's line is.
  */
 export function CompactionMarker({ activity }: { activity: ConversationActivity }) {
 	const { t } = useTranslation();
+	const bubbles = useContext(BubbleReplies);
 	const running = activity.status === "running";
 	const failed = activity.status === "failed" || activity.status === "cancelled";
 	const label = running
@@ -695,17 +700,21 @@ export function CompactionMarker({ activity }: { activity: ConversationActivity 
 			data-chat-activity-id={activity.id}
 			data-testid="compaction-row"
 			data-compaction-failed={failed || undefined}
-			className="-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"
+			className={bubbles
+				? cn(REPLY_BUBBLE_CLASS, "flex min-w-0 select-none items-center gap-2 text-muted-foreground")
+				: "-mx-1 flex h-7 min-w-0 select-none items-center gap-2 px-1 text-sm text-muted-foreground"}
 		>
 			<span aria-hidden="true" className={STEP_MARK_SLOT_CLASS}>
 				<ScrollText className="size-icon-xs" />
 			</span>
-			<span className="shrink-0">{label}</span>
-			{detail ? (
-				<span className="min-w-0 truncate tabular-nums text-passive" title={detail}>
-					{detail}
-				</span>
-			) : null}
+			<span className={bubbles ? "min-w-0" : "contents"}>
+				<span className={bubbles ? undefined : "shrink-0"}>{label}</span>
+				{detail ? (
+					<span className={cn("tabular-nums text-passive", bubbles ? "ml-2" : "min-w-0 truncate")} title={detail}>
+						{detail}
+					</span>
+				) : null}
+			</span>
 		</div>
 	);
 }
@@ -2049,7 +2058,10 @@ export function HumanMessage({
 	compactGapAbove?: boolean;
 	joinedBelow?: boolean;
 }) {
-	const authorName = useContext(ShowMessageAuthors) ? message.authorName : undefined;
+	const slackPlace = slackPlaceOf(message);
+	const fromSlack = slackPlace !== undefined;
+	const showAuthors = useContext(ShowMessageAuthors);
+	const authorName = showAuthors || fromSlack ? message.authorName : undefined;
 	const { t } = useTranslation();
 	const {
 		carried,
@@ -2129,9 +2141,10 @@ export function HumanMessage({
 		>
 			{timeStamped ? <MessageTimeStamp createdAt={message.createdAt} /> : null}
 						{carried ? carried.batches.map((batch, index) => <ArtifactCommentsLine batch={batch} createdAt={message.createdAt} key={`${index}:${batch.path}`} queued={queued} />) : null}
-			{waits || (authorName && !aside && (!joinedAbove || bubbleChat)) ? (
+			{waits || ((fromSlack || (authorName && !aside)) && (!joinedAbove || bubbleChat)) ? (
 				<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
 					{authorName && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
+					{fromSlack && (!joinedAbove || bubbleChat) ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
 					{waits ? <span className="shrink-0 rounded-full bg-muted px-2 text-caption leading-4.5" data-after-this-turn>{t("chat.automation.afterThisTurn")}</span> : null}
 				</span>
 			) : null}
@@ -2873,6 +2886,7 @@ export function LiveResponseStatus({ entranceKey, startedAt, startupLabel, faile
 		return (
 			<div className="min-w-0" hidden={hideStartup === "all" || (hideStartup && Boolean(startupLabel))}>
 				<BotWorkingBubble face={markOverride} label={said ?? (phrase !== "you" ? planStep?.trim() || undefined : undefined)} phrase={phrase} resting={typing || phrase === "you" || (phrase === "waiting" && !stepSettled)}
+					time={compacting && Number.isFinite(labelStarted) ? elapsed(labelStarted) : undefined}
 					immediate={Boolean(startupLabel) || compacting || phrase === "you"} enters={labelEnters && Boolean(entranceKey)} />
 			</div>
 		);
@@ -3124,6 +3138,8 @@ export const ActivityRow = memo(function ActivityRow({
 	else if (activity.detail?.event === "bot_reply" && activity.detail.botReply) content = (
 		<BotReplyRow reply={activity.detail.botReply} createdAt={activity.createdAt} />
 	);
+	else if (activity.detail?.event === "slack_sent" && activity.detail.slackSent) content = <SlackSentRow sent={activity.detail.slackSent} />;
+	else if (activity.detail?.event === SLACK_NEEDED_EVENT) content = <SlackNeededRow />;
 	else if (activity.detail?.event === "orchestrator_message" && activity.detail.orchestratorMessage) content = <OrchestratorMessageRow activity={activity} message={activity.detail.orchestratorMessage} />;
 	else if (renderRef || mediaRef || artifactRef) content = (
 		<div className="min-w-0" data-chat-activity-id={activity.id}>
@@ -5622,6 +5638,47 @@ function OrchestratorMessageRow({ activity, message }: { activity: ConversationA
 	return <div data-orchestrator-message={message.kind}><AssistantMessage message={reply} showCopy /></div>;
 }
 
+const SlackNeeded = lazy(() => import("./SlackOffer").then((module) => ({ default: module.SlackNeeded })));
+
+function SlackNeededRow() {
+	const projectId = useContext(ChatProject);
+	const hostId = useContext(ChatHostId);
+	return projectId ? <Suspense fallback={null}><SlackNeeded projectId={projectId} hostId={hostId} /></Suspense> : null;
+}
+
+function SlackSentRow({ sent }: { sent: SlackSent }) {
+	const { t } = useTranslation();
+	const [expanded, setExpanded] = useState(false);
+	const [clipped, setClipped] = useState(false);
+	const box = useRef<HTMLDivElement>(null);
+	const textId = useId();
+	useLayoutEffect(() => {
+		const element = box.current;
+		if (!element || expanded) return;
+		const measure = () => setClipped(element.scrollHeight > element.clientHeight);
+		measure();
+		const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(measure);
+		observer?.observe(element);
+		return () => observer?.disconnect();
+	}, [sent.text, expanded]);
+	return (
+		<div className="flex min-w-0 flex-col gap-1.5 py-1" data-slack-sent="">
+			<p className="flex min-w-0 items-center gap-1.5 text-xs text-muted-foreground">
+				<Slack aria-hidden="true" className="size-icon-sm shrink-0" />
+				<span className="min-w-0 truncate">{sent.to === "me" ? t("chat.slack.sentToYou") : t("chat.slack.sentTo", { to: sent.to })}</span>
+			</p>
+			{sent.text ? (
+				<div className="flex min-w-0 flex-col items-start gap-1 border-l-2 border-border pl-3">
+					<div className={cn("w-full min-w-0", !expanded && "max-h-40 overflow-hidden")} id={textId} ref={box}>
+						<ChatMarkdown inertImages safeOrigin text={sent.text} />
+					</div>
+					{clipped ? <div className="text-xs text-muted-foreground"><Button aria-controls={textId} aria-expanded={expanded} onClick={() => setExpanded(!expanded)} type="button" variant="link">{t(expanded ? "chat.fileAnnotationShowLess" : "chat.fileAnnotationShowMore")}</Button></div> : null}
+				</div>
+			) : null}
+		</div>
+	);
+}
+
 function AccountHandoffRow({ accountId, retry }: { accountId?: string; retry?: "sent" | "skipped" }) {
 	const { t } = useTranslation();
 	const label = useAgentAccountLabel();
@@ -5718,7 +5775,10 @@ export function SteerMessage({
 	hideFooter?: boolean;
 }) {
 	const { t } = useTranslation();
-	const authorName = useContext(ShowMessageAuthors) ? activity.detail?.authorName : undefined;
+	const slackPlace = slackPlaceOf(activity.detail ?? {});
+	const fromSlack = slackPlace !== undefined;
+	const showAuthors = useContext(ShowMessageAuthors);
+	const authorName = showAuthors || fromSlack ? activity.detail?.authorName : undefined;
 	const steerDelete = useContext(PendingSteerDelete);
 	const [deleteError, setDeleteError] = useState<string>();
 	const queuedTurnId = activity.detail?.pending ? activity.detail.queuedTurnId : undefined;
@@ -5805,7 +5865,12 @@ export function SteerMessage({
 				</AutomationMessageFrame>
 			) : (
 				<>
-					{authorName && (!joinedAbove || bubbleChat) ? <span className="max-w-full min-w-0 truncate px-1 text-xs text-muted-foreground" data-chat-message-author>{authorName}</span> : null}
+					{(authorName || fromSlack) && (!joinedAbove || bubbleChat) ? (
+						<span className="flex max-w-full min-w-0 items-center gap-1.5 px-1 text-xs text-muted-foreground">
+							{authorName ? <span className="min-w-0 truncate" data-chat-message-author>{authorName}</span> : null}
+							{fromSlack ? <span className="min-w-0 truncate">{slackPlaceLabel(t, slackPlace)}</span> : null}
+						</span>
+					) : null}
 					{/* As on a sent message: attachments above the text, outside its bubble. */}
 					<SentQuote annotations={annotations} onSelect={onSelectAnnotation} />
 					{attachments.length > 0 || cloudAttachments.length > 0 || remainingContent.length > 0 ? (
