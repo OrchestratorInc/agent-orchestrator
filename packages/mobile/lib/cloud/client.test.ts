@@ -342,6 +342,16 @@ describe("cloud client", () => {
 	});
 });
 
+describe("cloud refusals that name no reason", () => {
+	it("replaces only the stock lines, so a real reason is never lost", () => {
+		const copy = (status: number, message: string) => cloudErrorMessage(new CloudError(message, { status }));
+		expect(copy(404, "The requested resource was not found.")).toMatch(/can't find that/);
+		expect(copy(500, "The request could not be completed.")).toBe("Orchestrator Cloud had a problem. Try again.");
+		expect(copy(404, "No transcript has been captured for this session.")).toBe("No transcript has been captured for this session.");
+		expect(copy(500, "Failed to decrypt the GitHub token.")).toBe("Failed to decrypt the GitHub token.");
+	});
+});
+
 // The answer's body is read inside the deadline too: a server that sends
 // headers and then stalls must not leave a stream open or an upload waiting.
 describe("cloud client deadlines", () => {
@@ -356,7 +366,7 @@ describe("cloud client deadlines", () => {
 			await vi.advanceTimersByTimeAsync(30_000);
 			expect(error).toBeInstanceOf(CloudError);
 			expect(error).toMatchObject({ status: 503 });
-			expect(cloudErrorMessage(error)).toMatch(/failed \(503\)/);
+			expect(cloudErrorMessage(error)).toBe("Orchestrator Cloud had a problem. Try again.");
 		} finally {
 			vi.useRealTimers();
 		}

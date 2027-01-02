@@ -15,7 +15,7 @@ import type { CloudClient } from "./client";
 import { CLOUD_CHAT_READ_BACK_PAGES, CLOUD_CHAT_READ_BACK_WAIT_MS, cloudChatKey, prependOlderCloudEvents, readCloudChatEvents, readOlderCloudChatEvents, retainCloudChat, retainedCloudChat, streamedCloudChatEvents, type CloudChatHistory } from "./chatHistory";
 import { appendCloudEvents, cloudConversationProjector, cloudConversationSnapshot, cloudSessionModel, mergeCloudEvents, runningCloudTurnId, showsConversation } from "./conversation";
 import { followCloudSessionEvents } from "./eventStream";
-import { CloudError, cloudErrorMessage, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
+import { CloudError, cloudErrorMessage, isCloudSessionMissing, isPlanRefusal, planRefusalMessage, planResetCopy } from "./errors";
 import { FREE_HOUR_USED_CODE } from "./plan";
 import { userFacingError } from "../connectionError";
 import { agentModelCatalog, cachedAgentCatalog, cachedSessionCatalog, catalogAccount, invalidateAgentCatalog, isReleaseCatalog, namedCloudModels, chatCatalogModels, readSessionCatalog, rememberSessionCatalog, sessionCatalogKey } from "./modelCatalog";
@@ -211,6 +211,7 @@ export type CloudConversation = {
 	snapshot: ConversationSnapshot | null;
 	loading: boolean;
 	error: string | null;
+	missing: boolean;
 	wake: CloudWake;
 	/** Ask to wake the sandbox again (after a limit lifted, or a failed wake). */
 	retryWake(): void;
@@ -290,6 +291,7 @@ export function useCloudConversation(input: {
 	const [loadingOlder, setLoadingOlder] = useState(false);
 	const [olderFailure, setOlderFailure] = useState<{ chatKey?: string; message: string } | undefined>(undefined);
 	const [error, setError] = useState<string | null>(null);
+	const [missing, setMissing] = useState(false);
 	const harness = session?.harness;
 	const terminated = Boolean(session?.isTerminated);
 	const catalogKey = orgId && session && listsModels(harness) ? sessionCatalogKey(orgId, sessionId, session.workerEpoch, harness) : undefined;
@@ -424,6 +426,7 @@ export function useCloudConversation(input: {
 		setEventsLoaded(Boolean(held));
 		setHistoryRead(false);
 		setError(null);
+		setMissing(false);
 		setWake({ phase: "idle" });
 		resumed.current = false;
 		nudged.current = false;
@@ -485,8 +488,10 @@ export function useCloudConversation(input: {
 			sessionApplied.current = ticket;
 			setSession((current) => keepUnchanged(current, next));
 			setError(null);
+			setMissing(false);
 		} catch (cause) {
 			if (sessionKeyRef.current !== requested || ticket < sessionApplied.current) return;
+			setMissing(isCloudSessionMissing(cause));
 			setError(cloudErrorMessage(cause));
 		}
 	}, [client, orgId, sessionId]);
@@ -1180,6 +1185,7 @@ export function useCloudConversation(input: {
 		snapshot,
 		loading: !snapshot && !error && !branchesError,
 		error: error ?? (snapshot ? null : branchesError ?? null),
+		missing,
 		wake,
 		retryWake,
 		models,

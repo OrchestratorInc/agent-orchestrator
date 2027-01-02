@@ -82,10 +82,27 @@ export function isWorkerUnavailable(error: unknown): boolean {
 	return error instanceof CloudError && (error.code === "WORKER_UNAVAILABLE" || error.code === "TRANSPORT_TIMEOUT" || error.code === "WORKER_TIMEOUT");
 }
 
+/** Cloud answers a deleted session and one this person can't open the same way. */
+export function isCloudSessionMissing(error: unknown): boolean {
+	return error instanceof CloudError && (error.status === 404 || error.status === 410);
+}
+
+export function statusOnlyCloudMessage(status: number): string {
+	return `Orchestrator Cloud request failed (${status}).`;
+}
+
+// The control plane's stock 404 and 500 lines, matched word for word.
+const REASONLESS_MESSAGES: ReadonlySet<string> = new Set(["The requested resource was not found.", "The request could not be completed."]);
+
+function givesNoReason(error: CloudError): boolean {
+	return !error.message || REASONLESS_MESSAGES.has(error.message) || error.message === statusOnlyCloudMessage(error.status);
+}
+
 /**
  * What to show a person for a failed cloud request. The control plane's own
- * message is already written for people; a few conditions get advice instead,
- * because the person can act on them from the phone.
+ * message is already written for people, except its stock lines; a few
+ * conditions get advice instead, because the person can act on them from the
+ * phone.
  */
 export function cloudErrorMessage(error: unknown): string {
 	if (error instanceof CloudAuthError) return "Your Orchestrator Cloud sign-in expired. Sign in again in Settings.";
@@ -101,7 +118,8 @@ export function cloudErrorMessage(error: unknown): string {
 		if (error.code === "SESSION_TERMINATED") return "This session was archived.";
 		if (error.code === "COMPOSER_LOCKED") return "Someone else is typing in this session. Try again in a moment.";
 		if (error.status === 403) return error.message || "You don't have access to that in this workspace.";
-		if (error.status >= 500) return error.message || "Orchestrator Cloud had a problem. Try again.";
+		if (error.status === 404 && givesNoReason(error)) return "Orchestrator Cloud can't find that. It may have been deleted, or you may not have access to it.";
+		if (error.status >= 500 && givesNoReason(error)) return "Orchestrator Cloud had a problem. Try again.";
 		return error.message || "Orchestrator Cloud refused the request.";
 	}
 	if (error instanceof Error && error.message) return error.message;

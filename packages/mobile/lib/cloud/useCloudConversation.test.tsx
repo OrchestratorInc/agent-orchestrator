@@ -1884,3 +1884,39 @@ describe("queued messages", () => {
 		expect(chat.snapshot!.items.some((item) => item.kind === "message" && item.text === "Use staging")).toBe(false);
 	});
 });
+
+describe("a session Cloud can't find", () => {
+	const gone = () => new CloudError("The requested resource was not found.", { status: 404, code: "not_found" });
+
+	it("is missing, and stays so when only the chat's read fails another way", async () => {
+		const client = cloud();
+		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValue(gone());
+		client.listChatEvents.mockRejectedValue(new CloudError("offline", { status: 0 }));
+		await open(client);
+		await settle();
+		expect(chat.missing).toBe(true);
+	});
+
+	it("is not missing when Cloud can't be reached or fails", async () => {
+		for (const status of [0, 500]) {
+			const client = cloud();
+			(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValue(new CloudError("x", { status }));
+			await open(client);
+			await settle();
+			expect(chat.missing).toBe(false);
+			expect(chat.error).toBeTruthy();
+			close();
+		}
+	});
+
+	it("opens once Cloud finds it again", async () => {
+		const client = cloud();
+		(client.getSession as ReturnType<typeof vi.fn>).mockRejectedValueOnce(gone());
+		await open(client);
+		await settle();
+		expect(chat.missing).toBe(true);
+		await act(async () => { await chat.refresh(); });
+		expect(chat.missing).toBe(false);
+		expect(chat.error).toBeNull();
+	});
+});
