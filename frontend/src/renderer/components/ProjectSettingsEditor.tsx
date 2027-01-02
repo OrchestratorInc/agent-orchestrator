@@ -7,7 +7,7 @@ import { OrchestratorIdentitySaveContext, OrchestratorNameField } from "./projec
 import type { ProjectSettingsSaveState, ProjectSettingsSection as SettingsSection } from "./ProjectSettingsForm";
 import { deriveRepoHost, deriveRepoPath, IntakeFields, intakeNeedsRule } from "./IntakeFields";
 import { ProductExternalLink } from "./ProductExternalLink";
-import { AgentModelField, ProjectAttributionCommitTrailerToggle, ProjectAttributionPRFooterToggle, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
+import { AgentModelField, ProjectAttributionCommitTrailerToggle, ProjectAttributionPRFooterToggle, ProjectAutoReviewToggle, ProjectBrowserStartSelect, OrchestratorSummaryToggle, ProjectCoAuthorCommitsToggle, ProjectToggleRow, ProjectReviewQuestionToggle, ProjectWorkersRequestReviewToggle } from "./settings/ProjectAgentRoleControls";
 import { AutosaveFieldsProvider, useAutosaveFields } from "./settings/AutosaveTextField";
 import { SettingsOptionMenu } from "./settings/SettingsOptionMenu";
 import { Button } from "./ui/button";
@@ -43,6 +43,7 @@ export type ProjectSettingsDraft = {
 	digestEnabled?: boolean;
 	/** Cloud-only: agent commits name the AO GitHub App as a co-author. */
 	coAuthorCommits?: boolean;
+	includeSessionLink?: boolean;
 	/** Local-only, Orchestrator attribution beta: add the Co-authored-by trailer to commits. */
 	attributionCommitTrailer?: boolean;
 	/** Local-only, Orchestrator attribution beta: end PR bodies with the Orchestrator line. */
@@ -343,6 +344,9 @@ export function ProjectSettingsEditor({ initialValues, section, capabilities, de
 			{settingRow("autoReview", ["autoReview"], <ProjectAutoReviewToggle description={autoReviewDescription} checked={draft.autoReview} onCheckedChange={(autoReview) => patch({ autoReview })} />)}
 			{capabilities.orchestrator && draft.reviewQuestion !== undefined && settingRow("reviewQuestion", ["reviewQuestion"], <ProjectReviewQuestionToggle checked={draft.reviewQuestion} onCheckedChange={(reviewQuestion) => patch({ reviewQuestion })} />)}
 			{capabilities.workersRequestReview && settingRow("workersRequestReview", ["workersRequestReview"], <ProjectWorkersRequestReviewToggle checked={draft.workersRequestReview ?? false} onCheckedChange={(workersRequestReview) => patch({ workersRequestReview })} />)}
+			{capabilities.coAuthorCommits && settingRow("includeSessionLink", ["includeSessionLink"], (
+				<ProjectToggleRow id="project-session-link" label={t("sessionAccess.toggle")} description={t("sessionAccess.help")} checked={draft.includeSessionLink ?? false} onCheckedChange={(includeSessionLink) => patch({ includeSessionLink })} />
+			))}
 			{capabilities.coAuthorCommits && settingRow("coAuthorCommits", ["coAuthorCommits"], <ProjectCoAuthorCommitsToggle checked={draft.coAuthorCommits ?? true} onCheckedChange={(coAuthorCommits) => patch({ coAuthorCommits })} />)}
 		</ProjectSettingsSection>
 		{capabilities.attribution && <ProjectSettingsSection title={t("settings.project.attribution")} grouped>

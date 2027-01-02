@@ -3761,6 +3761,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/cloud/v1/shared/projects/{projectId}/sessions/{sessionId}/access-request": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description Read only your access state. This never requests access. */
+        get: operations["getSessionAccessRequest"];
+        put?: never;
+        /** @description Ask the session owner once. Requires a verified account. The answer arrives as a session_access_granted or session_access_declined notification, in the caller's own inbox and event stream (listMyCloudNotifications, listMyCloudNotificationEvents). A request nobody can answer any more arrives as session_access_closed. */
+        post: operations["requestSessionAccess"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/access-requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        /** @description List pending requests as the session owner. A request closes by itself when the session ends, the project stops adding session links, or the person gets access another way. */
+        get: operations["listSessionAccessRequests"];
+        put?: never;
+        /** @description Reject or grant access to this session alone. Write requires explicit consent and a mode. */
+        post: operations["decideSessionAccessRequest"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/write-requests": {
         parameters: {
             query?: never;
@@ -5943,7 +5985,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description The caller's notifications from every organization, newest first, every kind included. A guest mentioned in a session of a workspace they are not a member of gets that notification here, which the organization's own list (it needs membership) cannot give them. Only notifications whose session the caller can still open are listed; one without a session is always listed. unreadCount counts the same set, and latestSequence is the newest event of the caller's notification-events stream. */
+        /** @description The caller's notifications from every organization, newest first, every kind included. A guest mentioned in a session of a workspace they are not a member of gets that notification here, which the organization's own list (it needs membership) cannot give them. Only notifications whose session the caller can still open are listed, and the answers to their own requests for access to one (session_access_declined, session_access_closed), which name no session title; one without a session is always listed. The list does not depend on mentions: where offering.features lacks `mentions`, it leaves out only mentions and comment thread replies. unreadCount counts the same set, and latestSequence is the newest event of the caller's notification-events stream. */
         get: operations["listMyCloudNotifications"];
         put?: never;
         post?: never;
@@ -7658,6 +7700,8 @@ export interface components {
             agentRules?: components["schemas"]["ProjectRules"];
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
+            /** @description End new worker pull requests with a non-granting link to the session. Off by default. */
+            includeSessionLink?: boolean;
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
             paused?: components["schemas"]["ProjectOrchestratorPaused"];
             digest?: components["schemas"]["ProjectOrchestratorDigest"];
@@ -7860,6 +7904,8 @@ export interface components {
             agentRules?: components["schemas"]["ProjectRules"];
             orchestratorRules?: components["schemas"]["ProjectRules"];
             workersRequestReview?: components["schemas"]["ProjectWorkersRequestReview"];
+            /** @description End new worker pull requests with a non-granting link to the session. Off by default. */
+            includeSessionLink?: boolean;
             coAuthorCommits?: components["schemas"]["ProjectCoAuthorCommits"];
             paused?: components["schemas"]["ProjectOrchestratorPaused"];
             digest?: components["schemas"]["ProjectOrchestratorDigest"];
@@ -11807,6 +11853,37 @@ export interface components {
             text: string;
             cursor: number;
             hidden: boolean;
+        };
+        SessionAccessState: {
+            /**
+             * @description `ended`: the session is over, so access can no longer be requested.
+             * @enum {string}
+             */
+            state: "available" | "pending" | "rejected" | "granted" | "ended" | "unavailable";
+            /**
+             * Format: uuid
+             * @description The session's organization, sent only with `granted`.
+             */
+            orgId?: string;
+        };
+        SessionAccessInbox: {
+            /** @enum {string} */
+            maxMode: "read-only" | "standard" | "trusted";
+            requests: {
+                /** Format: uuid */
+                id: string;
+                name: string;
+                email: string;
+            }[];
+        };
+        SessionAccessDecision: {
+            /** Format: uuid */
+            requestId: string;
+            /** @enum {string} */
+            decision: "reject" | "read" | "write";
+            /** @enum {string} */
+            mode?: "standard" | "trusted";
+            confirmWrite?: boolean;
         };
         WriteRequestAnswer: {
             writeRequest: components["schemas"]["WriteRequest"];
@@ -20669,6 +20746,108 @@ export interface operations {
             default: components["responses"]["Error"];
         };
     };
+    getSessionAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessState"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    requestSessionAccess: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                projectId: components["parameters"]["ProjectId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessState"];
+                };
+            };
+            /** @description `access_request_limit`: too many requests in the last hour. `Retry-After` says when to ask again. */
+            429: components["responses"]["Error"];
+            default: components["responses"]["Error"];
+        };
+    };
+    listSessionAccessRequests: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessInbox"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
+    decideSessionAccessRequest: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                orgId: components["parameters"]["OrgId"];
+                sessionId: components["parameters"]["SessionId"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SessionAccessDecision"];
+            };
+        };
+        responses: {
+            /** @description Current access request state. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAccessInbox"];
+                };
+            };
+            default: components["responses"]["Error"];
+        };
+    };
     sessionAskToWrite: {
         parameters: {
             query?: never;
@@ -24375,7 +24554,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPage"];
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -24401,7 +24580,7 @@ export interface operations {
                     "text/event-stream": string;
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -24432,7 +24611,7 @@ export interface operations {
             };
             /** @description `validation_error`: the body names no target, or more than one (ids, all, or orgId with sessionId). */
             422: components["responses"]["ValidationError"];
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -24455,7 +24634,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPreferences"];
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };
@@ -24482,7 +24661,7 @@ export interface operations {
                     "application/json": components["schemas"]["NotificationPreferences"];
                 };
             };
-            /** @description `not_implemented`: this control plane does not offer mentions (offering.features lacks `mentions`). Nothing is read or stored. */
+            /** @description `not_implemented`: this control plane does not serve the personal inbox. Nothing is read or stored. */
             501: components["responses"]["Error"];
             default: components["responses"]["Error"];
         };

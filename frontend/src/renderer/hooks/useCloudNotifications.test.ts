@@ -4,13 +4,13 @@ import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpNotification } from "../lib/cloud-cp/types";
 import { CloudCpError } from "../lib/cloud-cp/errors";
-import { activeCloudNotification, cloudInboxQueryKey, resetCloudInboxSupport, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
+import { activeCloudNotification, cloudInboxQueryKey, cloudInboxStreamState, resetCloudInboxSupport, subscribeLiveCloudNotificationEvents } from "../lib/cloud-notifications";
 import { isCleared, readCloudSessionMentions, useCloudNotifications } from "./useCloudNotifications";
 
 const { cloudCpMock, subscribeNotificationsMock, subscribeMyNotificationsMock } = vi.hoisted(() => ({
 	cloudCpMock: vi.fn(),
 	subscribeNotificationsMock: vi.fn(async (_options?: { onEvent: (event: { sequence: number }) => void; after?: number }): Promise<void> => undefined),
-	subscribeMyNotificationsMock: vi.fn(async (_options?: { onEvent: (event: unknown) => void; after?: number; signal?: AbortSignal }): Promise<void> => undefined),
+	subscribeMyNotificationsMock: vi.fn(async (_options?: { onEvent: (event: unknown) => void; after?: number; signal?: AbortSignal; onOpen?: () => void; onError?: (error: unknown) => void }): Promise<void> => undefined),
 }));
 
 /** A control plane from before mentions: it has no /me inbox route. */
@@ -430,5 +430,23 @@ describe("the personal inbox (/me)", () => {
 		expect(subscribeNotificationsMock).not.toHaveBeenCalled();
 		stop();
 		hook.unmount();
+	});
+
+	it("says whether the /me stream delivers events: live once accepted, down after a failure, live again when it is back", async () => {
+		const listMyNotifications = vi.fn(async () => page([], 41));
+		let end!: (error?: unknown) => void;
+		subscribeMyNotificationsMock.mockImplementation((options) => new Promise<void>((resolve) => {
+			options?.onOpen?.();
+			end = (error) => { if (error) options?.onError?.(error); resolve(); };
+			options?.signal?.addEventListener("abort", () => resolve());
+		}));
+		expect(cloudInboxStreamState()).toBe("connecting");
+		const hook = renderInbox({ listMyNotifications }, { live: true });
+		await waitFor(() => expect(cloudInboxStreamState()).toBe("live"));
+		act(() => end(new CloudCpError("unavailable", { status: 503 })));
+		await waitFor(() => expect(cloudInboxStreamState()).toBe("down"));
+		await waitFor(() => expect(cloudInboxStreamState()).toBe("live"), { timeout: 4000 });
+		hook.unmount();
+		expect(cloudInboxStreamState()).toBe("connecting");
 	});
 });

@@ -48,6 +48,7 @@ import { SETTINGS_MENU_ITEM, SETTINGS_MENU_SURFACE, SettingsMenuTrigger } from "
 import { SettingsSection } from "./settings/SettingsSection";
 import { NewTeamDialog } from "./teams/NewTeamDialog";
 import { PeopleField, recipientKey, type Recipient } from "./teams/PeopleField";
+import { SessionAccessRequests } from "./share/SessionAccessRequests";
 import { PersonAvatar, TeamTile } from "./teams/TeamVisuals";
 import { Button } from "./ui/button";
 import { Checkbox } from "./ui/checkbox";
@@ -319,6 +320,7 @@ function useShareController({ active: open, orgId, projectId, sessionId, teams, 
 
 	const settle = () => {
 		if (queryClient.isMutating({ mutationKey: ACCESS_CHANGE }) <= 1) invalidateTeamsAndShares(queryClient);
+		void queryClient.invalidateQueries({ queryKey: ["session-access-inbox"] });
 	};
 	const share = useMutation({
 		mutationKey: ACCESS_CHANGE,
@@ -768,6 +770,7 @@ export function ShareSessionDialog({ open, onOpenChange, orgId, projectId, sessi
 						<DialogTitle className="settings-dialog-title min-w-0 flex-1 truncate text-subtitle" title={view === "settings" ? undefined : title}>
 							{view === "settings" ? t("share.general.linkSettings") : title}
 						</DialogTitle>
+						{open && sessionId && scope === "session" && view !== "settings" && !viewOnly && <SessionAccessRequests key={sessionId} orgId={orgId} sessionId={sessionId} />}
 						<DialogClose asChild>
 							<CloseButton size="icon-sm" aria-label={t("confirm.close")} />
 						</DialogClose>

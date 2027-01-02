@@ -13,6 +13,8 @@ import {
 	mentionsNotification,
 	probeCloudInbox,
 	publishLiveCloudNotificationEvent,
+	recordCloudInboxStreamState,
+	SESSION_ACCESS_REQUESTED,
 	subscribeCloudInboxSupport,
 } from "../lib/cloud-notifications";
 import { CloudCpError } from "../lib/cloud-cp/errors";
@@ -343,17 +345,19 @@ function useInboxStream(enabled: boolean, client: CloudCpClient, base: string, u
 							void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
 							publishLiveCloudNotificationEvent(event);
 						},
+						onOpen: () => recordCloudInboxStreamState("live"),
 						onError: () => { failed = true; },
 					});
 				}
 				if (controller.signal.aborted) return;
+				recordCloudInboxStreamState(failed ? "down" : "connecting");
 				refresh();
 				delay = failed ? Math.min(delay * 2, STREAM_RETRY_MAX_MS) : STREAM_RETRY_MS;
 				await pause(delay, controller.signal);
 			}
 		};
 		void run();
-		return () => { stopHints(); controller.abort(); };
+		return () => { stopHints(); controller.abort(); recordCloudInboxStreamState("connecting"); };
 	}, [base, client, enabled, queryClient, userId]);
 }
 
@@ -378,6 +382,7 @@ function useLegacyStream(enabled: boolean, base: string, orgId: string, userId: 
 				await subscribeNotificationEventsBridged({ baseUrl: base, orgId, after, signal: controller.signal, onEvent: (event) => {
 					after = Math.max(after ?? 0, event.sequence);
 					refresh();
+					if (event.notification?.type === SESSION_ACCESS_REQUESTED) void queryClient.invalidateQueries({ queryKey: ["session-access-inbox"] });
 					void queryClient.invalidateQueries({ queryKey: cloudSessionsQueryKey });
 					void queryClient.invalidateQueries({ queryKey: orchestratorChildrenQueryKey });
 				}, onError: refresh });

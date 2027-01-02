@@ -2301,6 +2301,10 @@ export interface CloudCpArtifactSelection {
 /** What someone is writing now. `revision` moves with every change. */
 export type CloudCpSessionDraft = Schemas["SessionDraft"];
 
+export type CloudCpSessionAccessInbox = Schemas["SessionAccessInbox"];
+export type CloudCpSessionAccessDecision = Schemas["SessionAccessDecision"];
+export type CloudCpSessionAccessState = Schemas["SessionAccessState"];
+
 export type CloudCpWriteRequest = Schemas["WriteRequest"];
 
 /** One background task of the session's agent, shaped as the local daemon reports one. */

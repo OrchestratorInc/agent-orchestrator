@@ -166,6 +166,9 @@ import type {
 	CloudCpComposerAnswer,
 	CloudCpSessionDraft,
 	CloudCpWriteRequest,
+	CloudCpSessionAccessDecision,
+	CloudCpSessionAccessState,
+	CloudCpSessionAccessInbox,
 	CloudCpSessionChatSettings,
 	CloudCpSharedSessionParticipants,
 	CloudCpMergeRequest,
@@ -834,6 +837,10 @@ export interface CloudCpClient {
 	readSessionDraft(orgId: string, sessionId: string, userId: string, after?: number, options?: CloudCpRequestOptions): Promise<{ draft: CloudCpSessionDraft }>;
 	/** Shows the others the text selected in an artifact, or clears it. */
 	publishSessionSelection(orgId: string, sessionId: string, selection: CloudCpArtifactSelection | undefined, options?: CloudCpRequestOptions): Promise<void>;
+	getSessionAccessRequest(projectId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAccessState>;
+	requestSessionAccess(projectId: string, sessionId: string): Promise<CloudCpSessionAccessState>;
+	listSessionAccessRequests(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<CloudCpSessionAccessInbox>;
+	decideSessionAccessRequest(orgId: string, sessionId: string, body: CloudCpSessionAccessDecision): Promise<CloudCpSessionAccessInbox>;
 	/** Asks the owner to let the caller, who can only view, write in this session. */
 	askToWrite(orgId: string, sessionId: string, options?: CloudCpRequestOptions): Promise<{ writeRequest: CloudCpWriteRequest }>;
 	decideWriteRequest(orgId: string, requestId: string, decision: "approve" | "decline", options?: CloudCpRequestOptions): Promise<{ writeRequest: CloudCpWriteRequest }>;
@@ -1782,6 +1789,14 @@ export function createCloudCpClient(options: CloudCpClientOptions): CloudCpClien
 			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/drafts/${seg(userId)}`, { query: after === undefined ? undefined : { after }, resourceForbidden: true, signal: o?.signal }),
 		publishSessionSelection: (orgId, sessionId, selection, o) =>
 			requestVoid("PUT", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/selection`, { body: selection ? { selection } : {}, resourceForbidden: true, signal: o?.signal }),
+		getSessionAccessRequest: (projectId, sessionId, o) =>
+			requestJson("GET", `/shared/projects/${seg(projectId)}/sessions/${seg(sessionId)}/access-request`, { resourceForbidden: true, signal: o?.signal }),
+		requestSessionAccess: (projectId, sessionId) =>
+			requestJson("POST", `/shared/projects/${seg(projectId)}/sessions/${seg(sessionId)}/access-request`, { resourceForbidden: true }),
+		listSessionAccessRequests: (orgId, sessionId, o) =>
+			requestJson("GET", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/access-requests`, { resourceForbidden: true, signal: o?.signal }),
+		decideSessionAccessRequest: (orgId, sessionId, body) =>
+			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/access-requests`, { body, resourceForbidden: true }),
 		askToWrite: (orgId, sessionId, o) =>
 			requestJson("POST", `/orgs/${seg(orgId)}/sessions/${seg(sessionId)}/write-requests`, { resourceForbidden: true, signal: o?.signal }),
 		decideWriteRequest: (orgId, requestId, decision, o) =>

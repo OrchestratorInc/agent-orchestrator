@@ -1,9 +1,10 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render as renderView, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudCpSessionLive, CloudCpShareLink } from "../lib/cloud-cp";
 import type { SessionPerson } from "../lib/session-people";
+import { useAccessRequestStore } from "../stores/access-request-store";
 import { SessionPeopleControl, SessionPeopleStack } from "./SessionPeople";
 
 const mocks = vi.hoisted(() => ({
@@ -13,6 +14,7 @@ const mocks = vi.hoisted(() => ({
 	links: [] as CloudCpShareLink[],
 	createShareLink: vi.fn(),
 	listShareLinks: vi.fn(),
+	listSessionAccessRequests: vi.fn(async () => ({ maxMode: "trusted", requests: [] as { id: string; name: string; email: string }[] })),
 }));
 vi.mock("../hooks/useTeamsEnabled", () => ({ useTeamsEnabled: () => mocks.teams }));
 vi.mock("../hooks/useCloudCp", () => ({
@@ -20,7 +22,7 @@ vi.mock("../hooks/useCloudCp", () => ({
 		userId: "me",
 		ready: true,
 		baseUrl: "https://cp.test",
-		client: { listShareLinks: mocks.listShareLinks, createShareLink: mocks.createShareLink, revokeShareLink: vi.fn() },
+		client: { listSessionAccessRequests: mocks.listSessionAccessRequests, listShareLinks: mocks.listShareLinks, createShareLink: mocks.createShareLink, revokeShareLink: vi.fn() },
 	}),
 }));
 vi.mock("../hooks/useCloudSessionLive", () => ({ useCloudSessionLive: () => mocks.live }));
@@ -95,6 +97,16 @@ describe("SessionPeopleStack", () => {
 });
 
 describe("SessionPeopleControl", () => {
+	it("counts waiting access requests on Share and opens it from their notification", async () => {
+		mocks.listSessionAccessRequests.mockResolvedValueOnce({ maxMode: "trusted", requests: [{ id: "r", name: "Alex", email: "alex@example.test" }] });
+		render(<SessionPeopleControl orgId="org" projectId="project" sessionId="session" canShare />);
+		expect(await screen.findByText("Access requests, 1 pending")).toBeInTheDocument();
+		expect(screen.queryByTestId("share-dialog")).toBeNull();
+		act(() => useAccessRequestStore.getState().show("session"));
+		expect(screen.getByTestId("share-dialog")).toBeInTheDocument();
+		act(() => useAccessRequestStore.getState().clear());
+	});
+
 	beforeEach(() => {
 		mocks.live = undefined;
 		mocks.dialog.mockClear();

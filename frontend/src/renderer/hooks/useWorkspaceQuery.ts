@@ -810,9 +810,53 @@ async function readLinkedCloudProjects(client: CloudCpClient, key: string, orgId
 	return [...(linkedCloudProjects.get(key)?.values() ?? [])].filter((project) => !listed.has(project.id));
 }
 
-/** Forgets the projects opened by link; tests start from none. */
+type LinkedCloudSession = { orgId: string; projectId: string; sessionId: string };
+
+/** Sessions of the person's other organizations, opened by link, by control plane and account. */
+const linkedCloudSessions = new Map<string, Map<string, LinkedCloudSession>>();
+
+/**
+ * Lists a session of an organization other than the one the app shows beside
+ * the shared ones for the rest of this run, so its link can open it.
+ */
+export function retainLinkedCloudSession(baseUrl: string, userId: string, session: LinkedCloudSession): void {
+	const key = JSON.stringify([baseUrl, userId]);
+	linkedCloudSessions.set(key, new Map(linkedCloudSessions.get(key)).set(session.sessionId, session));
+}
+
+async function withLinkedCloudSessions(client: CloudCpClient, baseUrl: string, userId: string, listed: WorkspaceSummary[], previous: WorkspaceSummary[] = []): Promise<WorkspaceSummary[]> {
+	const retained = linkedCloudSessions.get(JSON.stringify([baseUrl, userId]));
+	if (!retained) return listed;
+	const has = (entries: WorkspaceSummary[], projectId: string, sessionId: string) =>
+		entries.find((entry) => entry.id === projectId && entry.sessions.some((session) => session.id === sessionId));
+	const linked = await Promise.all([...retained.values()].filter(({ projectId, sessionId }) => !has(listed, projectId, sessionId))
+		.map(async ({ orgId, projectId, sessionId }): Promise<WorkspaceSummary | undefined> => {
+			try {
+				const [{ project }, { session }] = await Promise.all([client.getProject(orgId, projectId), client.getSession(orgId, sessionId)]);
+				return { ...toCloudWorkspace(project, [session], orgId), shared: {} };
+			} catch (error) {
+				if (!(error instanceof CloudCpError && (error.status === 404 || error.status === 403))) {
+					const kept = has(previous, projectId, sessionId);
+					return kept && { ...kept, sessions: kept.sessions.filter((session) => session.id === sessionId) };
+				}
+				retained.delete(sessionId);
+				return undefined;
+			}
+		}));
+	const entries = [...listed];
+	for (const workspace of linked) {
+		if (!workspace) continue;
+		const index = entries.findIndex((entry) => entry.id === workspace.id);
+		if (index < 0) entries.push(workspace);
+		else entries[index] = { ...entries[index]!, sessions: [...entries[index]!.sessions, ...workspace.sessions.filter((session) => !has(entries, workspace.id, session.id))] };
+	}
+	return entries;
+}
+
+/** Forgets the projects and sessions opened by link; tests start from none. */
 export function forgetLinkedCloudProjects(): void {
 	linkedCloudProjects.clear();
+	linkedCloudSessions.clear();
 }
 
 export function seedCreatedFreestyleSession(queryClient: QueryClient, baseUrl: string, orgId: string, session: CloudCpSession): void {
@@ -1305,7 +1349,7 @@ export function useSharedCloudWorkspacesQuery(options: WorkspaceSubscriptionOpti
 			}));
 			rememberSharedSessions(baseUrl, userId, workspaces.flatMap((workspace) => workspace.sessions.map((session) => session.id)));
 			if (reads.length > 0) void Promise.all(reads).then(() => queryClient.invalidateQueries({ queryKey, exact: true }));
-			return workspaces;
+			return withLinkedCloudSessions(client, baseUrl, userId, workspaces, queryClient.getQueryData<WorkspaceSummary[]>(queryKey));
 		},
 	});
 }

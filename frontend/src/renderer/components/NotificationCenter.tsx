@@ -44,7 +44,7 @@ import { useRemoteComputerUseAlerts } from "../hooks/useRemoteComputerUseAlerts"
 import { useDesktopAttentionReporter } from "../hooks/useDesktopAttentionReporter";
 import { useRestoreSession } from "../hooks/useRestoreSession";
 import { useSwipeToDismiss } from "../hooks/useSwipeToDismiss";
-import { cachedRemoteWorkspaces, cloudSessionsQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
+import { cachedRemoteWorkspaces, cloudSessionsQueryKey, retainLinkedCloudSession, sharedCloudWorkspacesQueryKey, useRemoteWorkspaces, useWorkspaceQuery, workspaceQueryKeyForHost } from "../hooks/useWorkspaceQuery";
 import { isOrchestratorSession, STANDALONE_WORKSPACE_ID, type WorkspaceSummary } from "../types/workspace";
 import { aoBridge } from "../lib/bridge";
 import { formatTimeCompact } from "../lib/format-time";
@@ -65,6 +65,9 @@ import {
 	type RemovedNotification,
 	unreadNotificationsQueryKey,
 } from "../lib/notifications";
+import { SessionAccessRequestsElsewhere } from "./share/SessionAccessRequests";
+import { shareJustAnnounced } from "./teams/SharedWithYouNotifier";
+import { useAccessRequestStore } from "../stores/access-request-store";
 import { useUiStore } from "../stores/ui-store";
 import { notificationsRevampEnabled } from "../lib/notifications-revamp";
 import { useNotificationBellRing } from "../lib/notification-bell-anchor";
@@ -96,7 +99,8 @@ import { useCloudCp } from "../hooks/useCloudCp";
 import { useCloudOrg } from "../hooks/useCloudOrg";
 import { clearRemoteNotification, clearRemoteNotifications, connectRemoteNotificationStreams, fetchRemoteNotificationsPage, markRemoteNotificationsRead, remoteNotificationsQueryKey, useRemoteNotificationHosts } from "../hooks/useRemoteNotifications";
 import type { CloudCpNotification, CloudCpSession } from "../lib/cloud-cp/types";
-import { ASIDE_REPLY, MENTIONED, sessionRowMetadata } from "../lib/cloud-notifications";
+import { useTeamsEnabled } from "../hooks/useTeamsEnabled";
+import { ASIDE_REPLY, MENTIONED, SESSION_ACCESS_CLOSED, SESSION_ACCESS_DECLINED, SESSION_ACCESS_GRANTED, SESSION_ACCESS_REQUESTED, sessionRowMetadata } from "../lib/cloud-notifications";
 import { mentionOpenTarget } from "../lib/cloud-mention-open";
 import { EmptyState } from "./EmptyState";
 import { CloudMentionRuntime, useOpenMention } from "./CloudMentionRuntime";
@@ -210,6 +214,34 @@ function oldestNotificationBoundary(notifications: NotificationDTO[]): Notificat
 		}
 	}
 	return oldest;
+}
+
+/** Someone whose request was refused or closed still can't see the session, so its notification has nothing to open. */
+function opensSession(notification: Pick<CloudCpNotification, "type" | "sessionId">): boolean {
+	return Boolean(notification.sessionId) && notification.type !== SESSION_ACCESS_DECLINED && notification.type !== SESSION_ACCESS_CLOSED;
+}
+
+/**
+ * Readies what an access notification opens: Share at the request, or a session someone was let into in
+ * another organization. True when a request from another organization is answered in place instead.
+ */
+function useOpenAccessNotification(): (notification: CloudCpNotification) => boolean {
+	const { baseUrl, userId } = useCloudCp();
+	const { org } = useCloudOrg();
+	const queryClient = useQueryClient();
+	return useCallback(({ type, orgId, projectId, sessionId, metadata }) => {
+		const elsewhere = orgId !== org?.id;
+		if (type === SESSION_ACCESS_REQUESTED && sessionId) {
+			const requestId = metadata?.accessRequestId;
+			useAccessRequestStore.getState().show(sessionId, typeof requestId === "string" ? requestId : undefined, elsewhere ? orgId : undefined);
+			return elsewhere;
+		}
+		if (type === SESSION_ACCESS_GRANTED && elsewhere && userId && projectId && sessionId) {
+			retainLinkedCloudSession(baseUrl, userId, { orgId, projectId, sessionId });
+			void queryClient.invalidateQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		}
+		return false;
+	}, [baseUrl, org?.id, queryClient, userId]);
 }
 
 type NotificationOpenChannel = "in_app" | "desktop_os";
@@ -383,6 +415,9 @@ export function NotificationRuntime() {
 	const navigateToSession = useNavigateToSession();
 	const navigateToSessionRef = useRef(navigateToSession);
 	navigateToSessionRef.current = navigateToSession;
+	const openAccessNotification = useOpenAccessNotification();
+	const openAccessNotificationRef = useRef(openAccessNotification);
+	openAccessNotificationRef.current = openAccessNotification;
 	const unreadQuery = useNotificationsQuery("unread");
 	const remoteUnread = useRemoteNotificationHosts("unread");
 	// CloudNotificationRuntime keeps the Cloud list live; this only reads it,
@@ -393,7 +428,7 @@ export function NotificationRuntime() {
 	cloudItemsRef.current = cloudItems;
 	const markCloudReadRef = useRef(cloudAll.markRead);
 	markCloudReadRef.current = cloudAll.markRead;
-	const { userId: cloudUserId } = useCloudCp();
+	const { baseUrl: cloudBaseUrl, userId: cloudUserId } = useCloudCp();
 	const { org: cloudOrg } = useCloudOrg();
 	// Whose Cloud inbox is loaded; a new account or organization is a new inbox.
 	const cloudScope = cloudAll.data ? `${cloudUserId}:${cloudOrg?.id ?? ""}` : undefined;
@@ -564,6 +599,9 @@ export function NotificationRuntime() {
 	// They have no timer, so signing out or switching account or organization
 	// takes them down, without reading them for the next account.
 	const cloudIdentity = `${cloudUserId ?? ""}:${cloudOrg?.id ?? ""}`;
+	const teams = useTeamsEnabled();
+	const teamsRef = useRef(teams);
+	teamsRef.current = teams;
 	const cloudIdentityRef = useRef(cloudIdentity);
 	useEffect(() => {
 		if (cloudIdentityRef.current === cloudIdentity) return;
@@ -592,6 +630,8 @@ export function NotificationRuntime() {
 			// settings allow, and opens them at the message; one alert each.
 			if (notification.type === MENTIONED || notification.type === ASIDE_REPLY) continue;
 			if (!shouldAlert(notification.type, "cloud")) continue;
+			// In the app, SharedWithYouNotifier says who let them in once the shared list has it; the popup is for when it did not.
+			const saidByShare = notification.type === SESSION_ACCESS_GRANTED && teamsRef.current;
 			const id = `${CLOUD_NOTIFICATION_PREFIX}${notification.id}`;
 			shownCloudNotifications.current.set(id, notification);
 			if (shownCloudNotifications.current.size > 256) {
@@ -607,11 +647,23 @@ export function NotificationRuntime() {
 			const showPopup = () => {
 				if (cloudIdentityRef.current !== identity || !shouldAlert(notification.type, "cloud") ||
 					!cloudItemsRef.current.some((item) => item.id === cloudNotificationId)) return;
-				showNotificationToast({ ...notification, id, provider }, cloudSessionId && cloudProjectId ? () => {
+				showNotificationToast({ ...notification, id, provider }, opensSession(notification) && cloudSessionId && cloudProjectId ? () => {
+					if (openAccessNotificationRef.current(notification)) return;
 					recordManualWorkerOpen(cloudSessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSessionRef.current(cloudProjectId, cloudSessionId);
 				} : undefined, () => void markCloudReadRef.current([cloudNotificationId]).catch(() => undefined));
+			};
+			const popUp = () => {
+				if (watched) return;
+				if (!saidByShare) return showPopup();
+				const sharedList = { queryKey: [...sharedCloudWorkspacesQueryKey, cloudBaseUrl, cloudUserId] };
+				void (async () => {
+					await queryClient.refetchQueries(sharedList);
+					// A refresh replaced by a newer one resolves before the list is read.
+					while (queryClient.isFetching(sharedList)) await new Promise((resolve) => setTimeout(resolve, 100));
+					if (!shareJustAnnounced(cloudBaseUrl, cloudUserId, cloudProjectId ?? "", cloudSessionId ?? "")) showPopup();
+				})();
 			};
 			void aoBridge.notifications.show({
 				id,
@@ -619,14 +671,12 @@ export function NotificationRuntime() {
 				body: notification.body || undefined,
 				type: notification.type,
 				watched,
-				alertWhenFocused: notificationsRevampEnabled(useUiStore.getState()),
+				alertWhenFocused: !saidByShare && notificationsRevampEnabled(useUiStore.getState()),
 			}).then((shown) => {
-				if (!watched && !shown?.toasted) showPopup();
-			}, () => {
-				if (!watched) showPopup();
-			});
+				if (!shown?.toasted) popUp();
+			}, popUp);
 		}
-	}, [cloudItems, cloudScope, queryClient, shouldAlert]);
+	}, [cloudBaseUrl, cloudItems, cloudScope, cloudUserId, queryClient, shouldAlert]);
 
 	useEffect(() => {
 		return aoBridge.notifications.onClick((id) => {
@@ -634,7 +684,8 @@ export function NotificationRuntime() {
 				const notificationId = id.slice(CLOUD_NOTIFICATION_PREFIX.length);
 				const notification = shownCloudNotifications.current.get(id) ??
 					cloudItemsRef.current.find((item) => item.id === notificationId);
-				if (notification?.sessionId && notification.projectId) {
+				if (notification?.sessionId && notification.projectId && opensSession(notification)) {
+					if (openAccessNotificationRef.current(notification)) return;
 					recordManualWorkerOpen(notification.sessionId);
 					void captureRendererEvent("ao.notifications.opened", { target: "session" });
 					navigateToSession(notification.projectId, notification.sessionId);
@@ -661,7 +712,7 @@ export function NotificationRuntime() {
 	}, [navigateToSession, openPrimary, queryClient]);
 
 	// Cloud mentions: read into the cache as they arrive, and alerted on the desktop.
-	return <CloudMentionRuntime />;
+	return <><CloudMentionRuntime /><SessionAccessRequestsElsewhere /></>;
 }
 
 const PANEL_POSITION = {
@@ -951,16 +1002,20 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 	// A mention or aside reply opens at its message, with the aside open, drawn
 	// from the cache its arrival filled.
 	const openMention = useOpenMention();
+	const { org: cloudOrg } = useCloudOrg();
+	const openAccessNotification = useOpenAccessNotification();
 	const openSessionAndDismiss = useCallback((notification: RowNotification, place: string) => {
 		markNotificationPick();
 		if ("target" in notification) {
 			openSession(notification, place);
+		} else if (openAccessNotification(notification)) {
+			anchorRef.current?.querySelector("button")?.focus();
 		} else {
 			const mention = mentionOpenTarget(notification);
 			if (!mention || !openMention(mention, place)) openCloudSession(place, notification.sessionId ?? "");
 		}
 		setPanelOpen(false);
-	}, [markNotificationPick, openCloudSession, openMention, openSession, setPanelOpen]);
+	}, [markNotificationPick, openAccessNotification, openCloudSession, openMention, openSession, setPanelOpen]);
 
 	const restoreThenOpen = useCallback(async (
 		sessionId: string,
@@ -1320,16 +1375,17 @@ export function NotificationCenter({ className, placement = "topbar", size = "ic
 								const cloudTerminated = Boolean(cloudMeta) && Boolean(cloudSessionKey && terminatedIds.has(cloudSessionKey));
 								const cloudOfferRestore = cloudTerminated && cloud.type === "needs_input";
 								const clearingKey = cloudRowKey(cloud.id);
-								// A mention or aside reply names its own session and project, so it opens
-								// (and reads) before the session lists have it: a guest's session in another workspace.
+								// A mention, aside reply, access grant or another organization's request names its own session and
+								// project, so it opens (and reads) before the session lists have it: a guest's session in another workspace.
 								const mention = sessionRowMetadata(cloud);
-								const projectId = cloudMeta?.projectId ?? (mention ? cloud.projectId : undefined);
+								const opensUnlisted = Boolean(mention) || cloud.type === SESSION_ACCESS_GRANTED || (cloud.type === SESSION_ACCESS_REQUESTED && cloud.orgId !== cloudOrg?.id);
+								const projectId = cloudMeta?.projectId ?? (opensUnlisted ? cloud.projectId : undefined);
 								return (
 									<Row
 										highlighted={highlightedIds.has(clearingKey) || cloud.status === "unread"}
 										key={clearingKey}
 										notification={cloud}
-										canOpenSession={Boolean(cloudSessionId && projectId) && (sessionsReady || Boolean(mention)) && !cloudOfferRestore}
+										canOpenSession={opensSession(cloud) && Boolean(projectId) && (sessionsReady || opensUnlisted) && !cloudOfferRestore}
 										place={projectId ?? ""}
 										onOpenSession={openSessionAndDismiss}
 										onRestore={restoreAndOpen}
@@ -2019,6 +2075,10 @@ function notificationIcon(type: string) {
 		case "share_left":
 			return LogOut;
 		case "share_reinvited":
+		case "session_access_requested":
+		case "session_access_granted":
+		case "session_access_declined":
+		case "session_access_closed":
 		case "write_access_requested":
 		case "write_access_approved":
 		case "write_access_declined":

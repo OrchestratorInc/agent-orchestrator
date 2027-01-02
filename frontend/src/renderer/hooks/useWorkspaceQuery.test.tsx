@@ -56,7 +56,7 @@ vi.mock("./useCloudOrg", () => ({
 
 import { CloudCpError, type CloudCpSession } from "../lib/cloud-cp";
 import type { WorkspaceSession } from "../types/workspace";
-import { forgetLinkedCloudProjects, retainLinkedCloudProject, SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, retryCloudArtifactFiles, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
+import { forgetLinkedCloudProjects, retainLinkedCloudProject, retainLinkedCloudSession, SHARED_ARTIFACT_RETRY_MS, UNKNOWN_CLOUD_PROJECT_REFETCH_DEBOUNCE_MS, cloudProjectsQueryKey, cloudSessionsQueryKey, refetchCloudProjectsForUnknownSessions, refreshCloudSessionLifecycle, retryCloudArtifactFiles, seedCreatedFreestyleSession, toCloudWorkspace, sharedCloudWorkspacesQueryKey, useCloudSessionQuery, useSharedCloudWorkspacesQuery, useWorkspacePolling, useWorkspaceQuery, useWorkspaceScope, useWorkspaceSession, useWorkspaceTraySessions, workspaceQueryKey, workspaceQueryKeyForHost } from "./useWorkspaceQuery";
 import { forgetSharedSessions, sessionWasSharedWithYou } from "../lib/shared-session-memory";
 
 it("preserves the existing local and remote workspace cache keys", () => {
@@ -1278,6 +1278,33 @@ describe("cloud projects made elsewhere", () => {
 		await queryClient.refetchQueries({ queryKey: cloudProjectsQueryKey });
 		const far = queryClient.getQueryData<Array<{ id: string; config?: unknown }>>(key)?.find((project) => project.id === "cp-far");
 		expect(far?.config).toEqual({ defaultHarness: "codex" });
+		forgetLinkedCloudProjects();
+	});
+
+	it("lists a linked session of another organization until its access ends", async () => {
+		forgetLinkedCloudProjects();
+		listProjectsMock.mockResolvedValue({ items: [cloudProject("cp-1", "known")], page: { hasMore: false } });
+		getProjectMock.mockResolvedValue({ project: { ...cloudProject("cp-far", "elsewhere"), orgId: "org-2" } });
+		getSessionMock.mockResolvedValue({ session: cloudSession("s-far", "cp-far") });
+		retainLinkedCloudSession("https://cp.example.com", "guest-user", { orgId: "org-2", projectId: "cp-far", sessionId: "s-far" });
+		const { queryClient, Wrapper } = clientWrapper();
+		const { result } = renderHook(() => useWorkspaceQuery(), { wrapper: Wrapper });
+		const far = () => result.current.data?.find((workspace) => workspace.id === "cp-far");
+		await waitFor(() => expect(far()?.sessions[0]?.cloud?.orgId).toBe("org-2"));
+		expect(getSessionMock).toHaveBeenCalledWith("org-2", "s-far");
+		getSessionMock.mockRejectedValueOnce(new CloudCpError("unavailable", { status: 503 }));
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		expect(far()).toBeDefined();
+		getSessionMock.mockImplementation(async (_org, id) => ({ session: cloudSession(id, "cp-far") }));
+		retainLinkedCloudSession("https://cp.example.com", "guest-user", { orgId: "org-2", projectId: "cp-far", sessionId: "s-near" });
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		await waitFor(() => expect(far()?.sessions).toHaveLength(2));
+		getSessionMock.mockImplementation(async (_org, id) => { throw new CloudCpError("failed", { status: id === "s-near" ? 404 : 503 }); });
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		await waitFor(() => expect(far()?.sessions.map((session) => session.id)).toEqual(["s-far"]));
+		getSessionMock.mockRejectedValue(new CloudCpError("not found", { status: 404 }));
+		await queryClient.refetchQueries({ queryKey: sharedCloudWorkspacesQueryKey });
+		await waitFor(() => expect(far()).toBeUndefined());
 		forgetLinkedCloudProjects();
 	});
 

@@ -7631,6 +7631,85 @@ paths:
           description: The selection was shared, or cleared.
         default:
           $ref: "#/components/responses/Error"
+  /api/cloud/v1/shared/projects/{projectId}/sessions/{sessionId}/access-request:
+    parameters:
+      - $ref: "#/components/parameters/ProjectId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: getSessionAccessRequest
+      tags: [Sessions]
+      description: Read only your access state. This never requests access.
+      responses:
+        "200":
+          description: Current access request state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAccessState"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: requestSessionAccess
+      tags: [Sessions]
+      description: >-
+        Ask the session owner once. Requires a verified account. The answer
+        arrives as a session_access_granted or session_access_declined
+        notification, in the caller's own inbox and event stream
+        (listMyCloudNotifications, listMyCloudNotificationEvents). A request
+        nobody can answer any more arrives as session_access_closed.
+      responses:
+        "429":
+          description: >-
+            `access_request_limit`: too many requests in the last hour.
+            `Retry-After` says when to ask again.
+          $ref: "#/components/responses/Error"
+        "200":
+          description: Current access request state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAccessState"
+        default:
+          $ref: "#/components/responses/Error"
+  /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/access-requests:
+    parameters:
+      - $ref: "#/components/parameters/OrgId"
+      - $ref: "#/components/parameters/SessionId"
+    get:
+      operationId: listSessionAccessRequests
+      tags: [Sessions]
+      description: >-
+        List pending requests as the session owner. A request closes by itself
+        when the session ends, the project stops adding session links, or the
+        person gets access another way.
+      responses:
+        "200":
+          description: Current access request state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAccessInbox"
+        default:
+          $ref: "#/components/responses/Error"
+    post:
+      operationId: decideSessionAccessRequest
+      tags: [Sessions]
+      description: Reject or grant access to this session alone. Write requires explicit consent and a mode.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SessionAccessDecision"
+      responses:
+        "200":
+          description: Current access request state.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SessionAccessInbox"
+        default:
+          $ref: "#/components/responses/Error"
   /api/cloud/v1/orgs/{orgId}/sessions/{sessionId}/write-requests:
     parameters:
       - $ref: "#/components/parameters/OrgId"
@@ -11624,8 +11703,12 @@ paths:
         kind included. A guest mentioned in a session of a workspace they are
         not a member of gets that notification here, which the organization's
         own list (it needs membership) cannot give them. Only notifications
-        whose session the caller can still open are listed; one without a
-        session is always listed. unreadCount counts the same set, and
+        whose session the caller can still open are listed, and the answers to
+        their own requests for access to one (session_access_declined,
+        session_access_closed), which name no session title; one without a
+        session is always listed. The list does not depend on mentions: where
+        offering.features lacks `mentions`, it leaves out only mentions and
+        comment thread replies. unreadCount counts the same set, and
         latestSequence is the newest event of the caller's notification-events
         stream.
       parameters:
@@ -11655,8 +11738,8 @@ paths:
                 $ref: "#/components/schemas/NotificationPage"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11690,8 +11773,8 @@ paths:
                 type: string
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11726,8 +11809,8 @@ paths:
           $ref: "#/components/responses/ValidationError"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11748,8 +11831,8 @@ paths:
                 $ref: "#/components/schemas/NotificationPreferences"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -11775,8 +11858,8 @@ paths:
                 $ref: "#/components/schemas/NotificationPreferences"
         "501":
           description: >-
-            `not_implemented`: this control plane does not offer mentions
-            (offering.features lacks `mentions`). Nothing is read or stored.
+            `not_implemented`: this control plane does not serve the personal
+            inbox. Nothing is read or stored.
           $ref: "#/components/responses/Error"
         default:
           $ref: "#/components/responses/Error"
@@ -15633,6 +15716,9 @@ components:
           $ref: "#/components/schemas/ProjectRules"
         workersRequestReview:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
+        includeSessionLink:
+          type: boolean
+          description: End new worker pull requests with a non-granting link to the session. Off by default.
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
         paused:
@@ -16121,6 +16207,9 @@ components:
           $ref: "#/components/schemas/ProjectRules"
         workersRequestReview:
           $ref: "#/components/schemas/ProjectWorkersRequestReview"
+        includeSessionLink:
+          type: boolean
+          description: End new worker pull requests with a non-granting link to the session. Off by default.
         coAuthorCommits:
           $ref: "#/components/schemas/ProjectCoAuthorCommits"
         paused:
@@ -24709,6 +24798,48 @@ components:
           type: integer
         hidden:
           type: boolean
+    SessionAccessState:
+      type: object
+      required: [state]
+      properties:
+        state:
+          type: string
+          enum: [available, pending, rejected, granted, ended, unavailable]
+          description: >-
+            `ended`: the session is over, so access can no longer be requested.
+        orgId:
+          type: string
+          format: uuid
+          description: The session's organization, sent only with `granted`.
+    SessionAccessInbox:
+      type: object
+      required: [requests, maxMode]
+      properties:
+        maxMode:
+          type: string
+          enum: [read-only, standard, trusted]
+        requests:
+          type: array
+          items:
+            type: object
+            required: [id, name, email]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              email: { type: string }
+    SessionAccessDecision:
+      type: object
+      additionalProperties: false
+      required: [requestId, decision]
+      properties:
+        requestId: { type: string, format: uuid }
+        decision:
+          type: string
+          enum: [reject, read, write]
+        mode:
+          type: string
+          enum: [standard, trusted]
+        confirmWrite: { type: boolean }
     WriteRequestAnswer:
       type: object
       additionalProperties: false
